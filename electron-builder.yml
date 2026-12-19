@@ -1,0 +1,35 @@
+appId: com.tropaai.desktop
+productName: TROPA AI
+copyright: Copyright © 2026 TROPA AI
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - dist-server/**/*
+  - electron/**/*
+  - build/icon.png
+  - public/icon.png
+  - package.json
+  - node_modules/**/*
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.png
+  artifactName: TROPA-AI-Setup-${version}-x64.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: TROPA AI
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  uninstallDisplayName: TROPA AI

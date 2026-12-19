@@ -1,0 +1,6 @@
+{
+  "name": "TROPA AI",
+  "description": "Assistente pessoal autônomo com avatar humano, sistema universal de voz, múltiplos modelos de IA, palavra de ativação Tropa, Gmail e controle para Windows 11 x64.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

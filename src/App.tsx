@@ -1,0 +1,816 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  MessageSquare,
+  Phone,
+  Settings,
+  Mic,
+  ArrowLeft,
+  Terminal,
+  Mail,
+  Eye,
+  Cpu,
+  OctagonX,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import { initAuth, googleSignIn, logout } from './lib/auth';
+import { redactSecrets } from './lib/security';
+import {
+  executeBridgeAction,
+  fetchBridgeTelemetry,
+  stopBridgeExecution,
+} from './lib/bridge';
+import {
+  isSpeechRecognitionSupported,
+  startVoiceRecognition,
+  type SpeechHandle,
+} from './lib/speech';
+import { universalVoice } from './lib/universalVoice';
+import { loadTropaSettings, saveTropaSettings } from './lib/settings';
+import type {
+  ActionCategory,
+  AgentPlan,
+  AgentStep,
+  AuditEntry,
+  AuditSeverity,
+  BridgeConfig,
+  BridgeTelemetry,
+  PendingConfirmation,
+  TropaPersistentSettings,
+} from './types';
+import { SignedOutLanding } from './components/SignedOutLanding';
+import { ChatView } from './components/ChatView';
+import { LiveCallStage } from './components/LiveCallStage';
+import { SimpleSettingsView } from './components/SimpleSettingsView';
+import { LiveCallFloatingPanel } from './components/LiveCallFloatingPanel';
+import { ConfirmationModal } from './components/ConfirmationModal';
+import { CommandConsole } from './components/CommandConsole';
+import { GmailPanel } from './components/GmailPanel';
+import { VisionScreenPanel } from './components/VisionScreenPanel';
+import { BridgeSetupPanel } from './components/BridgeSetupPanel';
+import { ActivityTimeline } from './components/ActivityTimeline';
+import { GoogleSignInButton } from './components/GoogleSignInButton';
+
+const TROPA_ICON = '/src/assets/images/tropa_app_icon_1797724086505.jpg';
+const AUDIT_STORAGE_KEY = 'tropa_ai_audit_v2';
+const DEV_MODE_KEY = 'tropa_ai_dev_mode_v2';
+
+type PrimaryArea = 'chat' | 'live' | 'settings';
+type DevTab = 'console' | 'vision' | 'gmail' | 'bridge';
+
+function loadAuditEntries(): AuditEntry[] {
+  try {
+    const raw = window.localStorage.getItem(AUDIT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 120) : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function App() {
+  // Firebase Auth
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [needsAuth, setNeedsAuth] = useState(true);
+  const [user, setUser] = useState<User | null>(null);
+  const [gmailToken, setGmailToken] = useState<string | null>(null);
+  const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  // Persistent settings (no API keys stored here)
+  const [settings, setSettings] = useState<TropaPersistentSettings>(loadTropaSettings);
+  const handleUpdateSettings = useCallback((next: TropaPersistentSettings) => {
+    setSettings(next);
+    saveTropaSettings(next);
+  }, []);
+
+  // ONLY THREE PRIMARY AREAS
+  const [area, setArea] = useState<PrimaryArea>('chat');
+  const [liveAutoStartSignal, setLiveAutoStartSignal] = useState(0);
+  const [floatingCallOpen, setFloatingCallOpen] = useState(false);
+  const [floatingGreet, setFloatingGreet] = useState(false);
+
+  // Separate Developer Mode (hidden from normal user UI)
+  const [developerMode, setDeveloperMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(DEV_MODE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [devViewOpen, setDevViewOpen] = useState(false);
+  const [devTab, setDevTab] = useState<DevTab>('console');
+
+  const handleToggleDevMode = (enabled: boolean) => {
+    setDeveloperMode(enabled);
+    if (!enabled) setDevViewOpen(false);
+    try {
+      window.localStorage.setItem(DEV_MODE_KEY, enabled ? 'true' : 'false');
+    } catch {
+      // Ignore
+    }
+  };
+
+  // Wake word state
+  const wakeRecRef = useRef<any>(null);
+  const [wakeActive, setWakeActive] = useState(false);
+
+  // Developer Mode desktop agent state (preserved cleanly)
+  const [instruction, setInstruction] = useState('');
+  const [pendingScreenAttach, setPendingScreenAttach] = useState<string | null>(null);
+  const [plan, setPlan] = useState<AgentPlan | null>(null);
+  const [isPlanning, setIsPlanning] = useState(false);
+  const [isExecuting, setIsExecuting] = useState(false);
+  const [activeTaskLabel, setActiveTaskLabel] = useState<string | null>(null);
+  const [consoleError, setConsoleError] = useState<string | null>(null);
+  const [history, setHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
+  const [isListeningDev, setIsListeningDev] = useState(false);
+  const speechHandleRef = useRef<SpeechHandle | null>(null);
+
+  const [bridgeConfig, setBridgeConfig] = useState<BridgeConfig>({
+    url: 'http://127.0.0.1:8765',
+    pairingToken: '',
+  });
+  const [bridgeTelemetry, setBridgeTelemetry] = useState<BridgeTelemetry | null>(null);
+  const [bridgeConnecting, setBridgeConnecting] = useState(false);
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
+
+  const [auditEntries, setAuditEntries] = useState<AuditEntry[]>(loadAuditEntries);
+  const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const stopFlagRef = useRef(false);
+
+  const pushAudit = useCallback(
+    (
+      title: string,
+      detail: string,
+      severity: AuditSeverity = 'info',
+      category: ActionCategory | 'system' | 'auth' = 'system'
+    ) => {
+      const entry: AuditEntry = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: new Date().toISOString(),
+        category,
+        title: redactSecrets(title),
+        detail: redactSecrets(detail),
+        severity,
+      };
+      setAuditEntries((prev) => {
+        const next = [entry, ...prev].slice(0, 120);
+        try {
+          window.localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  // Firebase Auth listener
+  useEffect(() => {
+    return initAuth(
+      (signedInUser, accessToken) => {
+        setUser(signedInUser);
+        setGmailToken(accessToken);
+        setNeedsAuth(false);
+        setIsCheckingAuth(false);
+      },
+      () => {
+        setUser(null);
+        setGmailToken(null);
+        setNeedsAuth(true);
+        setIsCheckingAuth(false);
+      }
+    );
+  }, []);
+
+  // Electron System Tray "Iniciar Live Call" listener
+  useEffect(() => {
+    if (!window.tropaDesktop?.onOpenLiveCall) return;
+    return window.tropaDesktop.onOpenLiveCall(() => {
+      setDevViewOpen(false);
+      setArea('live');
+      setLiveAutoStartSignal((n) => n + 1);
+    });
+  }, []);
+
+  // Opt-in Wake Word ("Tropa")
+  useEffect(() => {
+    if (needsAuth || !settings.wakeWord.enabled || floatingCallOpen || area === 'live') {
+      if (wakeRecRef.current) {
+        try {
+          wakeRecRef.current.onend = null;
+          wakeRecRef.current.abort();
+        } catch {
+          // Ignore
+        }
+        wakeRecRef.current = null;
+      }
+      setWakeActive(false);
+      return;
+    }
+
+    if (!isSpeechRecognitionSupported()) {
+      setWakeActive(false);
+      return;
+    }
+
+    const RecognitionCtor =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    let disposed = false;
+
+    const startWake = () => {
+      if (disposed) return;
+      try {
+        const rec = new RecognitionCtor();
+        rec.lang = settings.language || 'pt-BR';
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.onstart = () => setWakeActive(true);
+        rec.onresult = (event: any) => {
+          const phrase = (settings.wakeWord.phrase || 'tropa').trim().toLowerCase();
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const transcript = String(event.results[i][0]?.transcript || '').toLowerCase();
+            if (transcript.includes(phrase)) {
+              void window.tropaDesktop?.restoreWindow?.();
+              setDevViewOpen(false);
+              setArea('live');
+              setLiveAutoStartSignal((n) => n + 1);
+              pushAudit('Wake word detectada', `Ativado por "${phrase}".`, 'info', 'voice');
+              try {
+                rec.abort();
+              } catch {
+                // Ignore
+              }
+              return;
+            }
+          }
+        };
+        rec.onerror = (event: any) => {
+          if (event?.error === 'not-allowed') {
+            handleUpdateSettings({
+              ...settings,
+              wakeWord: { ...settings.wakeWord, enabled: false },
+            });
+            setWakeActive(false);
+          }
+        };
+        rec.onend = () => {
+          setWakeActive(false);
+          if (!disposed) window.setTimeout(startWake, 650);
+        };
+        wakeRecRef.current = rec;
+        rec.start();
+      } catch {
+        setWakeActive(false);
+      }
+    };
+
+    startWake();
+    return () => {
+      disposed = true;
+      if (wakeRecRef.current) {
+        try {
+          wakeRecRef.current.onend = null;
+          wakeRecRef.current.abort();
+        } catch {
+          // Ignore
+        }
+        wakeRecRef.current = null;
+      }
+      setWakeActive(false);
+    };
+  }, [
+    needsAuth,
+    settings.wakeWord.enabled,
+    settings.wakeWord.phrase,
+    settings.language,
+    floatingCallOpen,
+    area,
+    pushAudit,
+    handleUpdateSettings,
+  ]);
+
+  const handleGoogleSignIn = async () => {
+    setIsGoogleSigningIn(true);
+    setAuthNotice(null);
+    try {
+      const result = await googleSignIn();
+      if (result) {
+        setUser(result.user);
+        setGmailToken(result.accessToken);
+        setNeedsAuth(false);
+      }
+    } catch {
+      setAuthNotice('O login Google foi cancelado ou bloqueado.');
+    } finally {
+      setIsGoogleSigningIn(false);
+    }
+  };
+
+  const handleEmergencyStop = useCallback(() => {
+    stopFlagRef.current = true;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    speechHandleRef.current?.stop();
+    speechHandleRef.current = null;
+    setIsListeningDev(false);
+    universalVoice.stop();
+    setIsPlanning(false);
+    setIsExecuting(false);
+    setActiveTaskLabel(null);
+    setPendingConfirmation(null);
+    if (bridgeTelemetry?.connected) {
+      void stopBridgeExecution(bridgeConfig);
+    }
+    pushAudit('Interrupção imediata', 'Execução e áudio abortados.', 'security', 'system');
+  }, [bridgeConfig, bridgeTelemetry?.connected, pushAudit]);
+
+  const handleLogout = async () => {
+    handleEmergencyStop();
+    await logout();
+    setUser(null);
+    setGmailToken(null);
+    setNeedsAuth(true);
+    setFloatingCallOpen(false);
+    setDevViewOpen(false);
+  };
+
+  const handleConnectBridge = async () => {
+    setBridgeConnecting(true);
+    setBridgeError(null);
+    try {
+      const data = await fetchBridgeTelemetry(bridgeConfig);
+      setBridgeTelemetry(data);
+      pushAudit('Ponte Windows 11 conectada', data.hostname, 'success', 'processes');
+    } catch (err: any) {
+      setBridgeTelemetry(null);
+      setBridgeError(err?.message || 'Não foi possível conectar.');
+    } finally {
+      setBridgeConnecting(false);
+    }
+  };
+
+  const updateStepState = useCallback((stepId: string, patch: Partial<AgentStep>) => {
+    setPlan((prev) =>
+      prev ? { ...prev, steps: prev.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s)) } : null
+    );
+  }, []);
+
+  const runSingleBridgeStep = useCallback(
+    async (step: AgentStep, approvedByUser: boolean): Promise<boolean> => {
+      if (stopFlagRef.current) return false;
+      setActiveTaskLabel(step.title);
+      updateStepState(step.id, { status: 'running', error: undefined });
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      try {
+        const result = await executeBridgeAction(
+          bridgeConfig,
+          { category: step.category, command: step.command, approvedByUser },
+          controller.signal
+        );
+        if (result.ok) {
+          updateStepState(step.id, {
+            status: 'completed',
+            output: redactSecrets(result.stdout || 'Etapa concluída.'),
+          });
+          return true;
+        }
+        updateStepState(step.id, {
+          status: 'failed',
+          error: redactSecrets(result.stderr || result.error || 'Falha.'),
+        });
+        return false;
+      } catch (err: any) {
+        updateStepState(step.id, { status: 'failed', error: redactSecrets(err?.message || 'Erro.') });
+        return false;
+      } finally {
+        if (abortControllerRef.current === controller) abortControllerRef.current = null;
+        setActiveTaskLabel(null);
+      }
+    },
+    [bridgeConfig, updateStepState]
+  );
+
+  const requestStepExecution = useCallback(
+    (step: AgentStep) => {
+      if (!bridgeTelemetry?.connected) {
+        setDevTab('bridge');
+        return;
+      }
+      stopFlagRef.current = false;
+      if (step.requiresApproval || step.riskLevel === 'high' || !step.reversible) {
+        setPendingConfirmation({
+          id: `step-${step.id}-${Date.now()}`,
+          kind: 'step',
+          title: `Autorizar etapa: ${step.title}?`,
+          description: step.description,
+          riskLabel: step.reversible ? 'Requer autorização' : 'Ação irreversível',
+          details: [
+            { label: 'Ferramenta', value: step.tool },
+            { label: 'Comando', value: step.command },
+          ],
+          confirmLabel: 'Executar',
+          onConfirm: async () => {
+            setIsExecuting(true);
+            await runSingleBridgeStep(step, true);
+            setIsExecuting(false);
+          },
+        });
+        return;
+      }
+      void (async () => {
+        setIsExecuting(true);
+        await runSingleBridgeStep(step, false);
+        setIsExecuting(false);
+      })();
+    },
+    [bridgeTelemetry?.connected, runSingleBridgeStep]
+  );
+
+  const handleSubmitDevPlan = async (text: string) => {
+    stopFlagRef.current = false;
+    setConsoleError(null);
+    setIsPlanning(true);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    try {
+      const res = await fetch('/api/agent/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instruction: text,
+          aiProvider: settings.selectedAiProvider,
+          aiModel: settings.selectedAiModel,
+          thinkingLevel: settings.thinkingLevel,
+          autonomyMode: settings.autonomyMode,
+          bridgeConnected: Boolean(bridgeTelemetry?.connected),
+          history,
+          screenCaptureBase64: pendingScreenAttach,
+        }),
+        signal: controller.signal,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Erro ao gerar plano.');
+      setPlan({
+        id: `plan-${Date.now()}`,
+        goal: text,
+        createdAt: new Date().toISOString(),
+        thinkingLevel: data.thinkingLevel || settings.thinkingLevel,
+        modelUsed: data.modelUsed || settings.selectedAiModel,
+        assistantMessage: data.assistantMessage || '',
+        reasoningSummary: data.reasoningSummary || '',
+        needsUserApproval: Boolean(data.needsUserApproval),
+        errorRecoveryNote: data.errorRecoveryNote || '',
+        steps: (Array.isArray(data.steps) ? data.steps : []).map((s: AgentStep) => ({
+          ...s,
+          status: bridgeTelemetry?.connected ? 'pending' : 'ready_for_bridge',
+        })),
+      });
+      setInstruction('');
+      setPendingScreenAttach(null);
+      setHistory((prev) => [...prev.slice(-6), { role: 'user', text }]);
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') setConsoleError(err?.message || 'Falha.');
+    } finally {
+      setIsPlanning(false);
+    }
+  };
+
+  const handleRecoverStep = async (failedStep: AgentStep) => {
+    if (!plan) return;
+    try {
+      const res = await fetch('/api/agent/recover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          step: failedStep,
+          errorOutput: failedStep.error || 'Erro',
+          originalGoal: plan.goal,
+          thinkingLevel: settings.thinkingLevel,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Erro.');
+      setPlan((prev) =>
+        prev
+          ? {
+              ...prev,
+              steps: [
+                ...prev.steps,
+                {
+                  id: `fix-${Date.now()}`,
+                  title: `Correção: ${failedStep.title}`,
+                  category: failedStep.category,
+                  description: `${data.diagnosis} — ${data.explanation}`,
+                  tool: failedStep.tool,
+                  command: data.suggestedFixCommand,
+                  riskLevel: data.riskLevel || 'medium',
+                  requiresApproval: Boolean(data.requiresApproval),
+                  reversible: data.riskLevel !== 'high',
+                  expectedOutcome: 'Corrigir falha anterior.',
+                  fallbackHint: 'Revise manualmente se necessário.',
+                  status: bridgeTelemetry?.connected ? 'pending' : 'ready_for_bridge',
+                },
+              ],
+            }
+          : null
+      );
+    } catch (err: any) {
+      setConsoleError(err?.message || 'Falha na autocorreção.');
+    }
+  };
+
+  if (isCheckingAuth) {
+    return (
+      <div className="min-h-screen bg-[#000000] flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-zinc-800 border-t-red-600 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (needsAuth) {
+    return (
+      <SignedOutLanding
+        onGoogleSignIn={handleGoogleSignIn}
+        isGoogleSigningIn={isGoogleSigningIn}
+        notice={authNotice}
+      />
+    );
+  }
+
+  // Separate Developer Diagnostics Workspace (only when explicitly enabled in Settings)
+  if (developerMode && devViewOpen) {
+    return (
+      <div className="h-screen flex flex-col bg-[#050505] text-zinc-100 overflow-hidden">
+        <header className="h-14 px-4 sm:px-6 border-b border-zinc-800 bg-[#0A0A0B] flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setDevViewOpen(false)}
+              className="px-3 py-1.5 rounded-lg border border-zinc-800 hover:bg-zinc-900 text-xs text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Voltar ao TROPA AI</span>
+            </button>
+            <div className="flex items-center gap-1">
+              {[
+                { id: 'console' as DevTab, label: 'Console', icon: Terminal },
+                { id: 'vision' as DevTab, label: 'Visão', icon: Eye },
+                { id: 'gmail' as DevTab, label: 'Gmail', icon: Mail },
+                { id: 'bridge' as DevTab, label: 'Ponte .EXE', icon: Cpu },
+              ].map((t) => {
+                const Icon = t.icon;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setDevTab(t.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap ${
+                      devTab === t.id ? 'bg-red-600 text-white' : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleEmergencyStop}
+            className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <OctagonX className="w-3.5 h-3.5" />
+            <span>Interromper</span>
+          </button>
+        </header>
+
+        <div className="flex-1 flex overflow-hidden">
+          <main className="flex-1 overflow-y-auto">
+            {devTab === 'console' && (
+              <CommandConsole
+                plan={plan}
+                isPlanning={isPlanning}
+                isExecuting={isExecuting}
+                isListening={isListeningDev}
+                voiceEnabled={settings.autoSpeakResponses}
+                thinkingLevel={settings.thinkingLevel}
+                autonomyMode={settings.autonomyMode}
+                bridgeConnected={Boolean(bridgeTelemetry?.connected)}
+                pendingScreenAttach={pendingScreenAttach}
+                instruction={instruction}
+                errorMessage={consoleError}
+                onInstructionChange={setInstruction}
+                onThinkingLevelChange={(level) => handleUpdateSettings({ ...settings, thinkingLevel: level })}
+                onAutonomyModeChange={(mode) => handleUpdateSettings({ ...settings, autonomyMode: mode })}
+                onToggleVoiceInput={() => {
+                  if (isListeningDev) {
+                    speechHandleRef.current?.stop();
+                    setIsListeningDev(false);
+                    return;
+                  }
+                  const h = startVoiceRecognition({
+                    onTranscript: (t) => setInstruction(t),
+                    onEnd: () => setIsListeningDev(false),
+                    onError: (m) => {
+                      setConsoleError(m);
+                      setIsListeningDev(false);
+                    },
+                  });
+                  if (h) {
+                    speechHandleRef.current = h;
+                    setIsListeningDev(true);
+                  }
+                }}
+                onToggleVoiceOutput={() =>
+                  handleUpdateSettings({ ...settings, autoSpeakResponses: !settings.autoSpeakResponses })
+                }
+                onClearScreenAttach={() => setPendingScreenAttach(null)}
+                onSubmitInstruction={(t) => void handleSubmitDevPlan(t)}
+                onExecuteAllSteps={() => plan && plan.steps[0] && requestStepExecution(plan.steps[0])}
+                onExecuteStep={requestStepExecution}
+                onRecoverStep={handleRecoverStep}
+                onOpenBridgeTab={() => setDevTab('bridge')}
+              />
+            )}
+            {devTab === 'vision' && (
+              <VisionScreenPanel
+                thinkingLevel={settings.thinkingLevel}
+                onSendImageToConsole={(img, promptText) => {
+                  setPendingScreenAttach(img);
+                  setInstruction(promptText);
+                  setDevTab('console');
+                }}
+                onAuditLog={(t, d, s) => pushAudit(t, d, s, 'vision')}
+              />
+            )}
+            {devTab === 'gmail' &&
+              (gmailToken ? (
+                <GmailPanel
+                  token={gmailToken}
+                  onAuthExpired={() => setGmailToken(null)}
+                  onRequestConfirmation={setPendingConfirmation}
+                  onAuditLog={(t, d, s) => pushAudit(t, d, s, 'gmail')}
+                />
+              ) : (
+                <div className="max-w-md mx-auto py-16 px-6 text-center space-y-4">
+                  <p className="text-sm text-zinc-300">Conecte sua conta Google para acessar o Gmail.</p>
+                  <div className="flex justify-center">
+                    <GoogleSignInButton onClick={handleGoogleSignIn} disabled={isGoogleSigningIn} />
+                  </div>
+                </div>
+              ))}
+            {devTab === 'bridge' && (
+              <BridgeSetupPanel
+                config={bridgeConfig}
+                telemetry={bridgeTelemetry}
+                connecting={bridgeConnecting}
+                connectError={bridgeError}
+                onConfigChange={setBridgeConfig}
+                onConnect={handleConnectBridge}
+                onDisconnect={() => setBridgeTelemetry(null)}
+                onAuditLog={(t, d, s) => pushAudit(t, d, s, 'processes')}
+              />
+            )}
+          </main>
+          <div className="hidden xl:block w-80 shrink-0 h-full">
+            <ActivityTimeline
+              entries={auditEntries}
+              activeTaskLabel={activeTaskLabel}
+              onClear={() => setAuditEntries([])}
+            />
+          </div>
+        </div>
+        <ConfirmationModal confirmation={pendingConfirmation} onClose={() => setPendingConfirmation(null)} />
+      </div>
+    );
+  }
+
+  // PRIMARY USER-FACING APP: ONLY 3 CLEAN AREAS (CHAT · LIVE CALL · SETTINGS)
+  return (
+    <div className="h-screen flex flex-col bg-[#000000] text-white overflow-hidden">
+      <header className="h-16 px-5 sm:px-8 border-b border-zinc-900 bg-[#050505] flex items-center justify-between gap-6 shrink-0">
+        {/* Brand */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="w-8 h-8 rounded-lg overflow-hidden border border-red-900/70 bg-black">
+            <img src={TROPA_ICON} alt="TROPA AI" className="w-full h-full object-cover" />
+          </div>
+          <span className="font-display text-base font-bold tracking-tight text-white whitespace-nowrap">
+            TROPA AI
+          </span>
+        </div>
+
+        {/* ONLY THREE PRIMARY NAV TABS */}
+        <nav className="flex items-center gap-1 p-1 rounded-full bg-[#0F0F12] border border-zinc-800/80">
+          <button
+            type="button"
+            onClick={() => setArea('chat')}
+            className={`px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              area === 'chat' ? 'bg-red-600 text-white' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>Chat</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setArea('live')}
+            className={`px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              area === 'live' ? 'bg-red-600 text-white' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Phone className="w-3.5 h-3.5" />
+            <span>Live Call</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setArea('settings')}
+            className={`px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              area === 'settings' ? 'bg-red-600 text-white' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span>Settings</span>
+          </button>
+        </nav>
+
+        {/* Minimal right indicator (wake word only when active) */}
+        <div className="min-w-[84px] flex justify-end shrink-0">
+          {wakeActive ? (
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-xs text-red-400 whitespace-nowrap">
+              <Mic className="w-3.5 h-3.5" />
+              <span>“{settings.wakeWord.phrase}”</span>
+            </span>
+          ) : null}
+        </div>
+      </header>
+
+      <main className="flex-1 overflow-y-auto bg-[#000000]">
+        {area === 'chat' && (
+          <ChatView
+            settings={settings}
+            onStartLiveCall={() => {
+              setArea('live');
+              setLiveAutoStartSignal((n) => n + 1);
+            }}
+          />
+        )}
+
+        {area === 'live' && (
+          <LiveCallStage
+            settings={settings}
+            autoStartSignal={liveAutoStartSignal}
+            onPopOutFloating={() => {
+              setFloatingGreet(true);
+              setFloatingCallOpen(true);
+            }}
+          />
+        )}
+
+        {area === 'settings' && (
+          <SimpleSettingsView
+            user={user}
+            hasGmailToken={Boolean(gmailToken)}
+            settings={settings}
+            developerMode={developerMode}
+            onChangeSettings={handleUpdateSettings}
+            onToggleDeveloperMode={handleToggleDevMode}
+            onConnectGmail={handleGoogleSignIn}
+            onLogout={handleLogout}
+            onOpenDevConsole={() => setDevViewOpen(true)}
+            onAuditLog={(t, d, s) => pushAudit(t, d, s, 'system')}
+          />
+        )}
+      </main>
+
+      <LiveCallFloatingPanel
+        open={floatingCallOpen}
+        settings={settings}
+        initialGreeting={floatingGreet}
+        onClose={() => {
+          setFloatingCallOpen(false);
+          setFloatingGreet(false);
+        }}
+        onToggleStayOnTop={() =>
+          handleUpdateSettings({
+            ...settings,
+            avatar: { ...settings.avatar, stayOnTop: !settings.avatar.stayOnTop },
+          })
+        }
+        onAuditLog={(t, d, s) => pushAudit(t, d, s, 'voice')}
+      />
+
+      <ConfirmationModal
+        confirmation={pendingConfirmation}
+        onClose={() => setPendingConfirmation(null)}
+      />
+    </div>
+  );
+}
