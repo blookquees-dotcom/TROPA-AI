@@ -17,6 +17,31 @@ export interface StreamingSpeechSession {
 
 const ZERO_FRAME: AudioFrame = { level: 0, bass: 0, mid: 0, treble: 0, bins: null };
 
+async function pickSystemVoice(lang: string): Promise<SpeechSynthesisVoice | null> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  let voices = window.speechSynthesis.getVoices();
+  if (voices.length === 0) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        window.speechSynthesis.removeEventListener('voiceschanged', done);
+        resolve();
+      };
+      window.speechSynthesis.addEventListener('voiceschanged', done);
+      window.setTimeout(done, 450);
+    });
+    voices = window.speechSynthesis.getVoices();
+  }
+  if (voices.length === 0) return null;
+  const target = (lang || 'pt-BR').toLowerCase();
+  const base = target.split('-')[0];
+  return (
+    voices.find((v) => v.lang.toLowerCase() === target) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith(base)) ||
+    voices[0] ||
+    null
+  );
+}
+
 class UniversalVoiceEngine {
   private audioEl: HTMLAudioElement | null = null;
   private audioCtx: AudioContext | null = null;
@@ -122,7 +147,7 @@ class UniversalVoiceEngine {
       signal,
     });
     if (!res.ok) {
-      let message = `Falha na síntese (${res.status}).`;
+      let message = `Falha na síntese de voz (HTTP ${res.status}).`;
       try {
         const data = await res.json();
         if (data?.error) message = data.error;
@@ -131,7 +156,11 @@ class UniversalVoiceEngine {
       }
       throw new Error(message);
     }
-    return await res.blob();
+    const blob = await res.blob();
+    if (blob.size === 0) {
+      throw new Error('O provedor de voz retornou áudio vazio.');
+    }
+    return blob;
   }
 
   private async playBlob(
@@ -172,9 +201,16 @@ class UniversalVoiceEngine {
         };
         audio.onerror = () => {
           this.playing = false;
-          reject(new Error('Não foi possível reproduzir o áudio retornado.'));
+          reject(new Error('Não foi possível decodificar ou reproduzir o áudio retornado.'));
         };
-        audio.play().catch(reject);
+        audio.play().catch((err) => {
+          this.playing = false;
+          const msg =
+            err?.name === 'NotAllowedError'
+              ? 'Reprodução automática de áudio bloqueada pelo sistema. Clique em Iniciar chamada.'
+              : err?.message || 'Não foi possível iniciar a reprodução de áudio.';
+          reject(new Error(msg));
+        });
       });
     } finally {
       if (this.currentObjectUrl === objectUrl) {
@@ -184,10 +220,6 @@ class UniversalVoiceEngine {
     }
   }
 
-  /**
-   * Low-latency pipelined TTS queue: starts fetching & playing the first sentence
-   * while simultaneously prefetching subsequent sentences from the LLM stream.
-   */
   createStreamingSession(
     params: { provider: VoiceProviderId; voiceId: string; language?: string },
     callbacks?: SpeakCallbacks
@@ -241,7 +273,6 @@ class UniversalVoiceEngine {
           const item = queue.shift()!;
           if (cancelled) break;
 
-          // Prefetch next queued sentence immediately while this one plays
           if (queue[0] && !queue[0].blobPromise && !anyProviderError) {
             queue[0].blobPromise = this.fetchAudioBlob(
               { ...params, text: queue[0].text },
@@ -272,15 +303,25 @@ class UniversalVoiceEngine {
           }
 
           if (!playedWithProvider && !cancelled) {
-            await this.speakBrowserFallbackInternal(item.text, params.language || 'pt-BR', {
-              ...callbacks,
-              onStart: () => {
-                if (!startedEmitted) {
-                  startedEmitted = true;
-                  callbacks?.onStart?.();
-                }
+            const okLocal = await this.speakBrowserFallbackInternal(
+              item.text,
+              params.language || 'pt-BR',
+              {
+                ...callbacks,
+                onStart: () => {
+                  if (!startedEmitted) {
+                    startedEmitted = true;
+                    callbacks?.onStart?.();
+                  }
+                },
               },
-            }, () => cancelled);
+              () => cancelled
+            );
+            if (!okLocal && !cancelled) {
+              callbacks?.onError?.(
+                'Não foi possível reproduzir áudio pelo provedor de voz nem pela voz local do Windows.'
+              );
+            }
           }
         }
       } finally {
@@ -299,7 +340,6 @@ class UniversalVoiceEngine {
         if (cancelled || closed) return;
         const clean = sentence.replace(/[`*_#]/g, '').trim().slice(0, 600);
         if (!clean) return;
-        // Start prefetch immediately for the first segment (or when queue is short)
         const shouldPrefetch = queue.length < 2 && !anyProviderError;
         queue.push({
           text: clean,
@@ -362,27 +402,29 @@ class UniversalVoiceEngine {
     }
   }
 
-  private speakBrowserFallbackInternal(
+  private async speakBrowserFallbackInternal(
     text: string,
     lang: string,
     callbacks: SpeakCallbacks | undefined,
     isCancelled: () => boolean
-  ): Promise<void> {
-    return new Promise<void>((resolve) => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window) || isCancelled()) {
-        callbacks?.onAudioFrame?.(ZERO_FRAME);
-        resolve();
-        return;
-      }
-      const clean = text.replace(/[`*_#]/g, '').trim().slice(0, 600);
-      if (!clean) {
-        callbacks?.onAudioFrame?.(ZERO_FRAME);
-        resolve();
-        return;
-      }
+  ): Promise<boolean> {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || isCancelled()) {
+      callbacks?.onAudioFrame?.(ZERO_FRAME);
+      return false;
+    }
+    const clean = text.replace(/[`*_#]/g, '').trim().slice(0, 600);
+    if (!clean) {
+      callbacks?.onAudioFrame?.(ZERO_FRAME);
+      return false;
+    }
 
+    const selectedVoice = await pickSystemVoice(lang || 'pt-BR');
+    if (isCancelled()) return false;
+
+    return new Promise<boolean>((resolve) => {
       const utterance = new SpeechSynthesisUtterance(clean);
-      utterance.lang = lang || 'pt-BR';
+      utterance.lang = selectedVoice?.lang || lang || 'pt-BR';
+      if (selectedVoice) utterance.voice = selectedVoice;
       utterance.rate = 1.03;
 
       const emitDecay = (energy: number) => {
@@ -395,6 +437,20 @@ class UniversalVoiceEngine {
           treble: energy * 0.55,
           bins: null,
         });
+      };
+
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        this.playing = false;
+        if (this.decayTimer !== null) {
+          window.clearTimeout(this.decayTimer);
+          this.decayTimer = null;
+        }
+        callbacks?.onAmplitude?.(0);
+        callbacks?.onAudioFrame?.(ZERO_FRAME);
+        resolve(ok);
       };
 
       utterance.onstart = () => {
@@ -414,27 +470,26 @@ class UniversalVoiceEngine {
         }, 120);
       };
 
-      const finish = () => {
-        this.playing = false;
-        if (this.decayTimer !== null) {
-          window.clearTimeout(this.decayTimer);
-          this.decayTimer = null;
-        }
-        callbacks?.onAmplitude?.(0);
-        callbacks?.onAudioFrame?.(ZERO_FRAME);
-        resolve();
-      };
+      utterance.onend = () => done(true);
+      utterance.onerror = () => done(false);
 
-      utterance.onend = finish;
-      utterance.onerror = finish;
-      window.speechSynthesis.speak(utterance);
+      try {
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        done(false);
+      }
     });
   }
 
-  async speakBrowserFallback(text: string, lang: string, callbacks?: SpeakCallbacks): Promise<void> {
+  async speakBrowserFallback(
+    text: string,
+    lang: string,
+    callbacks?: SpeakCallbacks
+  ): Promise<boolean> {
     this.stop();
-    await this.speakBrowserFallbackInternal(text, lang, callbacks, () => false);
+    const ok = await this.speakBrowserFallbackInternal(text, lang, callbacks, () => false);
     callbacks?.onEnd?.();
+    return ok;
   }
 }
 

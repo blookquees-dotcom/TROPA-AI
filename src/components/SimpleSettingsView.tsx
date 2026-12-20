@@ -13,11 +13,16 @@ import {
   ShieldCheck,
   ShieldAlert,
   RotateCcw,
+  FolderOpen,
+  FolderPlus,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
   AiModelOption,
   AiProviderId,
+  AuthorizedFolderEntry,
+  DesktopCommandResult,
+  DesktopWindowInfo,
   PermissionCapability,
   PermissionResolution,
   PermissionStore,
@@ -28,7 +33,7 @@ import type {
   VoiceProviderId,
 } from '../types';
 import { universalVoice } from '../lib/universalVoice';
-import { resendVerificationEmail } from '../lib/auth';
+import { GOOGLE_LOGIN_ENABLED, resendVerificationEmail } from '../lib/auth';
 import { PERMISSION_CATALOG, queryNativeMicrophoneStatus } from '../lib/permissions';
 
 declare global {
@@ -54,7 +59,7 @@ declare global {
         configured: boolean;
         clientIdMasked: string;
         hasClientSecret: boolean;
-        source: 'env' | 'file' | 'none';
+        source: 'env' | 'packaged' | 'file' | 'none';
         encryptionAvailable: boolean;
       }>;
       importGoogleOAuthJson?: () => Promise<{
@@ -66,7 +71,7 @@ declare global {
           configured: boolean;
           clientIdMasked: string;
           hasClientSecret: boolean;
-          source: 'env' | 'file' | 'none';
+          source: 'env' | 'packaged' | 'file' | 'none';
           encryptionAvailable: boolean;
         };
       }>;
@@ -74,7 +79,7 @@ declare global {
         configured: boolean;
         clientIdMasked: string;
         hasClientSecret: boolean;
-        source: 'env' | 'file' | 'none';
+        source: 'env' | 'packaged' | 'file' | 'none';
         encryptionAvailable: boolean;
       }>;
       googleOAuthSignIn?: (scopes?: string[]) => Promise<{
@@ -85,6 +90,43 @@ declare global {
         error?: string;
       }>;
       cancelGoogleOAuth?: () => Promise<boolean>;
+      getAuthorizedFolders?: () => Promise<AuthorizedFolderEntry[]>;
+      pickFolder?: (addAuthorized?: boolean) => Promise<{
+        canceled: boolean;
+        path?: string;
+        authorizedFolders?: AuthorizedFolderEntry[];
+      }>;
+      removeAuthorizedFolder?: (folderPath: string) => Promise<AuthorizedFolderEntry[]>;
+      pickFiles?: () => Promise<{
+        canceled: boolean;
+        files: Array<{ name: string; size: number; dataBase64: string }>;
+      }>;
+      saveWorkspaceFile?: (payload: {
+        relativePath: string;
+        filename?: string;
+      }) => Promise<{ canceled: boolean; ok?: boolean; savedPath?: string; error?: string }>;
+      openExternalUrl?: (url: string) => Promise<{ ok: boolean; url?: string; error?: string }>;
+      openLocalPath?: (targetPath: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
+      trashItem?: (targetPath: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
+      launchApp?: (appName: string) => Promise<{ ok: boolean; unsupported?: boolean; error?: string }>;
+      listWindows?: () => Promise<{
+        ok: boolean;
+        unsupported?: boolean;
+        windows: DesktopWindowInfo[];
+        error?: string;
+      }>;
+      focusWindow?: (titleContains: string) => Promise<{
+        ok: boolean;
+        unsupported?: boolean;
+        title?: string;
+        error?: string;
+      }>;
+      runCommand?: (payload: {
+        command: string;
+        cwd?: string;
+        approvedByUser: boolean;
+      }) => Promise<DesktopCommandResult>;
+      stopCommand?: () => Promise<boolean>;
       restoreWindow: () => Promise<boolean>;
       quitApp: () => Promise<boolean>;
       onOpenLiveCall: (cb: () => void) => () => void;
@@ -97,8 +139,10 @@ interface SimpleSettingsViewProps {
   hasGmailToken: boolean;
   settings: TropaPersistentSettings;
   permissions: PermissionStore;
+  authorizedFolders: AuthorizedFolderEntry[];
   developerMode: boolean;
   onChangeSettings: (next: TropaPersistentSettings) => void;
+  onAuthorizedFoldersChange: (next: AuthorizedFolderEntry[]) => void;
   onRevokePermission: (capability: PermissionCapability) => void;
   onRequestPermission: (
     capability: PermissionCapability,
@@ -130,8 +174,10 @@ export function SimpleSettingsView({
   hasGmailToken,
   settings,
   permissions,
+  authorizedFolders,
   developerMode,
   onChangeSettings,
+  onAuthorizedFoldersChange,
   onRevokePermission,
   onRequestPermission,
   onToggleDeveloperMode,
@@ -177,7 +223,7 @@ export function SimpleSettingsView({
     configured: boolean;
     clientIdMasked: string;
     hasClientSecret: boolean;
-    source: 'env' | 'file' | 'none';
+    source: 'env' | 'packaged' | 'file' | 'none';
     encryptionAvailable: boolean;
   } | null>(null);
   const [oauthFeedback, setOauthFeedback] = useState<string | null>(null);
@@ -249,10 +295,10 @@ export function SimpleSettingsView({
       await loadMetas();
       if (target === 'ai') {
         setAiKeyInput('');
-        setAiFeedback({ ok: true, text: 'Chave salva. Clique em VERIFY API KEY para validar.' });
+        setAiFeedback({ ok: true, text: 'Chave salva. Clique em "Testar conexão" para validar.' });
       } else {
         setVoiceKeyInput('');
-        setVoiceFeedback({ ok: true, text: 'Chave salva. Clique em VERIFY API KEY para validar.' });
+        setVoiceFeedback({ ok: true, text: 'Chave salva. Clique em "Testar conexão" para validar.' });
       }
       onAuditLog(`Chave salva (${provider})`, 'Armazenada com criptografia no servidor.', 'security');
     } catch (err: any) {
@@ -423,13 +469,36 @@ export function SimpleSettingsView({
           ))}
         </div>
 
-        <div className="flex items-center justify-between text-xs">
-          <span className="text-zinc-400">
-            Status:{' '}
-            <span className={activeAiMeta?.status === 'connected' ? 'text-emerald-400' : activeAiMeta?.status === 'error' ? 'text-red-400' : 'text-zinc-300'}>
-              {activeAiMeta?.status === 'connected' ? 'Conectado' : activeAiMeta?.status === 'error' ? 'Erro' : activeAiMeta?.configured ? 'Não verificado' : 'Desconectado'}
-            </span>
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs rounded-xl border border-zinc-800/80 bg-[#08080A] px-3.5 py-2.5">
+          <div className="space-y-0.5">
+            <p className="text-zinc-300">
+              Ativo no chat e voz:{' '}
+              <strong className="text-white">{settings.selectedAiProvider}</strong> /{' '}
+              <span className="font-mono text-red-300">{settings.selectedAiModel}</span>
+            </p>
+            <p className="text-[11px] text-zinc-500">
+              Status do provedor selecionado:{' '}
+              <span
+                className={
+                  activeAiMeta?.status === 'connected'
+                    ? 'text-emerald-400 font-medium'
+                    : activeAiMeta?.status === 'error'
+                      ? 'text-red-400 font-medium'
+                      : activeAiMeta?.configured
+                        ? 'text-amber-300 font-medium'
+                        : 'text-zinc-400 font-medium'
+                }
+              >
+                {activeAiMeta?.status === 'connected'
+                  ? 'Conexão válida'
+                  : activeAiMeta?.status === 'error'
+                    ? 'Conexão inválida'
+                    : activeAiMeta?.configured
+                      ? 'Não testada'
+                      : 'Chave ausente'}
+              </span>
+            </p>
+          </div>
           {activeAiMeta?.configured && (
             <div className="flex items-center gap-3">
               <span className="font-mono text-zinc-400">{activeAiMeta.maskedKey}</span>
@@ -447,13 +516,21 @@ export function SimpleSettingsView({
           )}
         </div>
 
+        {!activeAiMeta?.configured && (
+          <p className="text-[11px] text-amber-200/90 bg-amber-950/30 border border-amber-900/60 rounded-xl px-3.5 py-2.5 leading-relaxed">
+            Configure sua própria chave de API do provedor <strong>{activeAiInfo.label}</strong> (clique em{' '}
+            <strong>GET API KEY</strong> acima, gere a chave no site oficial, cole abaixo, clique em{' '}
+            <strong>Salvar</strong> e depois em <strong>Testar conexão</strong>). O TROPA AI Desktop não inclui chave privada embutida nem plano hospedado ilimitado.
+          </p>
+        )}
+
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
             <input
               type={showAiKey ? 'text' : 'password'}
               value={aiKeyInput}
               onChange={(e) => setAiKeyInput(e.target.value)}
-              placeholder={`Chave ${activeAiInfo.label}`}
+              placeholder={`Cole sua chave ${activeAiInfo.label}`}
               className="w-full bg-[#050505] border border-zinc-800 rounded-xl pl-3.5 pr-10 py-2 text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-600"
             />
             <button
@@ -479,7 +556,7 @@ export function SimpleSettingsView({
             onClick={() => void handleVerify(aiTab, 'ai')}
             className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-xs font-semibold text-white whitespace-nowrap"
           >
-            VERIFY API KEY
+            Testar conexão
           </button>
         </div>
 
@@ -607,7 +684,7 @@ export function SimpleSettingsView({
             onClick={() => void handleVerify(voiceTab, 'voice')}
             className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-xs font-semibold text-white whitespace-nowrap"
           >
-            VERIFY API KEY
+            Testar conexão
           </button>
         </div>
 
@@ -832,6 +909,66 @@ export function SimpleSettingsView({
             );
           })}
         </div>
+
+        {/* Persistent Authorized Folders (Windows Electron) */}
+        <div className="pt-3 border-t border-zinc-800/80 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-white">Pastas Autorizadas no Windows</h3>
+              <p className="text-[11px] text-zinc-400">
+                Por padrão o TROPA usa apenas o workspace isolado. Adicione pastas extras se desejar acesso direto.
+              </p>
+            </div>
+            {window.tropaDesktop?.pickFolder && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await window.tropaDesktop?.pickFolder?.(true);
+                  if (res && !res.canceled && Array.isArray(res.authorizedFolders)) {
+                    onAuthorizedFoldersChange(res.authorizedFolders);
+                    onAuditLog('Pasta autorizada', res.path || '', 'security');
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-white inline-flex items-center gap-1.5"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                <span>Autorizar pasta</span>
+              </button>
+            )}
+          </div>
+          {!window.tropaDesktop?.pickFolder ? (
+            <p className="text-[11px] text-zinc-500">
+              A seleção nativa de pastas do Windows está disponível no aplicativo instalado (TROPA AI .EXE).
+            </p>
+          ) : authorizedFolders.length === 0 ? (
+            <p className="text-[11px] text-zinc-500">Nenhuma pasta extra autorizada.</p>
+          ) : (
+            <div className="space-y-1.5">
+              {authorizedFolders.map((folder) => (
+                <div
+                  key={folder.path}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-[#060607] px-3 py-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FolderOpen className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    <span className="truncate font-mono text-zinc-200">{folder.path}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next = await window.tropaDesktop?.removeAuthorizedFolder?.(folder.path);
+                      if (Array.isArray(next)) onAuthorizedFoldersChange(next);
+                      onAuditLog('Pasta revogada', folder.path, 'security');
+                    }}
+                    className="text-red-400 hover:text-red-300 shrink-0 text-[11px]"
+                  >
+                    Remover
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* 4. MICROPHONE & WAKE WORD */}
@@ -977,7 +1114,7 @@ export function SimpleSettingsView({
               Reenviar verificação
             </button>
           )}
-          {!hasGmailToken && (
+          {GOOGLE_LOGIN_ENABLED && !hasGmailToken && (
             <button
               type="button"
               onClick={onConnectGmail}
@@ -996,52 +1133,62 @@ export function SimpleSettingsView({
           </button>
         </div>
 
-        {window.tropaDesktop?.isDesktopApp && (
-          <div className="pt-4 mt-2 border-t border-zinc-800/80 space-y-2.5">
-            <div>
-              <p className="text-xs font-medium text-zinc-200">
-                Login Google Desktop (Navegador externo + Loopback PKCE)
-              </p>
-              <p className="text-[11px] text-zinc-500 mt-0.5">
+        {!GOOGLE_LOGIN_ENABLED && (
+          <p className="text-[11px] text-zinc-500 pt-1">
+            Login com Google está temporariamente desativado nesta versão. O login por e-mail e senha funciona normalmente.
+          </p>
+        )}
+
+        {GOOGLE_LOGIN_ENABLED && window.tropaDesktop?.isDesktopApp && (
+          <details className="pt-3 mt-2 border-t border-zinc-800/80 text-xs">
+            <summary className="cursor-pointer text-zinc-400 hover:text-zinc-200 select-none">
+              Opções avançadas (desenvolvedor) — Google OAuth Desktop
+            </summary>
+            <div className="pt-3 space-y-2.5">
+              <p className="text-[11px] text-zinc-500 leading-relaxed">
                 {desktopOAuthStatus?.configured
-                  ? `Configurado (${desktopOAuthStatus.clientIdMasked}${desktopOAuthStatus.hasClientSecret ? ' • com secret criptografado' : ''}).`
-                  : 'Nenhuma credencial OAuth "App para computador" importada ainda.'}
+                  ? desktopOAuthStatus.source === 'packaged'
+                    ? `Usando credencial OAuth Desktop incluída no instalador (${desktopOAuthStatus.clientIdMasked}).`
+                    : desktopOAuthStatus.source === 'env'
+                      ? `Usando variável de ambiente (${desktopOAuthStatus.clientIdMasked}).`
+                      : `Usando override local criptografado (${desktopOAuthStatus.clientIdMasked}).`
+                  : 'Nenhuma credencial OAuth Desktop padrão detectada neste build.'}
               </p>
-            </div>
-            {oauthFeedback && <p className="text-[11px] text-zinc-300">{oauthFeedback}</p>}
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  setOauthFeedback(null);
-                  const res = await window.tropaDesktop?.importGoogleOAuthJson?.();
-                  if (!res || res.canceled) return;
-                  if (!res.ok) {
-                    setOauthFeedback(res.error || 'Falha ao importar JSON OAuth.');
-                    return;
-                  }
-                  if (res.status) setDesktopOAuthStatus(res.status);
-                  setOauthFeedback('Credencial Google OAuth Desktop salva com segurança.');
-                }}
-                className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-[11px] text-zinc-200"
-              >
-                {desktopOAuthStatus?.configured ? 'Atualizar JSON OAuth' : 'Importar JSON OAuth (Desktop)'}
-              </button>
-              {desktopOAuthStatus?.configured && desktopOAuthStatus.source === 'file' && (
+              {oauthFeedback && <p className="text-[11px] text-zinc-300">{oauthFeedback}</p>}
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={async () => {
-                    const next = await window.tropaDesktop?.clearGoogleOAuthConfig?.();
-                    if (next) setDesktopOAuthStatus(next);
-                    setOauthFeedback('Credencial local removida.');
+                    setOauthFeedback(null);
+                    const res = await window.tropaDesktop?.importGoogleOAuthJson?.();
+                    if (!res || res.canceled) return;
+                    if (!res.ok) {
+                      setOauthFeedback(res.error || 'Falha ao importar JSON OAuth.');
+                      return;
+                    }
+                    if (res.status) setDesktopOAuthStatus(res.status);
+                    setOauthFeedback('Override local de credencial OAuth Desktop salvo.');
                   }}
-                  className="px-3 py-1.5 rounded-lg border border-red-900/70 hover:bg-red-950/50 text-[11px] text-red-300"
+                  className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-[11px] text-zinc-200"
                 >
-                  Remover credencial
+                  Importar JSON OAuth (avançado)
                 </button>
-              )}
+                {desktopOAuthStatus?.configured && desktopOAuthStatus.source === 'file' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next = await window.tropaDesktop?.clearGoogleOAuthConfig?.();
+                      if (next) setDesktopOAuthStatus(next);
+                      setOauthFeedback('Override local removido.');
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-red-900/70 hover:bg-red-950/50 text-[11px] text-red-300"
+                  >
+                    Remover override
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          </details>
         )}
       </section>
 

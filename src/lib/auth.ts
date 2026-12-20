@@ -20,6 +20,10 @@ export const GMAIL_SCOPES = [
   'https://www.googleapis.com/auth/gmail.send',
 ] as const;
 
+// Temporarily disabled in v4.1 while preserving all Google OAuth + Firebase code
+// for one-flag reactivation later.
+export const GOOGLE_LOGIN_ENABLED = false;
+
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 
@@ -58,6 +62,13 @@ export const initAuth = (
 };
 
 export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
+  if (!GOOGLE_LOGIN_ENABLED) {
+    const err: any = new Error(
+      'O login com Google está temporariamente desativado nesta versão. Use seu e-mail e senha.'
+    );
+    err.code = 'GOOGLE_LOGIN_DISABLED';
+    throw err;
+  }
   try {
     isSigningIn = true;
 
@@ -186,7 +197,7 @@ export function translateFirebaseAuthError(err: any): string {
     case 'auth/too-many-requests':
       return 'Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente.';
     case 'OAUTH_NOT_CONFIGURED':
-      return 'Importe o arquivo JSON da credencial Google OAuth ("App para computador") abaixo antes de entrar com Google no desktop.';
+      return 'O login Google não está configurado neste instalador. Use e-mail e senha ou defina a credencial OAuth Desktop no build (veja Configurações → Modo Desenvolvedor).';
     case 'OAUTH_CANCELLED':
       return 'O login com Google foi cancelado.';
     case 'OAUTH_TIMEOUT':
@@ -195,9 +206,11 @@ export function translateFirebaseAuthError(err: any): string {
     case 'OAUTH_NONCE_MISMATCH':
       return 'Falha na verificação de segurança do retorno OAuth. Tente entrar novamente.';
     case 'OAUTH_CLIENT_SECRET_MISSING':
-      return 'O Google exigiu o client_secret desta credencial. Importe o JSON completo do tipo "App para computador" no Google Cloud Console.';
+      return 'O Google exigiu o client_secret desta credencial OAuth Desktop. Configure a credencial completa no build do instalador.';
     case 'OAUTH_WRONG_CLIENT_TYPE':
       return 'Use uma credencial OAuth do tipo "App para computador" (Desktop app), não "Aplicativo da Web".';
+    case 'GOOGLE_LOGIN_DISABLED':
+      return 'O login com Google está temporariamente desativado nesta versão. Use seu e-mail e senha.';
     default:
       return rawMessage || 'Não foi possível concluir a autenticação.';
   }

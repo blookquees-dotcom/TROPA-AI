@@ -1,8 +1,37 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Send, Mic, MicOff, Trash2 } from 'lucide-react';
-import type { TropaPersistentSettings } from '../types';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
+import {
+  Send,
+  Mic,
+  MicOff,
+  Trash2,
+  Settings,
+  Paperclip,
+  FolderOpen,
+  FileArchive,
+  FileText,
+  Download,
+  ExternalLink,
+  CheckCircle2,
+  XCircle,
+  Loader2,
+  Clock,
+  OctagonX,
+  X,
+  Play,
+  FolderPlus,
+  RefreshCw,
+} from 'lucide-react';
+import type {
+  GeneratedArtifact,
+  TaskProgressStep,
+  TropaPersistentSettings,
+  UnifiedExecutionResult,
+  WorkspaceFileInfo,
+  YouTubeSearchResult,
+} from '../types';
 import { startVoiceRecognition, type SpeechHandle } from '../lib/speech';
 import { universalVoice } from '../lib/universalVoice';
+import { FormattedMessage } from './FormattedMessage';
 
 const TROPA_ICON = '/src/assets/images/tropa_app_icon_1797724086505.jpg';
 const CHAT_STORAGE_KEY = 'tropa_ai_chat_history_v2';
@@ -12,6 +41,12 @@ export interface SimpleChatMessage {
   role: 'user' | 'assistant';
   text: string;
   createdAt: string;
+  attachments?: Array<{ name: string; relativePath: string }>;
+  steps?: TaskProgressStep[];
+  artifacts?: GeneratedArtifact[];
+  youtubeResult?: YouTubeSearchResult | null;
+  openedUrls?: string[];
+  summary?: string;
 }
 
 function loadMessages(): SimpleChatMessage[] {
@@ -25,19 +60,72 @@ function loadMessages(): SimpleChatMessage[] {
   }
 }
 
-interface ChatViewProps {
-  settings: TropaPersistentSettings;
-  onStartLiveCall: () => void;
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function ChatView({ settings, onStartLiveCall }: ChatViewProps) {
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      resolve(result.replace(/^data:[^;]+;base64,/, ''));
+    };
+    reader.onerror = () => reject(new Error(`Falha ao ler ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+interface ChatViewProps {
+  settings: TropaPersistentSettings;
+  activeTaskLabel: string | null;
+  activeSteps: TaskProgressStep[];
+  isExecutingTask: boolean;
+  onStartLiveCall: () => void;
+  onOpenSettings?: () => void;
+  onStopExecution?: () => void;
+  onRunUnifiedRequest: (params: {
+    message: string;
+    attachedPaths: string[];
+    history: Array<{ role: 'user' | 'assistant'; text: string }>;
+    onStepsUpdate: (steps: TaskProgressStep[]) => void;
+  }) => Promise<UnifiedExecutionResult>;
+}
+
+export function ChatView({
+  settings,
+  activeTaskLabel,
+  activeSteps,
+  isExecutingTask,
+  onStartLiveCall,
+  onOpenSettings,
+  onStopExecution,
+  onRunUnifiedRequest,
+}: ChatViewProps) {
   const [messages, setMessages] = useState<SimpleChatMessage[]>(loadMessages);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const [listening, setListening] = useState(false);
-  const [friendlyError, setFriendlyError] = useState<string | null>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<
+    Array<{ name: string; relativePath: string; size: number }>
+  >([]);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileInfo[]>([]);
+  const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+  const [workspaceStatus, setWorkspaceStatus] = useState<string | null>(null);
+  const [friendlyError, setFriendlyError] = useState<{
+    message: string;
+    needsSettings?: boolean;
+  } | null>(null);
+
   const speechRef = useRef<SpeechHandle | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     try {
@@ -48,65 +136,273 @@ export function ChatView({ settings, onStartLiveCall }: ChatViewProps) {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
+  const loadWorkspaceFiles = useCallback(async () => {
+    setLoadingWorkspace(true);
+    try {
+      const res = await fetch('/api/workspace/files');
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.files)) {
+        setWorkspaceFiles(data.files);
+      }
+    } catch {
+      // Ignore
+    } finally {
+      setLoadingWorkspace(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (workspaceOpen) {
+      void loadWorkspaceFiles();
+    }
+  }, [workspaceOpen, loadWorkspaceFiles]);
+
+  const uploadBrowserFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files).slice(0, 6);
+    if (arr.length === 0) return;
+    setUploading(true);
+    setFriendlyError(null);
+    try {
+      for (const file of arr) {
+        if (file.size > 15 * 1024 * 1024) {
+          setFriendlyError({ message: `"${file.name}" excede o limite de 15 MB.` });
+          continue;
+        }
+        const dataBase64 = await fileToBase64(file);
+        const res = await fetch('/api/workspace/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: file.name, dataBase64 }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setFriendlyError({ message: data?.error || `Falha ao enviar "${file.name}".` });
+          continue;
+        }
+        if (data.info?.relativePath) {
+          setPendingAttachments((prev) => [
+            ...prev,
+            {
+              name: data.info.name,
+              relativePath: data.info.relativePath,
+              size: data.info.size,
+            },
+          ]);
+        }
+      }
+      if (workspaceOpen) void loadWorkspaceFiles();
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleAttachClick = async () => {
+    const desktop = (window as any).tropaDesktop;
+    if (desktop?.isDesktopApp && typeof desktop.pickFiles === 'function') {
+      const picked = await desktop.pickFiles();
+      if (picked?.canceled || !Array.isArray(picked?.files) || picked.files.length === 0) return;
+      setUploading(true);
+      try {
+        for (const f of picked.files) {
+          const res = await fetch('/api/workspace/upload', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filename: f.name, dataBase64: f.dataBase64 }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.info?.relativePath) {
+            setPendingAttachments((prev) => [
+              ...prev,
+              {
+                name: data.info.name,
+                relativePath: data.info.relativePath,
+                size: data.info.size,
+              },
+            ]);
+          }
+        }
+        if (workspaceOpen) void loadWorkspaceFiles();
+      } finally {
+        setUploading(false);
+      }
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
+  const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files?.length) {
+      void uploadBrowserFiles(e.target.files);
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (e.dataTransfer.files?.length) {
+      void uploadBrowserFiles(e.dataTransfer.files);
+    }
+  };
+
+  const handleOpenExternal = async (url: string) => {
+    const desktop = (window as any).tropaDesktop;
+    if (desktop?.openExternalUrl) {
+      await desktop.openExternalUrl(url);
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.click();
+  };
+
+  const handleSaveArtifactToFolder = async (artifact: GeneratedArtifact) => {
+    const desktop = (window as any).tropaDesktop;
+    if (desktop?.saveWorkspaceFile) {
+      const res = await desktop.saveWorkspaceFile({
+        relativePath: artifact.relativePath,
+        filename: artifact.name,
+      });
+      if (res?.ok) {
+        setWorkspaceStatus(`Salvo em: ${res.savedPath}`);
+      } else if (!res?.canceled && res?.error) {
+        setFriendlyError({ message: res.error });
+      }
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = artifact.downloadUrl;
+    a.download = artifact.name;
+    a.click();
+  };
+
+  const handleZipWorkspaceItem = async (relPath: string) => {
+    setWorkspaceStatus(null);
+    const res = await fetch('/api/workspace/zip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sourcePaths: [relPath] }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.artifact) {
+      setWorkspaceStatus(`ZIP criado: ${data.artifact.name}`);
+      void loadWorkspaceFiles();
+    } else {
+      setFriendlyError({ message: data?.error || 'Erro ao compactar item.' });
+    }
+  };
+
+  const handleDeleteWorkspaceItem = async (relPath: string) => {
+    setWorkspaceStatus(null);
+    const res = await fetch('/api/workspace/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: relPath, permanent: false }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setWorkspaceStatus(`Movido para a lixeira recuperável: ${relPath}`);
+      void loadWorkspaceFiles();
+    } else {
+      setFriendlyError({ message: data?.error || 'Erro ao mover item para a lixeira.' });
+    }
+  };
+
+  const handleCreateQuickFolder = async () => {
+    const folderName = `nova-pasta-${Date.now().toString().slice(-4)}`;
+    const res = await fetch('/api/workspace/folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: folderName }),
+    });
+    if (res.ok) {
+      setWorkspaceStatus(`Pasta criada: ${folderName}`);
+      void loadWorkspaceFiles();
+    }
+  };
+
   const sendMessage = async (text: string) => {
     const clean = text.trim();
-    if (!clean || sending) return;
+    if ((!clean && pendingAttachments.length === 0) || sending) return;
 
+    const currentAttachments = [...pendingAttachments];
     setFriendlyError(null);
     setInput('');
+    setPendingAttachments([]);
+
     const userMsg: SimpleChatMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
-      text: clean,
+      text: clean || `Analise o(s) arquivo(s): ${currentAttachments.map((a) => a.name).join(', ')}`,
       createdAt: new Date().toISOString(),
+      attachments: currentAttachments.map((a) => ({ name: a.name, relativePath: a.relativePath })),
     };
+
     const nextHistory = [...messages.slice(-10), userMsg];
     setMessages((prev) => [...prev, userMsg]);
     setSending(true);
 
     try {
-      const res = await fetch('/api/agent/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: clean,
-          aiProvider: settings.selectedAiProvider,
-          aiModel: settings.selectedAiModel,
-          history: nextHistory.map((m) => ({ role: m.role, text: m.text })),
-          language: settings.language,
-        }),
+      const result = await onRunUnifiedRequest({
+        message: clean || 'Analise e resuma os arquivos anexados.',
+        attachedPaths: currentAttachments.map((a) => a.relativePath),
+        history: nextHistory.map((m) => ({ role: m.role, text: m.text })),
+        onStepsUpdate: () => {
+          // Live steps are displayed via activeSteps prop from App
+        },
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error('Não foi possível responder agora. Verifique sua chave de IA em Configurações.');
-      }
 
-      const replyText = String(data.reply || 'Senhor, o que posso fazer por você?');
       const assistantMsg: SimpleChatMessage = {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        text: replyText,
+        text: result.assistantMessage || 'Senhor, o que posso fazer por você?',
         createdAt: new Date().toISOString(),
+        steps: result.steps.length > 0 ? result.steps : undefined,
+        artifacts: result.artifacts.length > 0 ? result.artifacts : undefined,
+        youtubeResult: result.youtubeResult,
+        openedUrls: result.openedUrls.length > 0 ? result.openedUrls : undefined,
+        summary: result.summary || undefined,
       };
       setMessages((prev) => [...prev, assistantMsg]);
 
-      if (settings.autoSpeakResponses) {
+      if (result.artifacts.length > 0 && workspaceOpen) {
+        void loadWorkspaceFiles();
+      }
+
+      if (settings.autoSpeakResponses && result.spokenSummary) {
         void universalVoice.speakWithProvider(
           {
             provider: settings.selectedVoiceProvider,
             voiceId: settings.selectedVoiceId,
-            text: replyText,
+            text: result.spokenSummary,
             language: settings.language,
           },
           {
-            onError: () => {
-              // Silent fallback when no external voice provider is active
+            onError: (msg) => {
+              setFriendlyError({
+                message: `Resposta exibida, mas não foi possível reproduzir em voz: ${msg}`,
+                needsSettings: true,
+              });
             },
           }
         );
       }
     } catch (err: any) {
-      setFriendlyError(err?.message || 'Não foi possível enviar sua mensagem.');
+      if (err?.name === 'AbortError') return;
+      const code = String(err?.code || '');
+      const status = Number(err?.status || 0);
+      const needsSettings =
+        code === 'API_KEY_MISSING' ||
+        code === 'API_KEY_INVALID' ||
+        code === 'MODEL_INVALID' ||
+        status === 401 ||
+        status === 403;
+      setFriendlyError({
+        message: err?.message || 'Não foi possível enviar sua mensagem.',
+        needsSettings,
+      });
     } finally {
       setSending(false);
     }
@@ -139,7 +435,7 @@ export function ChatView({ settings, onStartLiveCall }: ChatViewProps) {
         }
       },
       onError: (msg) => {
-        setFriendlyError(msg);
+        setFriendlyError({ message: msg });
         setListening(false);
       },
     });
@@ -151,6 +447,8 @@ export function ChatView({ settings, onStartLiveCall }: ChatViewProps) {
 
   const handleClear = () => {
     setMessages([]);
+    setFriendlyError(null);
+    setPendingAttachments([]);
     try {
       window.localStorage.removeItem(CHAT_STORAGE_KEY);
     } catch {
@@ -158,12 +456,169 @@ export function ChatView({ settings, onStartLiveCall }: ChatViewProps) {
     }
   };
 
+  const renderStepIcon = (status: TaskProgressStep['status']) => {
+    switch (status) {
+      case 'completed':
+        return <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
+      case 'running':
+        return <Loader2 className="w-3.5 h-3.5 text-red-400 animate-spin shrink-0" />;
+      case 'failed':
+      case 'aborted':
+        return <XCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />;
+      default:
+        return <Clock className="w-3.5 h-3.5 text-zinc-500 shrink-0" />;
+    }
+  };
+
   return (
-    <div className="h-full flex flex-col max-w-3xl mx-auto px-4 sm:px-6">
+    <div
+      className={`h-full flex flex-col max-w-4xl mx-auto px-4 sm:px-6 relative ${
+        isDragging ? 'ring-2 ring-red-600/80 ring-inset rounded-2xl' : ''
+      }`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={handleDrop}
+    >
+      {/* Top compact toolbar: Workspace drawer toggle & Clear */}
+      <div className="pt-3 pb-1 flex items-center justify-between gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => setWorkspaceOpen((v) => !v)}
+          className={`px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+            workspaceOpen
+              ? 'border-red-600/80 bg-red-950/30 text-red-200'
+              : 'border-zinc-800 bg-[#0D0D0F] text-zinc-300 hover:text-white hover:border-zinc-700'
+          }`}
+        >
+          <FolderOpen className="w-3.5 h-3.5" />
+          <span>Workspace e Arquivos</span>
+        </button>
+
+        {messages.length > 0 && (
+          <button
+            type="button"
+            onClick={handleClear}
+            className="text-xs text-zinc-500 hover:text-red-400 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Limpar conversa</span>
+          </button>
+        )}
+      </div>
+
+      {/* Collapsible Isolated Workspace Drawer */}
+      {workspaceOpen && (
+        <div className="my-2 rounded-2xl border border-zinc-800/90 bg-[#0B0B0D] p-4 space-y-3 shrink-0 max-h-64 overflow-y-auto">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-semibold text-white">Arquivos no Workspace Isolado</h2>
+              <p className="text-[11px] text-zinc-500">
+                Arquivos enviados nunca são executados automaticamente. Exclusões vão para a lixeira recuperável.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleCreateQuickFolder()}
+                className="px-2.5 py-1 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-[11px] text-zinc-200 inline-flex items-center gap-1"
+              >
+                <FolderPlus className="w-3 h-3" />
+                <span>Nova pasta</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadWorkspaceFiles()}
+                className="p-1.5 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-zinc-300"
+                title="Atualizar lista"
+              >
+                <RefreshCw className={`w-3 h-3 ${loadingWorkspace ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspaceOpen(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {workspaceStatus && (
+            <p className="text-[11px] text-emerald-300 bg-emerald-950/30 border border-emerald-900/50 rounded-lg px-2.5 py-1.5">
+              {workspaceStatus}
+            </p>
+          )}
+
+          {workspaceFiles.length === 0 ? (
+            <p className="text-xs text-zinc-500 py-2">Nenhum arquivo criado ou enviado ainda.</p>
+          ) : (
+            <div className="divide-y divide-zinc-800/70">
+              {workspaceFiles.map((f) => (
+                <div
+                  key={f.relativePath}
+                  className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0 flex items-center gap-2">
+                    {f.isDirectory ? (
+                      <FolderOpen className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    ) : f.kind === 'zip' ? (
+                      <FileArchive className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    ) : (
+                      <FileText className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                    )}
+                    <span className="truncate text-zinc-200 font-mono text-[11px]">
+                      {f.relativePath}
+                    </span>
+                    {!f.isDirectory && (
+                      <span className="text-[10px] text-zinc-500 shrink-0">
+                        {formatBytes(f.size)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {!f.isDirectory && f.downloadUrl && (
+                      <a
+                        href={f.downloadUrl}
+                        download={f.name}
+                        className="p-1 rounded hover:bg-zinc-800 text-zinc-300 hover:text-white"
+                        title="Baixar"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                    {f.kind !== 'zip' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleZipWorkspaceItem(f.relativePath)}
+                        className="p-1 rounded hover:bg-zinc-800 text-zinc-300 hover:text-amber-300"
+                        title="Gerar ZIP"
+                      >
+                        <FileArchive className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteWorkspaceItem(f.relativePath)}
+                      className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-red-400"
+                      title="Mover para lixeira"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Message area */}
-      <div className="flex-1 overflow-y-auto py-8 space-y-5">
+      <div className="flex-1 overflow-y-auto py-4 space-y-5">
         {messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center gap-5 py-12">
+          <div className="h-full flex flex-col items-center justify-center text-center gap-5 py-10">
             <div className="w-20 h-20 rounded-2xl overflow-hidden border border-red-900/60 bg-black shadow-[0_0_40px_rgba(220,38,38,0.22)]">
               <img
                 src={TROPA_ICON}
@@ -172,12 +627,12 @@ export function ChatView({ settings, onStartLiveCall }: ChatViewProps) {
                 className="w-full h-full object-cover"
               />
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 max-w-md">
               <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 Senhor, o que posso fazer por você?
               </h1>
-              <p className="text-sm text-zinc-400">
-                Converse por texto ou inicie uma chamada de voz com o {settings.avatar.displayName || 'TROPA'}.
+              <p className="text-sm text-zinc-400 leading-relaxed">
+                Converse, envie arquivos, crie projetos com ZIP, pesquise e abra vídeos no YouTube ou controle aplicativos — por texto aqui ou por voz no Live Call.
               </p>
             </div>
             <button
@@ -190,38 +645,243 @@ export function ChatView({ settings, onStartLiveCall }: ChatViewProps) {
           </div>
         ) : (
           <>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={handleClear}
-                className="text-xs text-zinc-500 hover:text-red-400 inline-flex items-center gap-1.5 transition-colors"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Limpar conversa</span>
-              </button>
-            </div>
-
             {messages.map((msg) => (
               <div
                 key={msg.id}
                 className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-[82%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap break-words ${
+                  className={`rounded-2xl px-4 py-3 text-sm leading-relaxed break-words space-y-3 ${
                     msg.role === 'user'
-                      ? 'bg-red-700 text-white'
-                      : 'bg-[#111113] border border-zinc-800/90 text-zinc-100'
+                      ? 'max-w-[82%] bg-red-700 text-white whitespace-pre-wrap'
+                      : 'w-full max-w-[94%] bg-[#111113] border border-zinc-800/90 text-zinc-100'
                   }`}
                 >
-                  {msg.text}
+                  {msg.role === 'assistant' ? (
+                    <>
+                      <FormattedMessage text={msg.text} />
+
+                      {/* Execution Steps Summary */}
+                      {msg.steps && msg.steps.length > 0 && (
+                        <div className="rounded-xl border border-zinc-800 bg-[#08080A] p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                            <span>Etapas executadas</span>
+                            {msg.summary && <span className="text-zinc-300 normal-case font-normal">{msg.summary}</span>}
+                          </div>
+                          <ul className="space-y-1.5">
+                            {msg.steps.map((step) => (
+                              <li key={step.id} className="flex items-start gap-2 text-xs">
+                                {renderStepIcon(step.status)}
+                                <div className="min-w-0">
+                                  <span className="text-zinc-200 font-medium">{step.title}</span>
+                                  {step.detail && (
+                                    <p className="text-[11px] text-zinc-400 break-words">{step.detail}</p>
+                                  )}
+                                  {step.error && (
+                                    <p className="text-[11px] text-red-300 break-words">{step.error}</p>
+                                  )}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {/* YouTube Match Card */}
+                      {msg.youtubeResult && (
+                        <div className="rounded-xl border border-red-900/60 bg-[#120809] p-3.5 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-red-400">
+                              YouTube · {msg.youtubeResult.query}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenExternal(msg.youtubeResult!.searchUrl)}
+                              className="text-[11px] text-zinc-300 hover:text-white inline-flex items-center gap-1"
+                            >
+                              <span>Abrir busca</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          </div>
+
+                          {msg.youtubeResult.bestMatch ? (
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg bg-[#09090B] border border-zinc-800/80 p-2.5">
+                              <div className="flex items-center gap-3 min-w-0">
+                                {msg.youtubeResult.bestMatch.thumbnailUrl && (
+                                  <img
+                                    src={msg.youtubeResult.bestMatch.thumbnailUrl}
+                                    alt={msg.youtubeResult.bestMatch.title}
+                                    referrerPolicy="no-referrer"
+                                    className="w-16 h-10 object-cover rounded shrink-0 bg-zinc-900"
+                                  />
+                                )}
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-white truncate">
+                                    {msg.youtubeResult.bestMatch.title}
+                                  </p>
+                                  <p className="text-[11px] text-zinc-400 truncate">
+                                    {msg.youtubeResult.bestMatch.channel} · {msg.youtubeResult.bestMatch.duration} · {msg.youtubeResult.bestMatch.matchScore}% compatibilidade
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenExternal(msg.youtubeResult!.bestMatch!.url)}
+                                className="shrink-0 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 self-start sm:self-center"
+                              >
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                                <span>Reproduzir</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <p className="text-xs text-zinc-300">
+                              {msg.youtubeResult.note || 'Clique em "Abrir busca" acima para ver os resultados no YouTube.'}
+                            </p>
+                          )}
+
+                          {msg.youtubeResult.candidates.length > 1 && (
+                            <details className="text-[11px]">
+                              <summary className="cursor-pointer text-zinc-400 hover:text-zinc-200 select-none">
+                                Ver outras {msg.youtubeResult.candidates.length - 1} opções encontradas
+                              </summary>
+                              <div className="pt-2 space-y-1">
+                                {msg.youtubeResult.candidates.slice(1).map((c) => (
+                                  <div
+                                    key={c.videoId}
+                                    className="flex items-center justify-between gap-2 py-1 border-b border-zinc-800/50 last:border-0"
+                                  >
+                                    <span className="truncate text-zinc-300">
+                                      {c.title} ({c.channel}) · {c.duration}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleOpenExternal(c.url)}
+                                      className="text-red-400 hover:text-red-300 shrink-0"
+                                    >
+                                      Abrir
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Generated File & ZIP Download Cards */}
+                      {msg.artifacts && msg.artifacts.length > 0 && (
+                        <div className="space-y-2">
+                          {msg.artifacts.map((art) => (
+                            <div
+                              key={art.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-700/80 bg-[#09090B] px-3.5 py-2.5"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                {art.kind === 'zip' ? (
+                                  <FileArchive className="w-5 h-5 text-amber-400 shrink-0" />
+                                ) : (
+                                  <FileText className="w-5 h-5 text-red-400 shrink-0" />
+                                )}
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-white truncate">{art.name}</p>
+                                  <p className="text-[11px] text-zinc-400">{formatBytes(art.size)}</p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <a
+                                  href={art.downloadUrl}
+                                  download={art.name}
+                                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>{art.kind === 'zip' ? 'Baixar ZIP' : 'Baixar'}</span>
+                                </a>
+                                {(window as any).tropaDesktop?.saveWorkspaceFile && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleSaveArtifactToFolder(art)}
+                                    className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-zinc-200 text-xs inline-flex items-center gap-1"
+                                  >
+                                    <FolderOpen className="w-3.5 h-3.5" />
+                                    <span>Salvar em pasta...</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Direct URL links */}
+                      {msg.openedUrls && msg.openedUrls.length > 0 && !msg.youtubeResult && (
+                        <div className="flex flex-wrap gap-2">
+                          {msg.openedUrls.map((url) => (
+                            <button
+                              key={url}
+                              type="button"
+                              onClick={() => void handleOpenExternal(url)}
+                              className="px-2.5 py-1 rounded-lg border border-zinc-700 hover:border-red-600/80 text-[11px] text-zinc-200 inline-flex items-center gap-1.5"
+                            >
+                              <ExternalLink className="w-3 h-3 text-red-400" />
+                              <span className="max-w-[260px] truncate">{url}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <div>{msg.text}</div>
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {msg.attachments.map((att) => (
+                            <span
+                              key={att.relativePath}
+                              className="text-[11px] bg-black/25 rounded-md px-2 py-0.5 inline-flex items-center gap-1"
+                            >
+                              <Paperclip className="w-3 h-3" />
+                              <span>{att.name}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
 
-            {sending && (
+            {/* Live Task Progress Card */}
+            {(sending || isExecutingTask) && (
               <div className="flex justify-start">
-                <div className="rounded-2xl px-4 py-3 bg-[#111113] border border-zinc-800/90 text-xs text-zinc-400">
-                  Pensando...
+                <div className="w-full max-w-[94%] rounded-2xl px-4 py-3 bg-[#111113] border border-red-900/60 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs text-zinc-200 min-w-0">
+                      <Loader2 className="w-3.5 h-3.5 text-red-400 animate-spin shrink-0" />
+                      <span className="truncate">{activeTaskLabel || 'Processando solicitação...'}</span>
+                    </div>
+                    {onStopExecution && (
+                      <button
+                        type="button"
+                        onClick={onStopExecution}
+                        className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <OctagonX className="w-3 h-3" />
+                        <span>STOP</span>
+                      </button>
+                    )}
+                  </div>
+                  {activeSteps.length > 0 && (
+                    <ul className="space-y-1 border-t border-zinc-800/80 pt-2">
+                      {activeSteps.map((st) => (
+                        <li key={st.id} className="flex items-center gap-2 text-xs text-zinc-300">
+                          {renderStepIcon(st.status)}
+                          <span className="truncate">{st.title}</span>
+                          <span className="text-[10px] text-zinc-500 ml-auto shrink-0">{st.toolLabel}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </div>
             )}
@@ -231,14 +891,79 @@ export function ChatView({ settings, onStartLiveCall }: ChatViewProps) {
       </div>
 
       {friendlyError && (
-        <p role="alert" className="mb-3 text-xs text-red-200 bg-red-950/40 border border-red-900/70 rounded-xl px-4 py-2.5 text-center">
-          {friendlyError}
-        </p>
+        <div
+          role="alert"
+          className="mb-3 text-xs text-red-200 bg-red-950/40 border border-red-900/70 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+        >
+          <span>{friendlyError.message}</span>
+          {friendlyError.needsSettings && onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="shrink-0 px-3 py-1.5 rounded-lg bg-red-600/30 hover:bg-red-600/50 border border-red-700/70 text-red-100 font-medium inline-flex items-center gap-1.5 self-start sm:self-center transition-colors"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Abrir Configurações</span>
+            </button>
+          )}
+        </div>
       )}
 
+      {/* Pending attachment chips */}
+      {pendingAttachments.length > 0 && (
+        <div className="pb-2 flex flex-wrap gap-2">
+          {pendingAttachments.map((att) => (
+            <span
+              key={att.relativePath}
+              className="inline-flex items-center gap-1.5 text-xs bg-[#17171A] border border-zinc-700 text-zinc-200 rounded-lg px-2.5 py-1"
+            >
+              <Paperclip className="w-3 h-3 text-red-400" />
+              <span className="max-w-[180px] truncate">{att.name}</span>
+              <span className="text-[10px] text-zinc-500">{formatBytes(att.size)}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setPendingAttachments((prev) =>
+                    prev.filter((item) => item.relativePath !== att.relativePath)
+                  )
+                }
+                className="text-zinc-400 hover:text-white"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Hidden file picker */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        onChange={handleFileInputChange}
+        className="hidden"
+        accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json,.js,.ts,.tsx,.py,.html,.css,.ps1,.zip,.docx,.xlsx"
+      />
+
       {/* Composer */}
-      <form onSubmit={handleSubmit} className="pb-6 pt-2">
-        <div className="flex items-end gap-2 bg-[#0E0E10] border border-zinc-800 focus-within:border-red-600/80 rounded-2xl p-2.5 transition-colors">
+      <form onSubmit={handleSubmit} className="pb-5 pt-1">
+        <div className="flex items-end gap-1.5 bg-[#0E0E10] border border-zinc-800 focus-within:border-red-600/80 rounded-2xl p-2.5 transition-colors">
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => void handleAttachClick()}
+            className="p-2.5 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-800/80 disabled:opacity-50 transition-colors shrink-0"
+            aria-label="Anexar arquivo"
+            title="Anexar arquivo (PDF, imagem, código, doc, ZIP)"
+          >
+            {uploading ? (
+              <Loader2 className="w-5 h-5 animate-spin text-red-400" />
+            ) : (
+              <Paperclip className="w-5 h-5" />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={handleToggleMic}
@@ -263,13 +988,13 @@ export function ChatView({ settings, onStartLiveCall }: ChatViewProps) {
               }
             }}
             rows={1}
-            placeholder="Envie uma mensagem para o TROPA..."
+            placeholder="Converse ou peça uma tarefa (arquivos, ZIP, YouTube, código, apps)..."
             className="flex-1 bg-transparent resize-none text-sm text-white placeholder:text-zinc-500 py-2.5 px-1 focus:outline-none max-h-36"
           />
 
           <button
             type="submit"
-            disabled={!input.trim() || sending}
+            disabled={(!input.trim() && pendingAttachments.length === 0) || sending}
             className="p-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white transition-colors shrink-0"
             aria-label="Enviar"
             title="Enviar"

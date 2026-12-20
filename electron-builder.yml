@@ -19,6 +19,10 @@ extraResources:
     to: dist
   - from: dist-server
     to: dist-server
+  - from: build
+    to: .
+    filter:
+      - google-oauth-desktop.json
 
 win:
   target:

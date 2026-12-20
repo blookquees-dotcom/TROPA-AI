@@ -25,6 +25,36 @@ export interface ServerModelOption {
   isFree?: boolean;
 }
 
+export const PROVIDER_DISPLAY_NAMES: Record<ProviderId, string> = {
+  google: 'Google AI (Gemini)',
+  openai: 'OpenAI',
+  xai: 'xAI (Grok)',
+  openrouter: 'OpenRouter',
+  elevenlabs: 'ElevenLabs',
+  cartesia: 'Cartesia',
+  openai_tts: 'OpenAI TTS',
+};
+
+export const DEFAULT_MODEL_BY_PROVIDER: Record<'google' | 'openai' | 'xai' | 'openrouter', string> = {
+  google: 'gemini-helium',
+  openai: 'gpt-4o-mini',
+  xai: 'grok-2-latest',
+  openrouter: 'meta-llama/llama-3.1-8b-instruct:free',
+};
+
+export function isModelCompatibleWithProvider(
+  provider: 'google' | 'openai' | 'xai' | 'openrouter',
+  model: string
+): boolean {
+  const clean = (model || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (provider === 'google') return clean.startsWith('gemini');
+  if (provider === 'openai') return !clean.startsWith('gemini') && !clean.startsWith('grok');
+  if (provider === 'xai') return clean.includes('grok') || (!clean.startsWith('gemini') && !clean.startsWith('gpt-'));
+  // OpenRouter supports provider/model slugs and many aliases
+  return !clean.startsWith('gemini-helium');
+}
+
 const GEMINI_TTS_VOICES: ServerVoiceOption[] = [
   {
     id: 'Kore',
@@ -228,7 +258,11 @@ export async function verifyProvider(provider: ProviderId): Promise<{ ok: boolea
 
     return { ok: false, message: 'Provedor não suportado.' };
   } catch (err: any) {
-    const msg = err?.message || 'Falha de rede ao verificar o provedor.';
+    const raw = String(err?.message || '');
+    const msg =
+      raw.includes('fetch failed') || raw.includes('ENOTFOUND') || raw.includes('ECONNREFUSED')
+        ? `Sem conexão com ${PROVIDER_DISPLAY_NAMES[provider]}. Verifique sua internet.`
+        : raw || 'Falha de rede ao verificar o provedor.';
     setProviderStatus(provider, 'error', msg);
     return { ok: false, message: msg };
   }
@@ -632,4 +666,81 @@ export async function streamExternalChatCompletion(
 
   return full;
 }
+
+/**
+ * Server-side speech-to-text fallback used when Electron's built-in Chromium
+ * Web Speech API returns 'network' / 'service-not-allowed' or is unavailable.
+ * Uses the user's configured Google AI (Gemini) or OpenAI (Whisper) key.
+ */
+export async function transcribeAudioBuffer(params: {
+  buffer: Buffer;
+  mimeType: string;
+  language?: string;
+}): Promise<{ text: string; provider: 'google' | 'openai' }> {
+  const googleKey = getProviderKey('google');
+  const openaiKey = getProviderKey('openai');
+  const lang = params.language === 'en-US' ? 'en' : 'pt';
+
+  if (googleKey) {
+    const client = new GoogleGenAI({
+      apiKey: googleKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    const interaction = await client.interactions.create({
+      model: 'gemini-3.5-flash-lite',
+      input: [
+        {
+          type: 'audio',
+          mime_type: params.mimeType,
+          data: params.buffer.toString('base64'),
+        },
+        {
+          type: 'text',
+          text:
+            lang === 'en'
+              ? 'Transcribe exactly what the user said in English. Output ONLY the plain spoken words, with no quotes or comments. If silent, output empty.'
+              : 'Transcreva exatamente o que o usuário falou em português do Brasil. Retorne SOMENTE o texto falado, sem aspas ou comentários. Se houver apenas silêncio, retorne vazio.',
+        },
+      ],
+      generation_config: { thinking_level: 'minimal' },
+      store: false,
+    });
+    return { text: (interaction.output_text || '').trim(), provider: 'google' };
+  }
+
+  if (openaiKey) {
+    const ext = params.mimeType.includes('wav')
+      ? 'wav'
+      : params.mimeType.includes('mp4')
+        ? 'm4a'
+        : params.mimeType.includes('ogg')
+          ? 'ogg'
+          : 'webm';
+    const form = new FormData();
+    const fileBytes = new Uint8Array(params.buffer);
+    form.append('file', new Blob([fileBytes], { type: params.mimeType }), `speech.${ext}`);
+    form.append('model', 'whisper-1');
+    form.append('language', lang);
+
+    const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${openaiKey}` },
+      body: form,
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`OpenAI Whisper HTTP ${res.status}: ${errText.slice(0, 200)}`);
+    }
+    const data: any = await res.json();
+    return { text: String(data?.text || '').trim(), provider: 'openai' };
+  }
+
+  const err: any = new Error(
+    'Para transcrição de voz no aplicativo Windows, configure uma chave Google AI (Gemini) ou OpenAI em Configurações → Provedor de IA.'
+  );
+  err.code = 'STT_KEY_MISSING';
+  err.status = 401;
+  throw err;
+}
+
 

@@ -71,6 +71,31 @@ jobs:
           if (-not (Test-Path "dist/index.html")) { throw "dist/index.html missing" }
           if (-not (Test-Path "dist-server/server.js")) { throw "dist-server/server.js missing" }
 
+      - name: Configure packaged Desktop Google OAuth client (RFC 8252 public client)
+        shell: pwsh
+        env:
+          TROPA_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.TROPA_GOOGLE_DESKTOP_CLIENT_ID }}
+          TROPA_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.TROPA_GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: |
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          $clientId = $env:TROPA_GOOGLE_DESKTOP_CLIENT_ID
+          $clientSecret = $env:TROPA_GOOGLE_DESKTOP_CLIENT_SECRET
+          if (-not [string]::IsNullOrWhiteSpace($clientId)) {
+            $payload = @{
+              installed = @{
+                client_id = $clientId.Trim()
+                client_secret = if ($null -ne $clientSecret) { $clientSecret.Trim() } else { "" }
+                auth_uri = "https://accounts.google.com/o/oauth2/auth"
+                token_uri = "https://oauth2.googleapis.com/token"
+                redirect_uris = @("http://127.0.0.1")
+              }
+            } | ConvertTo-Json -Depth 4
+            Set-Content -Path "build/google-oauth-desktop.json" -Value $payload -Encoding UTF8
+            Write-Host "Packaged build/google-oauth-desktop.json successfully (value redacted)."
+          } else {
+            Write-Warning "TROPA_GOOGLE_DESKTOP_CLIENT_ID secret not set. End users will not have built-in Google Desktop sign-in until this secret is configured in GitHub Actions."
+          }
+
       - name: Package Windows x64 NSIS installer (TROPA-AI-Setup.exe)
         run: npx electron-builder --win nsis --x64 --publish never
 

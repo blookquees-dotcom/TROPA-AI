@@ -14,7 +14,7 @@ import { universalVoice, type StreamingSpeechSession } from '../lib/universalVoi
 import { startMicAnalyser, type MicAnalyserHandle } from '../lib/micAnalyser';
 import { detectVoiceCommand } from '../lib/permissions';
 import { streamAgentChat } from '../lib/streamingChat';
-import { looksLikePcActionIntent } from '../lib/autonomousAgent';
+import { looksLikeUnifiedActionIntent } from '../lib/unifiedAgent';
 
 const ZERO_FRAME: AudioFrame = { level: 0, bass: 0, mid: 0, treble: 0, bins: null };
 
@@ -30,6 +30,15 @@ interface LiveCallStageProps {
   onExecuteVoiceTask?: (instruction: string) => Promise<string | null>;
 }
 
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Falha ao ler o áudio gravado.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export function LiveCallStage({
   settings,
   autoStartSignal,
@@ -38,9 +47,12 @@ export function LiveCallStage({
   onExecuteVoiceTask,
 }: LiveCallStageProps) {
   const [inCall, setInCall] = useState(false);
-  const [phase, setPhase] = useState<'idle' | 'listening' | 'thinking' | 'speaking'>('idle');
+  const [phase, setPhase] = useState<
+    'idle' | 'listening' | 'transcribing' | 'thinking' | 'speaking'
+  >('idle');
   const [micState, setMicState] = useState<LiveMicState>('muted_manual');
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const audioFrameRef = useRef<AudioFrame>(ZERO_FRAME);
   const activeCallRef = useRef(false);
@@ -49,6 +61,15 @@ export function LiveCallStage({
   const isThinkingRef = useRef(false);
   const micPermGrantedRef = useRef(false);
 
+  // When Web Speech API fails in Electron (e.g. 'network' or 'service-not-allowed'),
+  // automatically switch to real MediaRecorder + VAD -> /api/voice/transcribe STT fallback.
+  const useRecorderSttRef = useRef(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recorderStreamRef = useRef<MediaStream | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recorderActiveRef = useRef(false);
+  const speechStartedDuringRecordRef = useRef(false);
+
   const micHandleRef = useRef<MicAnalyserHandle | null>(null);
   const recognitionRef = useRef<any>(null);
   const streamSessionRef = useRef<StreamingSpeechSession | null>(null);
@@ -56,11 +77,9 @@ export function LiveCallStage({
   const restartTimerRef = useRef<number | null>(null);
   const endpointDebounceRef = useRef<number | null>(null);
 
-  // Accumulated streaming speech recognition transcript for automatic endpoint submission
   const finalBufferRef = useRef('');
   const interimBufferRef = useRef('');
   const submittingRef = useRef(false);
-
   const historyRef = useRef<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
 
   const settingsRef = useRef(settings);
@@ -77,7 +96,9 @@ export function LiveCallStage({
     } else if (micState === 'muted_manual') {
       void setTray('TROPA AI — Live Call (Microfone silenciado)');
     } else if (phase === 'speaking') {
-      void setTray('TROPA AI — Falando (Microfone pausado)');
+      void setTray('TROPA AI — Reproduzindo áudio (Microfone pausado)');
+    } else if (phase === 'transcribing') {
+      void setTray('TROPA AI — Transcrevendo voz');
     } else if (phase === 'thinking') {
       void setTray('TROPA AI — Processando');
     } else {
@@ -95,6 +116,25 @@ export function LiveCallStage({
       endpointDebounceRef.current = null;
     }
   };
+
+  const stopRecorderCapture = useCallback(() => {
+    recorderActiveRef.current = false;
+    speechStartedDuringRecordRef.current = false;
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.ondataavailable = null;
+        rec.onstop = null;
+        rec.stop();
+      } catch {
+        // Ignore
+      }
+    }
+    recorderStreamRef.current?.getTracks().forEach((t) => t.stop());
+    recorderStreamRef.current = null;
+    recordedChunksRef.current = [];
+  }, []);
 
   const stopRecognition = useCallback(() => {
     clearTimers();
@@ -114,29 +154,27 @@ export function LiveCallStage({
 
   const stopMicCapture = useCallback(() => {
     stopRecognition();
+    stopRecorderCapture();
     if (micHandleRef.current) {
       micHandleRef.current.stop();
       micHandleRef.current = null;
     }
-  }, [stopRecognition]);
+  }, [stopRecognition, stopRecorderCapture]);
 
-  const beginListeningTurnRef = useRef<() => Promise<void>>(async () => {});
+  const beginListeningTurnRef = useRef<(clearError?: boolean) => Promise<void>>(async () => {});
   const endCallRef = useRef<() => void>(() => {});
   const stopSpeakingOnlyRef = useRef<() => void>(() => {});
   const submitPendingTranscriptRef = useRef<(forcedText?: string) => void>(() => {});
 
   const pauseMicForSpeech = useCallback(() => {
     stopRecognition();
+    stopRecorderCapture();
     if (micHandleRef.current) {
       micHandleRef.current.setPaused(true);
     }
     setMicState(manualMuteRef.current ? 'muted_manual' : 'muted_speaking');
-  }, [stopRecognition]);
+  }, [stopRecognition, stopRecorderCapture]);
 
-  /**
-   * Plays a fixed phrase (such as greeting or autonomous task summary) through the selected voice
-   * provider while mic capture is strictly paused, then restores listening unless manually muted.
-   */
   const speakStaticAndResume = useCallback(
     async (text: string) => {
       if (!activeCallRef.current) return;
@@ -144,8 +182,9 @@ export function LiveCallStage({
       isThinkingRef.current = false;
       pauseMicForSpeech();
       setPhase('speaking');
-      setStatusError(null);
+      setStatusNotice(null);
 
+      let providerError: string | null = null;
       const s = settingsRef.current;
       const callbacks = {
         onStart: () => {
@@ -160,6 +199,9 @@ export function LiveCallStage({
         onEnd: () => {
           audioFrameRef.current = ZERO_FRAME;
         },
+        onError: (msg: string) => {
+          providerError = msg;
+        },
       };
 
       const ok = await universalVoice.speakWithProvider(
@@ -172,8 +214,20 @@ export function LiveCallStage({
         callbacks
       );
 
+      let hadError = false;
       if (!ok && activeCallRef.current && isSpeakingRef.current) {
-        await universalVoice.speakBrowserFallback(text, s.language, callbacks);
+        if (providerError) {
+          setStatusNotice(`Voz na nuvem indisponível — usando voz local do Windows.`);
+        }
+        const okLocal = await universalVoice.speakBrowserFallback(text, s.language, callbacks);
+        if (!okLocal && activeCallRef.current && isSpeakingRef.current) {
+          hadError = true;
+          setStatusError(
+            providerError
+              ? `Falha na voz: ${providerError}`
+              : 'Não foi possível reproduzir o áudio neste dispositivo.'
+          );
+        }
       }
 
       const stillActive = activeCallRef.current;
@@ -186,25 +240,18 @@ export function LiveCallStage({
         setMicState('muted_manual');
         setPhase('idle');
       } else {
-        await beginListeningTurnRef.current();
+        await beginListeningTurnRef.current(!hadError);
       }
     },
     [pauseMicForSpeech]
   );
 
-  /**
-   * Ultra-low-latency streaming turn:
-   * Streams LLM deltas via SSE -> enqueues each sentence immediately into the TTS pipeline ->
-   * plays the FIRST audio segment as soon as ready while subsequent sentences prefetch ->
-   * auto-restores mic when playback ends (respecting manual mute).
-   */
   const processUtteranceStreaming = useCallback(
     async (userText: string) => {
       const clean = userText.trim();
       if (!clean || !activeCallRef.current || submittingRef.current) return;
       submittingRef.current = true;
 
-      // Immediately pause microphone capture to eliminate feedback loops
       pauseMicForSpeech();
 
       abortRef.current?.abort();
@@ -214,30 +261,42 @@ export function LiveCallStage({
       isThinkingRef.current = true;
       setPhase('thinking');
       setStatusError(null);
+      setStatusNotice(null);
       audioFrameRef.current = ZERO_FRAME;
 
       const s = settingsRef.current;
       const nextHistory = [...historyRef.current.slice(-8), { role: 'user' as const, text: clean }];
       historyRef.current = nextHistory;
 
-      // Route real PC automation requests directly to the autonomous execution loop when bridge is connected
-      if (
-        bridgeConnectedRef.current &&
-        onExecuteVoiceTask &&
-        looksLikePcActionIntent(clean)
-      ) {
+      if (onExecuteVoiceTask && looksLikeUnifiedActionIntent(clean)) {
         try {
           const summary = await onExecuteVoiceTask(clean);
           submittingRef.current = false;
           if (summary && activeCallRef.current) {
-            historyRef.current = [...historyRef.current.slice(-10), { role: 'assistant', text: summary }];
+            historyRef.current = [
+              ...historyRef.current.slice(-10),
+              { role: 'assistant', text: summary },
+            ];
             await speakStaticAndResume(summary);
             return;
           }
-        } catch {
-          // Fall through to streaming reply if task routing fails
+        } catch (taskErr: any) {
+          if (taskErr?.name === 'AbortError') {
+            submittingRef.current = false;
+            return;
+          }
+          setStatusError(taskErr?.message || 'Não foi possível concluir o comando.');
+          submittingRef.current = false;
+          isThinkingRef.current = false;
+          if (activeCallRef.current && !manualMuteRef.current) {
+            await beginListeningTurnRef.current(false);
+          }
+          return;
         }
       }
+
+      let ttsErrorMsg: string | null = null;
+      let aiErrorOccurred = false;
 
       const speechSession = universalVoice.createStreamingSession(
         {
@@ -257,6 +316,10 @@ export function LiveCallStage({
           },
           onEnd: () => {
             audioFrameRef.current = ZERO_FRAME;
+          },
+          onError: (msg) => {
+            ttsErrorMsg = msg;
+            setStatusNotice(`Voz: ${msg}`);
           },
         }
       );
@@ -288,18 +351,27 @@ export function LiveCallStage({
           return;
         }
 
-        historyRef.current = [...historyRef.current.slice(-10), { role: 'assistant', text: fullReply }];
+        historyRef.current = [
+          ...historyRef.current.slice(-10),
+          { role: 'assistant', text: fullReply },
+        ];
         if (!enqueuedAny && fullReply.trim()) {
           isSpeakingRef.current = true;
           speechSession.enqueue(fullReply);
         }
 
-        // Wait until the entire queued speech finishes playing
         await speechSession.finish();
+
+        if (ttsErrorMsg && activeCallRef.current) {
+          setStatusError(ttsErrorMsg);
+        }
       } catch (err: any) {
         speechSession.cancel();
         if (err?.name === 'AbortError') return;
-        setStatusError(err?.message || 'Não foi possível responder agora.');
+        aiErrorOccurred = true;
+        setStatusError(
+          err?.message || 'Não foi possível obter resposta da IA. Verifique a chave em Configurações.'
+        );
       } finally {
         if (streamSessionRef.current === speechSession) streamSessionRef.current = null;
         if (abortRef.current === controller) abortRef.current = null;
@@ -314,7 +386,8 @@ export function LiveCallStage({
           setMicState('muted_manual');
           setPhase('idle');
         } else {
-          await beginListeningTurnRef.current();
+          // Preserve error/notice when resuming so the user always sees WHY voice/AI failed!
+          await beginListeningTurnRef.current(!aiErrorOccurred && !ttsErrorMsg);
         }
       }
     },
@@ -342,6 +415,7 @@ export function LiveCallStage({
       if (cmd === 'mute_mic') {
         manualMuteRef.current = true;
         stopRecognition();
+        stopRecorderCapture();
         micHandleRef.current?.setPaused(true);
         audioFrameRef.current = ZERO_FRAME;
         setMicState('muted_manual');
@@ -350,13 +424,13 @@ export function LiveCallStage({
       }
       if (cmd === 'unmute_mic') {
         manualMuteRef.current = false;
-        void beginListeningTurnRef.current();
+        void beginListeningTurnRef.current(true);
         return;
       }
 
       void processUtteranceStreaming(text);
     },
-    [processUtteranceStreaming, stopRecognition]
+    [processUtteranceStreaming, stopRecognition, stopRecorderCapture]
   );
 
   submitPendingTranscriptRef.current = (forcedText?: string) => {
@@ -365,6 +439,119 @@ export function LiveCallStage({
       handleVoiceCommandOrSubmit(combined);
     }
   };
+
+  const transcribeRecordedAudio = useCallback(
+    async (blob: Blob) => {
+      if (!activeCallRef.current || manualMuteRef.current || submittingRef.current) return;
+      if (blob.size < 1200) {
+        await beginListeningTurnRef.current(false);
+        return;
+      }
+      setPhase('transcribing');
+      try {
+        const audioDataUrl = await blobToDataUrl(blob);
+        const res = await fetch('/api/voice/transcribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            audioDataUrl,
+            language: settingsRef.current.language || 'pt-BR',
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setStatusError(
+            data?.error || 'Não foi possível transcrever sua fala. Verifique a chave de IA em Configurações.'
+          );
+          manualMuteRef.current = true;
+          setMicState('muted_manual');
+          setPhase('idle');
+          return;
+        }
+        const text = String(data?.text || '').trim();
+        if (!text) {
+          if (activeCallRef.current && !manualMuteRef.current) {
+            await beginListeningTurnRef.current(false);
+          }
+          return;
+        }
+        handleVoiceCommandOrSubmit(text);
+      } catch {
+        setStatusError('Falha ao enviar o áudio para transcrição.');
+        manualMuteRef.current = true;
+        setMicState('muted_manual');
+        setPhase('idle');
+      }
+    },
+    [handleVoiceCommandOrSubmit]
+  );
+
+  const startRecorderSttTurn = useCallback(async () => {
+    if (
+      !activeCallRef.current ||
+      manualMuteRef.current ||
+      isSpeakingRef.current ||
+      isThinkingRef.current ||
+      submittingRef.current
+    ) {
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined') {
+      setStatusError('Gravação de voz (MediaRecorder) não suportada neste ambiente.');
+      return;
+    }
+
+    stopRecorderCapture();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: settingsRef.current.selectedMicDeviceId
+            ? { ideal: settingsRef.current.selectedMicDeviceId }
+            : undefined,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      recorderStreamRef.current = stream;
+      recorderRef.current = recorder;
+      recordedChunksRef.current = [];
+      speechStartedDuringRecordRef.current = false;
+      recorderActiveRef.current = true;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const chunks = recordedChunksRef.current;
+        recordedChunksRef.current = [];
+        const finalMime = recorder.mimeType || 'audio/webm';
+        recorderStreamRef.current?.getTracks().forEach((t) => t.stop());
+        recorderStreamRef.current = null;
+        recorderActiveRef.current = false;
+        if (!activeCallRef.current || manualMuteRef.current || isSpeakingRef.current) return;
+        const blob = new Blob(chunks, { type: finalMime });
+        void transcribeRecordedAudio(blob);
+      };
+
+      recorder.start(250);
+      setStatusNotice('Modo de transcrição compatível com Windows ativo (fale e faça uma pausa).');
+    } catch {
+      setStatusError('Não foi possível iniciar a gravação do microfone para transcrição.');
+      manualMuteRef.current = true;
+      setMicState('muted_manual');
+      setPhase('idle');
+    }
+  }, [stopRecorderCapture, transcribeRecordedAudio]);
 
   const ensureMicAnalyserRunning = useCallback(async (): Promise<boolean> => {
     if (!micPermGrantedRef.current) {
@@ -402,24 +589,39 @@ export function LiveCallStage({
       vad: {
         endpointSilenceMs: 1050,
         onSpeechStart: () => {
-          // Cancel any premature endpoint debounce while user is still speaking
           if (endpointDebounceRef.current !== null) {
             window.clearTimeout(endpointDebounceRef.current);
             endpointDebounceRef.current = null;
           }
+          if (recorderActiveRef.current) {
+            speechStartedDuringRecordRef.current = true;
+          }
         },
         onSpeechEnd: () => {
-          // Automatic speech endpoint submission (no Send button required!)
           if (
-            activeCallRef.current &&
-            !manualMuteRef.current &&
-            !isSpeakingRef.current &&
-            !isThinkingRef.current
+            !activeCallRef.current ||
+            manualMuteRef.current ||
+            isSpeakingRef.current ||
+            isThinkingRef.current
           ) {
-            const combined = `${finalBufferRef.current} ${interimBufferRef.current}`.trim();
-            if (combined) {
-              submitPendingTranscriptRef.current(combined);
+            return;
+          }
+
+          if (useRecorderSttRef.current) {
+            if (
+              recorderActiveRef.current &&
+              speechStartedDuringRecordRef.current &&
+              recorderRef.current?.state === 'recording'
+            ) {
+              speechStartedDuringRecordRef.current = false;
+              recorderRef.current.stop();
             }
+            return;
+          }
+
+          const combined = `${finalBufferRef.current} ${interimBufferRef.current}`.trim();
+          if (combined) {
+            submitPendingTranscriptRef.current(combined);
           }
         },
       },
@@ -446,8 +648,10 @@ export function LiveCallStage({
     ) {
       return;
     }
-    if (!isSpeechRecognitionSupported()) {
-      setStatusError('Reconhecimento de voz não suportado neste navegador.');
+
+    if (useRecorderSttRef.current || !isSpeechRecognitionSupported()) {
+      useRecorderSttRef.current = true;
+      void startRecorderSttTurn();
       return;
     }
 
@@ -459,6 +663,8 @@ export function LiveCallStage({
     rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
+
+    let fatalError = false;
 
     rec.onresult = (event: any) => {
       if (
@@ -484,15 +690,12 @@ export function LiveCallStage({
       interimBufferRef.current = interim.trim();
 
       const liveCombined = `${finalBufferRef.current} ${interimBufferRef.current}`.trim();
-
-      // Immediate voice commands fire without waiting for silence endpoint
       const liveCmd = detectVoiceCommand(liveCombined);
       if (liveCmd) {
         handleVoiceCommandOrSubmit(liveCombined);
         return;
       }
 
-      // Secondary endpoint debounce in case browser fires final cleanly after pause
       if (gotFinal && finalBufferRef.current) {
         if (endpointDebounceRef.current !== null) {
           window.clearTimeout(endpointDebounceRef.current);
@@ -504,17 +707,31 @@ export function LiveCallStage({
     };
 
     rec.onerror = (event: any) => {
-      if (event?.error === 'not-allowed') {
+      const code = String(event?.error || '');
+      if (code === 'not-allowed') {
+        fatalError = true;
         setStatusError('Permissão de microfone negada pelo sistema.');
         manualMuteRef.current = true;
         setMicState('muted_manual');
         setPhase('idle');
+      } else if (code === 'audio-capture') {
+        fatalError = true;
+        setStatusError('Nenhum microfone disponível ou dispositivo ocupado.');
+        manualMuteRef.current = true;
+        setMicState('muted_manual');
+        setPhase('idle');
+      } else if (code === 'network' || code === 'service-not-allowed' || code === 'language-not-supported') {
+        // Electron often lacks built-in Google Web Speech credentials: switch cleanly to MediaRecorder STT
+        fatalError = true;
+        useRecorderSttRef.current = true;
+        stopRecognition();
+        void startRecorderSttTurn();
       }
     };
 
     rec.onend = () => {
       if (recognitionRef.current === rec) recognitionRef.current = null;
-      if (!activeCallRef.current) return;
+      if (!activeCallRef.current || fatalError) return;
 
       const pending = `${finalBufferRef.current} ${interimBufferRef.current}`.trim();
       if (pending && !manualMuteRef.current && !isSpeakingRef.current && !submittingRef.current) {
@@ -526,7 +743,8 @@ export function LiveCallStage({
         !manualMuteRef.current &&
         !isSpeakingRef.current &&
         !isThinkingRef.current &&
-        !submittingRef.current
+        !submittingRef.current &&
+        !useRecorderSttRef.current
       ) {
         clearTimers();
         restartTimerRef.current = window.setTimeout(() => {
@@ -539,27 +757,34 @@ export function LiveCallStage({
     try {
       rec.start();
     } catch {
-      // Ignore concurrent start
+      useRecorderSttRef.current = true;
+      void startRecorderSttTurn();
     }
-  }, [handleVoiceCommandOrSubmit, stopRecognition]);
+  }, [handleVoiceCommandOrSubmit, startRecorderSttTurn, stopRecognition]);
 
-  const beginListeningTurn = useCallback(async () => {
-    if (!activeCallRef.current || manualMuteRef.current) {
-      setMicState('muted_manual');
-      setPhase('idle');
-      return;
-    }
+  const beginListeningTurn = useCallback(
+    async (clearError = true) => {
+      if (!activeCallRef.current || manualMuteRef.current) {
+        setMicState('muted_manual');
+        setPhase('idle');
+        return;
+      }
 
-    finalBufferRef.current = '';
-    interimBufferRef.current = '';
-    setStatusError(null);
-    const ok = await ensureMicAnalyserRunning();
-    if (!ok || !activeCallRef.current || manualMuteRef.current) return;
+      finalBufferRef.current = '';
+      interimBufferRef.current = '';
+      if (clearError) {
+        setStatusError(null);
+        setStatusNotice(null);
+      }
+      const ok = await ensureMicAnalyserRunning();
+      if (!ok || !activeCallRef.current || manualMuteRef.current) return;
 
-    setMicState('listening');
-    setPhase('listening');
-    startRecognitionLoop();
-  }, [ensureMicAnalyserRunning, startRecognitionLoop]);
+      setMicState('listening');
+      setPhase('listening');
+      startRecognitionLoop();
+    },
+    [ensureMicAnalyserRunning, startRecognitionLoop]
+  );
 
   beginListeningTurnRef.current = beginListeningTurn;
 
@@ -583,7 +808,7 @@ export function LiveCallStage({
       setMicState('muted_manual');
       setPhase('idle');
     } else {
-      void beginListeningTurn();
+      void beginListeningTurn(true);
     }
   }, [beginListeningTurn]);
 
@@ -609,18 +834,20 @@ export function LiveCallStage({
     setPhase('idle');
     setMicState('muted_manual');
     setStatusError(null);
+    setStatusNotice(null);
   }, [stopMicCapture]);
 
   endCallRef.current = handleEndCall;
 
   const handleStartCall = useCallback(async () => {
     setStatusError(null);
+    setStatusNotice(null);
     const res = await onRequestPermission(
       'microphone',
       'O TROPA precisa acessar o microfone para iniciar o Live Call com detecção automática de fala.'
     );
     if (res === 'deny') {
-      setStatusError('Microfone negado. Autorize em Settings > Permissões para conversar.');
+      setStatusError('Microfone negado. Autorize em Configurações → Permissões para conversar.');
       return;
     }
 
@@ -629,7 +856,8 @@ export function LiveCallStage({
     manualMuteRef.current = false;
     setInCall(true);
 
-    const greeting = settingsRef.current.wakeWord.greetingText || 'Senhor, o que posso fazer por você?';
+    const greeting =
+      settingsRef.current.wakeWord.greetingText || 'Senhor, o que posso fazer por você?';
     historyRef.current = [{ role: 'assistant', text: greeting }];
     await speakStaticAndResume(greeting);
   }, [onRequestPermission, speakStaticAndResume]);
@@ -642,11 +870,12 @@ export function LiveCallStage({
       if (isSpeakingRef.current || isThinkingRef.current) {
         setMicState('muted_speaking');
       } else {
-        await beginListeningTurn();
+        await beginListeningTurn(true);
       }
     } else {
       manualMuteRef.current = true;
       stopRecognition();
+      stopRecorderCapture();
       micHandleRef.current?.setPaused(true);
       if (!isSpeakingRef.current) {
         audioFrameRef.current = ZERO_FRAME;
@@ -654,7 +883,7 @@ export function LiveCallStage({
       }
       setMicState('muted_manual');
     }
-  }, [beginListeningTurn, micState, stopRecognition]);
+  }, [beginListeningTurn, micState, stopRecognition, stopRecorderCapture]);
 
   useEffect(() => {
     if (autoStartSignal > 0 && !activeCallRef.current) {
@@ -680,7 +909,7 @@ export function LiveCallStage({
     ? 'idle'
     : phase === 'speaking'
       ? 'speaking'
-      : phase === 'thinking'
+      : phase === 'thinking' || phase === 'transcribing'
         ? 'thinking'
         : micState === 'muted_manual'
           ? 'muted'
@@ -689,20 +918,24 @@ export function LiveCallStage({
   const statusLabel = !inCall
     ? 'Pronto'
     : phase === 'speaking'
-      ? 'Speaking'
-      : phase === 'thinking'
-        ? 'Thinking'
-        : micState === 'muted_manual'
-          ? 'Muted'
-          : 'Listening';
+      ? 'Reproduzindo áudio'
+      : phase === 'transcribing'
+        ? 'Transcrevendo'
+        : phase === 'thinking'
+          ? 'Processando'
+          : micState === 'muted_manual'
+            ? 'Silenciado'
+            : 'Ouvindo';
 
   const micHint = !inCall
     ? null
     : micState === 'muted_manual'
       ? 'Microfone silenciado manualmente'
       : micState === 'muted_speaking'
-        ? 'Microfone pausado enquanto TROPA fala'
-        : 'Microfone ouvindo';
+        ? 'Microfone pausado enquanto TROPA fala (sem eco)'
+        : phase === 'transcribing'
+          ? 'Convertendo fala em texto...'
+          : 'Microfone ouvindo';
 
   return (
     <div className="h-full w-full bg-[#000000] flex flex-col items-center justify-center px-6 py-8 gap-6 select-none">
@@ -718,7 +951,7 @@ export function LiveCallStage({
                 ? 'bg-red-900'
                 : phase === 'speaking'
                   ? 'bg-orange-400 shadow-[0_0_10px_#fb923c]'
-                  : phase === 'thinking'
+                  : phase === 'thinking' || phase === 'transcribing'
                     ? 'bg-red-400 animate-pulse'
                     : micState === 'muted_manual'
                       ? 'bg-zinc-600'
@@ -741,12 +974,14 @@ export function LiveCallStage({
         />
       </div>
 
-      {/* Subtle mic state line */}
-      <div className="min-h-[20px] flex items-center justify-center">
+      {/* Subtle honest status / error feedback */}
+      <div className="min-h-[24px] max-w-md text-center flex flex-col items-center justify-center gap-1">
         {statusError ? (
-          <p role="alert" className="text-xs text-red-400">
+          <p role="alert" className="text-xs text-red-300 leading-relaxed">
             {statusError}
           </p>
+        ) : statusNotice ? (
+          <p className="text-xs text-amber-300/90 leading-relaxed">{statusNotice}</p>
         ) : micHint ? (
           <p className="text-xs text-zinc-500">{micHint}</p>
         ) : null}
@@ -766,7 +1001,6 @@ export function LiveCallStage({
           </button>
         ) : (
           <>
-            {/* Microphone mute / unmute button */}
             <button
               type="button"
               onClick={() => void handleToggleManualMute()}
@@ -789,11 +1023,10 @@ export function LiveCallStage({
               {micState === 'listening' ? <Mic className="w-6 h-6" /> : <MicOff className="w-6 h-6" />}
             </button>
 
-            {/* Stop Speaking button */}
             <button
               type="button"
               onClick={handleStopSpeaking}
-              disabled={phase !== 'speaking' && phase !== 'thinking'}
+              disabled={phase !== 'speaking' && phase !== 'thinking' && phase !== 'transcribing'}
               className="w-16 h-16 rounded-full flex items-center justify-center border border-red-800/80 bg-[#120708] hover:bg-red-950/70 text-red-300 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed transition-all"
               aria-label="Parar fala"
               title="Parar fala (Stop Speaking)"
@@ -801,7 +1034,6 @@ export function LiveCallStage({
               <Square className="w-5 h-5 fill-current" />
             </button>
 
-            {/* Large Red Hang-Up / End Call button */}
             <button
               type="button"
               onClick={handleEndCall}

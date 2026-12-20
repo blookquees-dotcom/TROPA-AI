@@ -27,6 +27,7 @@ import {
 import { universalVoice } from './lib/universalVoice';
 import { loadTropaSettings, saveTropaSettings } from './lib/settings';
 import { runAutonomousPlanLoop } from './lib/autonomousAgent';
+import { runUnifiedAgentRequest } from './lib/unifiedAgent';
 import {
   applyPermissionResolution,
   loadPermissionStore,
@@ -40,6 +41,7 @@ import type {
   AgentStep,
   AuditEntry,
   AuditSeverity,
+  AuthorizedFolderEntry,
   BridgeConfig,
   BridgeTelemetry,
   PendingConfirmation,
@@ -47,7 +49,9 @@ import type {
   PermissionRequest,
   PermissionResolution,
   PermissionStore,
+  TaskProgressStep,
   TropaPersistentSettings,
+  UnifiedExecutionResult,
 } from './types';
 import { SignedOutLanding } from './components/SignedOutLanding';
 import { ChatView } from './components/ChatView';
@@ -99,14 +103,26 @@ export default function App() {
 
   // Persistent Permission Manager (synced with Electron userData when available)
   const [permissions, setPermissions] = useState<PermissionStore>(loadPermissionStore);
+  const [authorizedFolders, setAuthorizedFolders] = useState<AuthorizedFolderEntry[]>([]);
+  const [activeSteps, setActiveSteps] = useState<TaskProgressStep[]>([]);
   const [activePermissionRequest, setActivePermissionRequest] = useState<PermissionRequest | null>(null);
   const permissionsRef = useRef<PermissionStore>(permissions);
   permissionsRef.current = permissions;
+  const authorizedFoldersRef = useRef<AuthorizedFolderEntry[]>(authorizedFolders);
+  authorizedFoldersRef.current = authorizedFolders;
 
   useEffect(() => {
     void syncPermissionsFromDesktop().then((synced) => {
       if (synced) setPermissions(synced);
     });
+    if (window.tropaDesktop?.getAuthorizedFolders) {
+      void window.tropaDesktop
+        .getAuthorizedFolders()
+        .then((list) => {
+          if (Array.isArray(list)) setAuthorizedFolders(list);
+        })
+        .catch(() => {});
+    }
   }, []);
 
   // ONLY THREE PRIMARY AREAS
@@ -165,6 +181,7 @@ export default function App() {
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const stopFlagRef = useRef(false);
+  const pendingConfirmResolveRef = useRef<((accepted: boolean) => void) | null>(null);
 
   const pushAudit = useCallback(
     (
@@ -310,16 +327,17 @@ export default function App() {
           for (let i = event.resultIndex; i < event.results.length; i++) {
             const transcript = String(event.results[i][0]?.transcript || '').toLowerCase();
             if (transcript.includes(phrase)) {
+              try {
+                rec.onend = null;
+                rec.abort();
+              } catch {
+                // Ignore
+              }
               void window.tropaDesktop?.restoreWindow?.();
               setDevViewOpen(false);
               setArea('live');
               setLiveAutoStartSignal((n) => n + 1);
               pushAudit('Wake word detectada', `Ativado por "${phrase}".`, 'info', 'voice');
-              try {
-                rec.abort();
-              } catch {
-                // Ignore
-              }
               return;
             }
           }
@@ -397,7 +415,14 @@ export default function App() {
     setIsPlanning(false);
     setIsExecuting(false);
     setActiveTaskLabel(null);
+    setActiveSteps([]);
+    if (pendingConfirmResolveRef.current) {
+      const resolvePending = pendingConfirmResolveRef.current;
+      pendingConfirmResolveRef.current = null;
+      resolvePending(false);
+    }
     setPendingConfirmation(null);
+    void window.tropaDesktop?.stopCommand?.();
     if (bridgeTelemetry?.connected) {
       void stopBridgeExecution(bridgeConfig);
     }
@@ -564,43 +589,84 @@ export default function App() {
     [bridgeConfig, bridgeTelemetry?.connected, pushAudit, requestPermission, settings.thinkingLevel, updateStepState]
   );
 
+  const confirmActionAsync = useCallback(
+    (conf: Omit<PendingConfirmation, 'onConfirm' | 'onCancel'>): Promise<boolean> => {
+      return new Promise<boolean>((resolve) => {
+        pendingConfirmResolveRef.current = resolve;
+        setPendingConfirmation({
+          ...conf,
+          onConfirm: () => {
+            pendingConfirmResolveRef.current = null;
+            setPendingConfirmation(null);
+            resolve(true);
+          },
+          onCancel: () => {
+            pendingConfirmResolveRef.current = null;
+            setPendingConfirmation(null);
+            resolve(false);
+          },
+        });
+      });
+    },
+    []
+  );
+
+  const handleRunUnifiedRequest = useCallback(
+    async (params: {
+      message: string;
+      attachedPaths: string[];
+      history: Array<{ role: 'user' | 'assistant'; text: string }>;
+      onStepsUpdate?: (steps: TaskProgressStep[]) => void;
+    }): Promise<UnifiedExecutionResult> => {
+      stopFlagRef.current = false;
+      setIsExecuting(true);
+      setActiveSteps([]);
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      try {
+        return await runUnifiedAgentRequest({
+          message: params.message,
+          attachedPaths: params.attachedPaths,
+          history: params.history,
+          settings,
+          bridgeConfig,
+          bridgeConnected: Boolean(bridgeTelemetry?.connected),
+          authorizedFolders: authorizedFoldersRef.current,
+          isStopped: () => stopFlagRef.current,
+          signal: controller.signal,
+          onActiveLabel: setActiveTaskLabel,
+          onStepsUpdate: (nextSteps) => {
+            setActiveSteps(nextSteps);
+            params.onStepsUpdate?.(nextSteps);
+          },
+          onRequestPermission: requestPermission,
+          onConfirmAction: confirmActionAsync,
+          onLog: (t, d, s) => pushAudit(t, d, s, 'system'),
+        });
+      } finally {
+        if (abortControllerRef.current === controller) abortControllerRef.current = null;
+        setIsExecuting(false);
+        setActiveTaskLabel(null);
+      }
+    },
+    [bridgeConfig, bridgeTelemetry?.connected, confirmActionAsync, pushAudit, requestPermission, settings]
+  );
+
   const executeVoiceTask = useCallback(
     async (voiceInstruction: string): Promise<string | null> => {
-      if (!bridgeTelemetry?.connected) return null;
-      const res = await fetch('/api/agent/plan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          instruction: voiceInstruction,
-          aiProvider: settings.selectedAiProvider,
-          aiModel: settings.selectedAiModel,
-          thinkingLevel: settings.thinkingLevel,
-          autonomyMode: 'autonomous',
-          bridgeConnected: true,
-        }),
+      const result = await handleRunUnifiedRequest({
+        message: voiceInstruction,
+        attachedPaths: [],
+        history,
       });
-      if (!res.ok) return null;
-      const data = await res.json();
-      const generatedPlan: AgentPlan = {
-        id: `voice-plan-${Date.now()}`,
-        goal: voiceInstruction,
-        createdAt: new Date().toISOString(),
-        thinkingLevel: data.thinkingLevel || settings.thinkingLevel,
-        modelUsed: data.modelUsed || settings.selectedAiModel,
-        assistantMessage: data.assistantMessage || '',
-        reasoningSummary: data.reasoningSummary || '',
-        needsUserApproval: Boolean(data.needsUserApproval),
-        errorRecoveryNote: data.errorRecoveryNote || '',
-        steps: (Array.isArray(data.steps) ? data.steps : []).map((s: AgentStep) => ({
-          ...s,
-          status: 'pending',
-        })),
-      };
-      if (!generatedPlan.steps.length) return data.assistantMessage || null;
-      setPlan(generatedPlan);
-      return await executeAutonomousPlan(generatedPlan);
+      setHistory((prev) => [
+        ...prev.slice(-8),
+        { role: 'user', text: voiceInstruction },
+        { role: 'assistant', text: result.assistantMessage },
+      ]);
+      return result.spokenSummary || result.summary || result.assistantMessage || null;
     },
-    [bridgeTelemetry?.connected, executeAutonomousPlan, settings.selectedAiModel, settings.selectedAiProvider, settings.thinkingLevel]
+    [handleRunUnifiedRequest, history]
   );
 
   const handleSubmitDevPlan = async (text: string) => {
@@ -916,9 +982,18 @@ export default function App() {
           </button>
         </nav>
 
-        {/* Minimal right indicator (wake word only when active) */}
+        {/* Right indicator: emergency STOP during task execution, otherwise wake word */}
         <div className="min-w-[84px] flex justify-end shrink-0">
-          {wakeActive ? (
+          {isExecuting ? (
+            <button
+              type="button"
+              onClick={handleEmergencyStop}
+              className="px-3 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-[0_0_20px_rgba(220,38,38,0.45)]"
+            >
+              <OctagonX className="w-3.5 h-3.5" />
+              <span>STOP</span>
+            </button>
+          ) : wakeActive ? (
             <span className="hidden sm:inline-flex items-center gap-1.5 text-xs text-red-400 whitespace-nowrap">
               <Mic className="w-3.5 h-3.5" />
               <span>“{settings.wakeWord.phrase}”</span>
@@ -931,10 +1006,16 @@ export default function App() {
         {area === 'chat' && (
           <ChatView
             settings={settings}
+            activeTaskLabel={activeTaskLabel}
+            activeSteps={activeSteps}
+            isExecutingTask={isExecuting}
             onStartLiveCall={() => {
               setArea('live');
               setLiveAutoStartSignal((n) => n + 1);
             }}
+            onOpenSettings={() => setArea('settings')}
+            onStopExecution={handleEmergencyStop}
+            onRunUnifiedRequest={handleRunUnifiedRequest}
           />
         )}
 
@@ -954,8 +1035,10 @@ export default function App() {
             hasGmailToken={Boolean(gmailToken)}
             settings={settings}
             permissions={permissions}
+            authorizedFolders={authorizedFolders}
             developerMode={developerMode}
             onChangeSettings={handleUpdateSettings}
+            onAuthorizedFoldersChange={setAuthorizedFolders}
             onRevokePermission={handleRevokePermission}
             onRequestPermission={requestPermission}
             onToggleDeveloperMode={handleToggleDevMode}

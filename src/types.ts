@@ -243,3 +243,130 @@ export interface TropaPersistentSettings {
   lowRamMode: boolean;
 }
 
+export interface WorkspaceFileInfo {
+  name: string;
+  relativePath: string;
+  isDirectory: boolean;
+  size: number;
+  modifiedAt: string;
+  extension: string;
+  kind: 'file' | 'folder' | 'zip' | 'image' | 'pdf' | 'code' | 'document';
+  downloadUrl?: string;
+}
+
+export interface GeneratedArtifact {
+  id: string;
+  name: string;
+  relativePath: string;
+  size: number;
+  mimeType: string;
+  kind: 'file' | 'zip' | 'project';
+  downloadUrl: string;
+  createdAt: string;
+}
+
+export interface YouTubeCandidate {
+  videoId: string;
+  title: string;
+  channel: string;
+  duration: string;
+  views: string;
+  url: string;
+  thumbnailUrl?: string;
+  matchScore: number;
+  matchReason: string;
+}
+
+export interface YouTubeSearchResult {
+  query: string;
+  bestMatch: YouTubeCandidate | null;
+  candidates: YouTubeCandidate[];
+  searchUrl: string;
+  source: 'youtube_direct' | 'fallback_link';
+  note?: string;
+}
+
+export type UnifiedActionType =
+  | 'create_folder'
+  | 'write_file'
+  | 'edit_file'
+  | 'read_file'
+  | 'list_files'
+  | 'delete_file'
+  | 'create_zip'
+  | 'extract_zip'
+  | 'create_project'
+  | 'analyze_files'
+  | 'youtube_search_play'
+  | 'open_url'
+  | 'web_search'
+  | 'launch_app'
+  | 'list_windows'
+  | 'focus_window'
+  | 'run_command'
+  | 'bridge_step';
+
+export interface UnifiedActionItem {
+  id: string;
+  type: UnifiedActionType;
+  title: string;
+  description: string;
+  target?: string;
+  params: Record<string, any>;
+  riskLevel: RiskLevel;
+  requiresConfirmation: boolean;
+  reversible: boolean;
+  toolLabel: string;
+}
+
+export interface TaskProgressStep {
+  id: string;
+  title: string;
+  toolLabel: string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'aborted' | 'awaiting_confirmation';
+  detail?: string;
+  error?: string;
+}
+
+export interface UnifiedAgentResponse {
+  assistantMessage: string;
+  mode: 'chat' | 'task';
+  actions: UnifiedActionItem[];
+  spokenSummary?: string;
+  modelUsed?: string;
+  provider?: AiProviderId;
+}
+
+export interface UnifiedExecutionResult {
+  assistantMessage: string;
+  spokenSummary: string;
+  mode: 'chat' | 'task';
+  steps: TaskProgressStep[];
+  artifacts: GeneratedArtifact[];
+  youtubeResult: YouTubeSearchResult | null;
+  openedUrls: string[];
+  aborted: boolean;
+  summary: string;
+  pendingConfirmation?: PendingConfirmation | null;
+}
+
+export interface AuthorizedFolderEntry {
+  path: string;
+  label: string;
+  addedAt: string;
+}
+
+export interface DesktopWindowInfo {
+  processId: number;
+  processName: string;
+  title: string;
+}
+
+export interface DesktopCommandResult {
+  ok: boolean;
+  code?: number | null;
+  stdout: string;
+  stderr: string;
+  error?: string;
+  aborted?: boolean;
+}

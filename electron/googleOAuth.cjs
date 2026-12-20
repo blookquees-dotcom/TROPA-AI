@@ -70,9 +70,18 @@ function getConfigPath(userDataDir) {
   return path.join(userDataDir, 'google-oauth-desktop.enc');
 }
 
+function getPackagedConfigPath(resourcesDir) {
+  if (!resourcesDir) return null;
+  return path.join(resourcesDir, 'google-oauth-desktop.json');
+}
+
 function canUseSafeStorage(safeStorage) {
   try {
-    return Boolean(safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable());
+    return Boolean(
+      safeStorage &&
+        typeof safeStorage.isEncryptionAvailable === 'function' &&
+        safeStorage.isEncryptionAvailable()
+    );
   } catch {
     return false;
   }
@@ -127,6 +136,11 @@ function decryptPayload(raw, userDataDir, safeStorage) {
   throw new Error('Formato de configuração OAuth inválido.');
 }
 
+/**
+ * Validates a Google Cloud OAuth 2.0 "Desktop app" JSON (RFC 8252 public client).
+ * Note: Desktop app OAuth clients are public clients and cannot keep a client_secret
+ * confidential on end-user machines — security is enforced via PKCE (S256), state, and nonce.
+ */
 function parseDesktopOAuthJson(rawJsonText) {
   let parsed;
   try {
@@ -138,7 +152,7 @@ function parseDesktopOAuthJson(rawJsonText) {
   if (parsed?.web && !parsed?.installed) {
     throw createOAuthError(
       'OAUTH_WRONG_CLIENT_TYPE',
-      'Este arquivo é do tipo "Aplicativo da Web". Crie e baixe uma credencial OAuth 2.0 do tipo "App para computador" (Desktop app) no Google Cloud Console.'
+      'Este arquivo é do tipo "Aplicativo da Web". Use uma credencial OAuth 2.0 do tipo "App para computador" (Desktop app) no Google Cloud Console.'
     );
   }
 
@@ -168,20 +182,29 @@ function saveDesktopOAuthConfig(userDataDir, safeStorage, rawJsonText) {
   return getDesktopOAuthStatus(userDataDir, safeStorage);
 }
 
-function clearDesktopOAuthConfig(userDataDir) {
+function clearDesktopOAuthConfig(userDataDir, resourcesDir = null) {
   const file = getConfigPath(userDataDir);
   if (fs.existsSync(file)) {
     fs.unlinkSync(file);
   }
+  return getDesktopOAuthStatus(userDataDir, null, resourcesDir);
 }
 
-function loadDesktopOAuthCredentials(userDataDir, safeStorage) {
-  const envClientId = typeof process.env.TROPA_GOOGLE_DESKTOP_CLIENT_ID === 'string'
-    ? process.env.TROPA_GOOGLE_DESKTOP_CLIENT_ID.trim()
-    : '';
-  const envClientSecret = typeof process.env.TROPA_GOOGLE_DESKTOP_CLIENT_SECRET === 'string'
-    ? process.env.TROPA_GOOGLE_DESKTOP_CLIENT_SECRET.trim()
-    : '';
+/**
+ * Resolves Desktop OAuth client configuration in priority order (main process only):
+ * 1. Environment variables (TROPA_GOOGLE_DESKTOP_CLIENT_ID / optional SECRET)
+ * 2. Build-time packaged resource (google-oauth-desktop.json bundled in installer resources/)
+ * 3. Optional advanced developer override imported into userData (google-oauth-desktop.enc)
+ */
+function loadDesktopOAuthCredentials(userDataDir, safeStorage, resourcesDir = null) {
+  const envClientId =
+    typeof process.env.TROPA_GOOGLE_DESKTOP_CLIENT_ID === 'string'
+      ? process.env.TROPA_GOOGLE_DESKTOP_CLIENT_ID.trim()
+      : '';
+  const envClientSecret =
+    typeof process.env.TROPA_GOOGLE_DESKTOP_CLIENT_SECRET === 'string'
+      ? process.env.TROPA_GOOGLE_DESKTOP_CLIENT_SECRET.trim()
+      : '';
 
   if (VALID_CLIENT_ID_RE.test(envClientId)) {
     return {
@@ -191,13 +214,28 @@ function loadDesktopOAuthCredentials(userDataDir, safeStorage) {
     };
   }
 
+  const packagedPath = getPackagedConfigPath(resourcesDir);
+  if (packagedPath && fs.existsSync(packagedPath)) {
+    try {
+      const { clientId, clientSecret } = parseDesktopOAuthJson(
+        fs.readFileSync(packagedPath, 'utf-8')
+      );
+      if (VALID_CLIENT_ID_RE.test(clientId)) {
+        return { clientId, clientSecret, source: 'packaged' };
+      }
+    } catch {
+      // Ignore malformed/empty packaged placeholder and check user override
+    }
+  }
+
   const file = getConfigPath(userDataDir);
   if (fs.existsSync(file)) {
     try {
       const decrypted = decryptPayload(fs.readFileSync(file, 'utf-8'), userDataDir, safeStorage);
       const parsed = JSON.parse(decrypted);
       const clientId = typeof parsed?.clientId === 'string' ? parsed.clientId.trim() : '';
-      const clientSecret = typeof parsed?.clientSecret === 'string' ? parsed.clientSecret.trim() : '';
+      const clientSecret =
+        typeof parsed?.clientSecret === 'string' ? parsed.clientSecret.trim() : '';
       if (VALID_CLIENT_ID_RE.test(clientId)) {
         return { clientId, clientSecret, source: 'file' };
       }
@@ -209,8 +247,8 @@ function loadDesktopOAuthCredentials(userDataDir, safeStorage) {
   return null;
 }
 
-function getDesktopOAuthStatus(userDataDir, safeStorage) {
-  const creds = loadDesktopOAuthCredentials(userDataDir, safeStorage);
+function getDesktopOAuthStatus(userDataDir, safeStorage, resourcesDir = null) {
+  const creds = loadDesktopOAuthCredentials(userDataDir, safeStorage, resourcesDir);
   if (!creds) {
     return {
       configured: false,
@@ -310,7 +348,7 @@ function sendHtml(res, statusCode, html) {
   res.writeHead(statusCode, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Pragma': 'no-cache',
+    Pragma: 'no-cache',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
@@ -327,14 +365,20 @@ function verifyIdTokenClaims(idToken, { expectedClientId, expectedNonce }) {
     throw createOAuthError('OAUTH_INVALID_TOKEN', 'Emissor do token Google inválido.');
   }
   if (payload.aud !== expectedClientId) {
-    throw createOAuthError('OAUTH_INVALID_TOKEN', 'O token Google não corresponde ao Client ID configurado.');
+    throw createOAuthError(
+      'OAUTH_INVALID_TOKEN',
+      'O token Google não corresponde ao Client ID configurado.'
+    );
   }
   const nowSec = Math.floor(Date.now() / 1000);
   if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 30) {
     throw createOAuthError('OAUTH_INVALID_TOKEN', 'O token de login do Google expirou.');
   }
   if (!timingSafeEqualString(String(payload.nonce || ''), expectedNonce)) {
-    throw createOAuthError('OAUTH_NONCE_MISMATCH', 'Falha na validação de segurança (nonce) do login Google.');
+    throw createOAuthError(
+      'OAUTH_NONCE_MISMATCH',
+      'Falha na validação de segurança (nonce) do login Google.'
+    );
   }
   return payload;
 }
@@ -354,6 +398,8 @@ async function exchangeAuthorizationCode({
     redirect_uri: redirectUri,
     grant_type: 'authorization_code',
   });
+  // Google's Desktop OAuth token endpoint may still expect client_secret if one was
+  // issued with the Desktop client. Desktop clients remain public clients protected by PKCE.
   if (clientSecret) {
     body.set('client_secret', clientSecret);
   }
@@ -368,7 +414,10 @@ async function exchangeAuthorizationCode({
   try {
     data = await response.json();
   } catch {
-    throw createOAuthError('OAUTH_TOKEN_EXCHANGE_FAILED', 'Resposta inesperada do servidor OAuth do Google.');
+    throw createOAuthError(
+      'OAUTH_TOKEN_EXCHANGE_FAILED',
+      'Resposta inesperada do servidor OAuth do Google.'
+    );
   }
 
   if (!response.ok || data?.error) {
@@ -377,7 +426,7 @@ async function exchangeAuthorizationCode({
     if (errCode === 'invalid_request' && errDesc.toLowerCase().includes('client_secret')) {
       throw createOAuthError(
         'OAUTH_CLIENT_SECRET_MISSING',
-        'O Google exigiu o client_secret deste OAuth Client. Importe o arquivo JSON completo da credencial "App para computador" do Google Cloud Console.'
+        'O Google exigiu o client_secret deste cliente OAuth Desktop. Configure a credencial completa no build do instalador.'
       );
     }
     throw createOAuthError(
@@ -409,6 +458,7 @@ function cancelActiveGoogleOAuth() {
 function startDesktopGoogleOAuth({
   userDataDir,
   safeStorage,
+  resourcesDir = null,
   openExternal,
   onFocusWindow,
   extraScopes = [],
@@ -416,15 +466,15 @@ function startDesktopGoogleOAuth({
   timeoutMs = FLOW_TIMEOUT_MS,
   overrideCredentials = null,
 }) {
-  // Cancel any stale flow cleanly before opening a new loopback server.
   cancelActiveGoogleOAuth();
 
-  const creds = overrideCredentials || loadDesktopOAuthCredentials(userDataDir, safeStorage);
+  const creds =
+    overrideCredentials || loadDesktopOAuthCredentials(userDataDir, safeStorage, resourcesDir);
   if (!creds || !VALID_CLIENT_ID_RE.test(creds.clientId)) {
     return Promise.reject(
       createOAuthError(
         'OAUTH_NOT_CONFIGURED',
-        'Configure a credencial Google OAuth ("App para computador") antes de entrar com Google no aplicativo desktop.'
+        'O login Google Desktop não está embutido neste build. Use e-mail e senha ou defina a credencial OAuth Desktop no build do instalador.'
       )
     );
   }
@@ -466,7 +516,7 @@ function startDesktopGoogleOAuth({
 
       let parsedUrl;
       try {
-        parsedUrl = new URL(req.url || '/', `http://127.0.0.1`);
+        parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
       } catch {
         sendHtml(
           res,
@@ -494,7 +544,8 @@ function startDesktopGoogleOAuth({
           buildCallbackHtml({
             ok: false,
             title: 'Falha de segurança',
-            message: 'O parâmetro de verificação (state) não corresponde. Tente entrar novamente pelo TROPA AI.',
+            message:
+              'O parâmetro de verificação (state) não corresponde. Tente entrar novamente pelo TROPA AI.',
           })
         );
         finishError(
@@ -518,7 +569,7 @@ function startDesktopGoogleOAuth({
             title: isAccessDenied ? 'Login cancelado' : 'Erro na autorização',
             message: isAccessDenied
               ? 'Você cancelou a permissão no Google. Você pode fechar esta aba e tentar novamente.'
-              : 'O Google recusou a autorização. Feche esta aba e verifique a configuração do aplicativo.',
+              : 'O Google recusou a autorização. Feche esta aba e verifique se a conta tem permissão de acesso.',
           })
         );
         finishError(
@@ -540,7 +591,8 @@ function startDesktopGoogleOAuth({
           buildCallbackHtml({
             ok: false,
             title: 'Código ausente',
-            message: 'O Google não retornou o código de autorização. Tente novamente pelo TROPA AI.',
+            message:
+              'O Google não retornou o código de autorização. Tente novamente pelo TROPA AI.',
           })
         );
         finishError(
@@ -569,7 +621,8 @@ function startDesktopGoogleOAuth({
           buildCallbackHtml({
             ok: true,
             title: 'Login concluído',
-            message: 'Autenticação Google verificada com sucesso. Você já pode fechar esta aba e voltar para o TROPA AI.',
+            message:
+              'Autenticação Google verificada com sucesso. Você já pode fechar esta aba e voltar para o TROPA AI.',
           })
         );
         finishSuccess(tokens);
@@ -580,7 +633,9 @@ function startDesktopGoogleOAuth({
           buildCallbackHtml({
             ok: false,
             title: 'Falha ao autenticar',
-            message: err?.message || 'Não foi possível finalizar o login Google. Volte ao TROPA AI para tentar novamente.',
+            message:
+              err?.message ||
+              'Não foi possível finalizar o login Google. Volte ao TROPA AI para tentar novamente.',
           })
         );
         finishError(err);
@@ -631,9 +686,7 @@ function startDesktopGoogleOAuth({
     };
 
     const cancelFn = () => {
-      finishError(
-        createOAuthError('OAUTH_CANCELLED', 'Login com Google cancelado pelo usuário.')
-      );
+      finishError(createOAuthError('OAUTH_CANCELLED', 'Login com Google cancelado pelo usuário.'));
     };
     activeFlowCancel = cancelFn;
 
@@ -695,6 +748,7 @@ module.exports = {
   saveDesktopOAuthConfig,
   clearDesktopOAuthConfig,
   parseDesktopOAuthJson,
+  loadDesktopOAuthCredentials,
   startDesktopGoogleOAuth,
   cancelActiveGoogleOAuth,
   verifyIdTokenClaims,
