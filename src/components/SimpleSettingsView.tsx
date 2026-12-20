@@ -10,21 +10,26 @@ import {
   Mic,
   LogOut,
   RefreshCw,
+  ShieldCheck,
+  ShieldAlert,
+  RotateCcw,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
   AiModelOption,
   AiProviderId,
-  AvatarPresetId,
+  PermissionCapability,
+  PermissionResolution,
+  PermissionStore,
   ProviderId,
   ProviderStatusInfo,
   TropaPersistentSettings,
   VoiceOption,
   VoiceProviderId,
 } from '../types';
-import { AVATAR_PRESETS } from '../lib/settings';
 import { universalVoice } from '../lib/universalVoice';
 import { resendVerificationEmail } from '../lib/auth';
+import { PERMISSION_CATALOG, queryNativeMicrophoneStatus } from '../lib/permissions';
 
 declare global {
   interface Window {
@@ -40,6 +45,11 @@ declare global {
         startMinimized: boolean;
         autoStartWindows: boolean;
       }>;
+      getPermissions?: () => Promise<PermissionStore | null>;
+      savePermissions?: (store: PermissionStore) => Promise<boolean>;
+      getMicAccessStatus?: () => Promise<string>;
+      openWindowsPrivacyMic?: () => Promise<boolean>;
+      setTrayStatus?: (tooltip: string) => Promise<boolean>;
       restoreWindow: () => Promise<boolean>;
       quitApp: () => Promise<boolean>;
       onOpenLiveCall: (cb: () => void) => () => void;
@@ -51,8 +61,14 @@ interface SimpleSettingsViewProps {
   user: User | null;
   hasGmailToken: boolean;
   settings: TropaPersistentSettings;
+  permissions: PermissionStore;
   developerMode: boolean;
   onChangeSettings: (next: TropaPersistentSettings) => void;
+  onRevokePermission: (capability: PermissionCapability) => void;
+  onRequestPermission: (
+    capability: PermissionCapability,
+    reason: string
+  ) => Promise<PermissionResolution>;
   onToggleDeveloperMode: (enabled: boolean) => void;
   onConnectGmail: () => void;
   onLogout: () => void;
@@ -78,8 +94,11 @@ export function SimpleSettingsView({
   user,
   hasGmailToken,
   settings,
+  permissions,
   developerMode,
   onChangeSettings,
+  onRevokePermission,
+  onRequestPermission,
   onToggleDeveloperMode,
   onConnectGmail,
   onLogout,
@@ -118,6 +137,7 @@ export function SimpleSettingsView({
   });
 
   const [verifyFeedback, setVerifyFeedback] = useState<string | null>(null);
+  const [nativeMicStatus, setNativeMicStatus] = useState<string>('unknown');
 
   const loadMetas = useCallback(async () => {
     try {
@@ -153,6 +173,7 @@ export function SimpleSettingsView({
 
   useEffect(() => {
     void loadMetas();
+    void queryNativeMicrophoneStatus().then(setNativeMicStatus).catch(() => {});
     if (window.tropaDesktop?.isDesktopApp) {
       void window.tropaDesktop.getPrefs().then(setDesktopPrefs).catch(() => {});
     }
@@ -324,7 +345,7 @@ export function SimpleSettingsView({
       <header className="space-y-1 pb-4 border-b border-zinc-800/80">
         <h1 className="font-display text-2xl font-bold text-white tracking-tight">Configurações</h1>
         <p className="text-sm text-zinc-400">
-          Modelos de IA, vozes, avatar, microfone, wake word e conta em uma única tela.
+          Modelos de IA, vozes, orbe, microfone, permissões, wake word e conta em uma única tela.
         </p>
       </header>
 
@@ -616,57 +637,41 @@ export function SimpleSettingsView({
         </div>
       </section>
 
-      {/* 3. AVATAR */}
+      {/* 3. ORBE DE IA (NO HUMAN AVATAR) */}
       <section className="rounded-2xl border border-zinc-800/90 bg-[#0E0E10] p-5 sm:p-6 space-y-4">
-        <h2 className="text-base font-semibold text-white">Avatar Humano</h2>
-        <div className="grid grid-cols-3 gap-3">
-          {AVATAR_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() =>
+        <h2 className="text-base font-semibold text-white">Orbe de Energia Vermelho</h2>
+        <p className="text-xs text-zinc-400">
+          O Live Call utiliza um orbe energético vermelho que reage em tempo real às frequências da sua voz e da fala do TROPA.
+        </p>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <label className="text-xs text-zinc-300 space-y-1 flex-1">
+            <span className="block text-zinc-400">Nome exibido</span>
+            <input
+              type="text"
+              value={settings.avatar.displayName}
+              onChange={(e) =>
                 onChangeSettings({
                   ...settings,
-                  avatar: { ...settings.avatar, presetId: preset.id as AvatarPresetId },
+                  avatar: { ...settings.avatar, displayName: e.target.value.slice(0, 24) },
                 })
               }
-              className={`rounded-xl overflow-hidden border text-left transition-colors ${
-                settings.avatar.presetId === preset.id
-                  ? 'border-red-600 bg-red-950/20'
-                  : 'border-zinc-800 bg-[#050505]'
-              }`}
-            >
-              <img src={preset.imageUrl} alt={preset.label} className="w-full aspect-square object-cover" />
-              <p className="px-2.5 py-2 text-xs text-zinc-200 truncate">{preset.label}</p>
-            </button>
-          ))}
+              className="w-full bg-[#050505] border border-zinc-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-red-600"
+            />
+          </label>
         </div>
         <div className="flex flex-wrap gap-5 text-xs text-zinc-300 pt-1">
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
-              checked={settings.avatar.enableBlinking}
+              checked={settings.lowRamMode}
               onChange={(e) =>
                 onChangeSettings({
                   ...settings,
-                  avatar: { ...settings.avatar, enableBlinking: e.target.checked },
+                  lowRamMode: e.target.checked,
                 })
               }
             />
-            Piscar natural
-          </label>
-          <label className="inline-flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={settings.avatar.enableLipSync}
-              onChange={(e) =>
-                onChangeSettings({
-                  ...settings,
-                  avatar: { ...settings.avatar, enableLipSync: e.target.checked },
-                })
-              }
-            />
-            Sincronização labial
+            Modo econômico (8 GB RAM)
           </label>
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <input
@@ -679,8 +684,109 @@ export function SimpleSettingsView({
                 })
               }
             />
-            Janela sempre visível
+            Janela flutuante sempre visível
           </label>
+        </div>
+      </section>
+
+      {/* 3.5. PERMISSION MANAGER */}
+      <section className="rounded-2xl border border-zinc-800/90 bg-[#0E0E10] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h2 className="text-base font-semibold text-white">Permissões do Sistema</h2>
+            <p className="text-xs text-zinc-400">
+              Gerencie o que o TROPA pode acessar. Permissões do Windows e UAC nunca são contornados.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void queryNativeMicrophoneStatus().then(setNativeMicStatus)}
+              className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-[11px] text-zinc-200 inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>
+                Mic OS:{' '}
+                {nativeMicStatus === 'granted'
+                  ? 'Permitido'
+                  : nativeMicStatus === 'denied'
+                    ? 'Negado'
+                    : 'Pendente'}
+              </span>
+            </button>
+            {window.tropaDesktop?.openWindowsPrivacyMic && (
+              <button
+                type="button"
+                onClick={() => void window.tropaDesktop?.openWindowsPrivacyMic?.()}
+                className="px-3 py-1.5 rounded-lg border border-red-900/70 hover:bg-red-950/40 text-[11px] text-red-300"
+              >
+                Privacidade Windows
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="divide-y divide-zinc-800/80 border border-zinc-800/80 rounded-xl overflow-hidden bg-[#060607]">
+          {PERMISSION_CATALOG.map((meta) => {
+            const entry = permissions[meta.capability];
+            const decision = entry?.decision || 'ask';
+            return (
+              <div
+                key={meta.capability}
+                className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex items-center gap-2">
+                    {meta.risk === 'high' ? (
+                      <ShieldAlert className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                    )}
+                    <p className="text-sm font-medium text-white truncate">{meta.title}</p>
+                    <span
+                      className={`text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded ${
+                        decision === 'always_allow'
+                          ? 'bg-emerald-950/60 text-emerald-300'
+                          : decision === 'deny'
+                            ? 'bg-red-950/60 text-red-300'
+                            : 'bg-zinc-900 text-zinc-400'
+                      }`}
+                    >
+                      {decision === 'always_allow'
+                        ? 'Sempre permitido'
+                        : decision === 'deny'
+                          ? 'Negado'
+                          : 'Perguntar'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-400 leading-relaxed">{meta.description}</p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {decision !== 'ask' ? (
+                    <button
+                      type="button"
+                      onClick={() => onRevokePermission(meta.capability)}
+                      className="px-3 py-1.5 rounded-lg border border-red-900/70 hover:bg-red-950/50 text-xs text-red-300 inline-flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Revogar</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onRequestPermission(meta.capability, meta.description)
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-white"
+                    >
+                      Definir
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 

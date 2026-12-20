@@ -4,7 +4,6 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import { createServer as createViteServer } from 'vite';
 import { COMPANION_BRIDGE_FILES } from './src/lib/companionTemplates.ts';
 import {
   getAllProviderMetas,
@@ -17,6 +16,7 @@ import {
   callExternalChatCompletion,
   fetchModelsForProvider,
   fetchVoicesForProvider,
+  streamExternalChatCompletion,
   synthesizeSpeechBuffer,
   verifyProvider,
 } from './server/providers.ts';
@@ -252,8 +252,9 @@ async function createApp() {
     res.json({
       ok: true,
       app: 'TROPA AI',
+      version: '4.0.0',
       model: DEFAULT_GEMINI_MODEL,
-      hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+      hasGeminiKey: Boolean(getProviderKey('google') || process.env.GEMINI_API_KEY),
     });
   });
 
@@ -437,6 +438,126 @@ async function createApp() {
     } catch (err: any) {
       const formatted = formatProviderError(err);
       res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // ---- Low-Latency SSE Streaming Chat Route (first-token + sentence chunking for instant TTS) ----
+  app.post('/api/agent/chat/stream', async (req: Request, res: Response) => {
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    if (!message) {
+      res.status(400).json({ error: 'Diga ou digite uma mensagem.' });
+      return;
+    }
+
+    const aiProvider = ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider)
+      ? (req.body.aiProvider as 'google' | 'openai' | 'xai' | 'openrouter')
+      : 'google';
+    const aiModel =
+      typeof req.body?.aiModel === 'string' && req.body.aiModel.trim()
+        ? req.body.aiModel.trim()
+        : DEFAULT_GEMINI_MODEL;
+    const historyItems: Array<{ role: 'user' | 'assistant'; text: string }> = Array.isArray(
+      req.body?.history
+    )
+      ? req.body.history.slice(-8)
+      : [];
+    const language = req.body?.language === 'en-US' ? 'en-US' : 'pt-BR';
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const writeEvent = (payload: Record<string, any>) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    const clientAbort = new AbortController();
+    req.on('close', () => clientAbort.abort());
+
+    const systemInstruction =
+      language === 'en-US'
+        ? 'You are TROPA, an ultra-responsive personal voice assistant on Windows 11. Reply naturally in 1-3 concise spoken sentences without markdown, asterisks, or bullet symbols.'
+        : 'Você é TROPA, assistente pessoal inteligente e rápido inspirado no Jarvis para Windows 11. Responda em português do Brasil em 1 a 3 frases curtas e diretas, prontas para leitura imediata por voz, sem markdown, asteriscos ou listas.';
+
+    try {
+      let fullReply = '';
+
+      if (aiProvider === 'google') {
+        const ai = getGeminiClient();
+        const priorContext = historyItems
+          .map(
+            (h) =>
+              `${h.role === 'user' ? 'Usuário' : 'TROPA'}: ${redactSecrets(String(h.text || '').slice(0, 300))}`
+          )
+          .join('\n');
+        const targetModel = aiModel.startsWith('gemini') ? aiModel : DEFAULT_GEMINI_MODEL;
+        const thinkingLevel =
+          targetModel === 'gemini-helium' || targetModel === 'gemini-3.5-flash-lite'
+            ? 'minimal'
+            : 'low';
+
+        const stream = await ai.interactions.create({
+          model: targetModel,
+          input: priorContext ? `Contexto:\n${priorContext}\n\nUsuário: ${message}` : message,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: thinkingLevel },
+          stream: true,
+          store: false,
+        });
+
+        for await (const event of stream) {
+          if (clientAbort.signal.aborted) break;
+          if (
+            event.event_type === 'step.delta' &&
+            event.delta?.type === 'text' &&
+            event.delta.text
+          ) {
+            const safeChunk = redactSecrets(event.delta.text);
+            fullReply += safeChunk;
+            writeEvent({ type: 'delta', text: safeChunk });
+          }
+        }
+      } else {
+        const messages = [
+          ...historyItems.map((h) => ({
+            role: (h.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+            content: redactSecrets(String(h.text || '').slice(0, 600)),
+          })),
+          { role: 'user' as const, content: message },
+        ];
+        fullReply = await streamExternalChatCompletion(
+          {
+            provider: aiProvider,
+            model: aiModel,
+            systemInstruction,
+            messages,
+            signal: clientAbort.signal,
+          },
+          (delta) => {
+            writeEvent({ type: 'delta', text: redactSecrets(delta) });
+          }
+        );
+      }
+
+      if (!clientAbort.signal.aborted) {
+        writeEvent({
+          type: 'done',
+          reply: redactSecrets(fullReply.trim() || 'Senhor, o que posso fazer por você?'),
+          provider: aiProvider,
+          modelUsed: aiModel,
+        });
+      }
+    } catch (err: any) {
+      if (!clientAbort.signal.aborted) {
+        const formatted = formatProviderError(err);
+        writeEvent({ type: 'error', error: formatted.message });
+      }
+    } finally {
+      if (!res.writableEnded) res.end();
     }
   });
 
@@ -872,14 +993,21 @@ async function createApp() {
     }
   });
 
-  // Mount Vite in dev or static dist in production
+  // Mount Vite in dev or static dist in production (dist-server/ lives beside dist/)
   const isProd = process.env.NODE_ENV === 'production';
-  if (isProd && fs.existsSync(path.resolve(__dirname, 'dist'))) {
-    app.use(express.static(path.resolve(__dirname, 'dist')));
+  const staticCandidates = [
+    path.resolve(__dirname, 'dist'),
+    path.resolve(__dirname, '..', 'dist'),
+  ];
+  const staticDir = staticCandidates.find((dir) => fs.existsSync(dir));
+
+  if (isProd && staticDir) {
+    app.use(express.static(staticDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
+      res.sendFile(path.join(staticDir, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

@@ -168,6 +168,48 @@ export interface AiModelOption {
 
 export type AvatarPresetId = 'exec_male' | 'exec_female' | 'futuristic';
 export type AvatarState = 'idle' | 'listening' | 'thinking' | 'speaking';
+export type OrbState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'muted';
+
+export type LiveMicState = 'listening' | 'muted_manual' | 'muted_speaking';
+
+export interface AudioFrame {
+  level: number;   // 0..1 overall RMS/energy
+  bass: number;    // 0..1 low frequencies
+  mid: number;     // 0..1 vocal mid frequencies
+  treble: number;  // 0..1 high shimmer frequencies
+  bins: Uint8Array | null;
+}
+
+export type PermissionCapability =
+  | 'microphone'
+  | 'screen_capture'
+  | 'file_access'
+  | 'browser_automation'
+  | 'mouse_keyboard'
+  | 'app_launching'
+  | 'powershell'
+  | 'network_access';
+
+export type PermissionDecision = 'ask' | 'always_allow' | 'deny';
+export type PermissionResolution = 'allow_once' | 'always_allow' | 'deny';
+
+export interface PermissionEntry {
+  capability: PermissionCapability;
+  decision: PermissionDecision;
+  updatedAt: string;
+  lastGrantedAt?: string;
+}
+
+export type PermissionStore = Record<PermissionCapability, PermissionEntry>;
+
+export interface PermissionRequest {
+  id: string;
+  capability: PermissionCapability;
+  reason: string;
+  operationDetail?: string;
+  requiresElevation?: boolean;
+  onResolve: (resolution: PermissionResolution) => void;
+}
 
 export interface AvatarSettings {
   presetId: AvatarPresetId;
@@ -200,3 +242,4 @@ export interface TropaPersistentSettings {
   language: 'pt-BR' | 'en-US';
   lowRamMode: boolean;
 }
+

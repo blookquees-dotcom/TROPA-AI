@@ -1,4 +1,13 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, shell } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  Tray,
+  Menu,
+  ipcMain,
+  nativeImage,
+  shell,
+  systemPreferences,
+} = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -9,6 +18,31 @@ let backendProcess = null;
 let isQuitting = false;
 
 const PREFS_FILE = () => path.join(app.getPath('userData'), 'desktop-prefs.json');
+const PERMISSIONS_FILE = () => path.join(app.getPath('userData'), 'permissions.json');
+
+function readPermissions() {
+  try {
+    const file = PERMISSIONS_FILE();
+    if (fs.existsSync(file)) {
+      return JSON.parse(fs.readFileSync(file, 'utf-8'));
+    }
+  } catch {
+    // Return null if missing or invalid
+  }
+  return null;
+}
+
+function writePermissions(data) {
+  try {
+    if (data && typeof data === 'object') {
+      fs.writeFileSync(PERMISSIONS_FILE(), JSON.stringify(data, null, 2), 'utf-8');
+      return true;
+    }
+  } catch {
+    // Ignore write failure
+  }
+  return false;
+}
 
 const DEFAULT_PREFS = {
   minimizeToTray: true,
@@ -69,16 +103,27 @@ function waitForBackend(url, retries = 30) {
   });
 }
 
+function resolveServerEntry() {
+  if (app.isPackaged) {
+    const packagedPath = path.join(process.resourcesPath, 'dist-server', 'server.js');
+    if (fs.existsSync(packagedPath)) return packagedPath;
+  }
+  return path.join(__dirname, '..', 'dist-server', 'server.js');
+}
+
 function startLocalBackend() {
-  const distServer = path.join(__dirname, '..', 'dist-server', 'server.js');
+  const distServer = resolveServerEntry();
   if (!fs.existsSync(distServer)) return;
 
+  const vaultFile = path.join(app.getPath('userData'), 'provider-vault.enc');
   backendProcess = spawn(process.execPath, [distServer], {
+    cwd: path.dirname(distServer),
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
       NODE_ENV: 'production',
       PORT: '3000',
+      TROPA_VAULT_FILE: vaultFile,
     },
     stdio: 'ignore',
     windowsHide: true,
@@ -95,7 +140,7 @@ async function createWindow(startMinimized) {
     minHeight: 620,
     show: !startMinimized,
     backgroundColor: '#000000',
-    title: 'TROPA AI',
+    title: 'TROPA AI 4.0',
     icon,
     autoHideMenuBar: true,
     webPreferences: {
@@ -220,6 +265,37 @@ if (!gotLock) {
         });
       }
       return next;
+    });
+
+    ipcMain.handle('tropa:get-permissions', () => readPermissions());
+
+    ipcMain.handle('tropa:save-permissions', (_event, store) => writePermissions(store));
+
+    ipcMain.handle('tropa:get-mic-access-status', () => {
+      try {
+        if (typeof systemPreferences.getMediaAccessStatus === 'function') {
+          return systemPreferences.getMediaAccessStatus('microphone');
+        }
+      } catch {
+        // Not supported on this platform
+      }
+      return 'unknown';
+    });
+
+    ipcMain.handle('tropa:open-windows-privacy-mic', async () => {
+      if (process.platform === 'win32') {
+        await shell.openExternal('ms-settings:privacy-microphone');
+        return true;
+      }
+      return false;
+    });
+
+    ipcMain.handle('tropa:set-tray-status', (_event, tooltip) => {
+      if (tray && typeof tooltip === 'string' && tooltip.trim()) {
+        tray.setToolTip(tooltip.trim().slice(0, 120));
+        return true;
+      }
+      return false;
     });
 
     ipcMain.handle('tropa:restore-window', () => {

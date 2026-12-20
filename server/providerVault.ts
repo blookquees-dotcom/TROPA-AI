@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 
 export type ProviderId =
   | 'elevenlabs'
@@ -24,16 +26,88 @@ interface EncryptedRecord {
   ciphertext: string;
 }
 
-const VAULT_KEY = (() => {
+interface PersistedVaultPayload {
+  version: 1;
+  records: Partial<Record<ProviderId, EncryptedRecord>>;
+  metas: Partial<Record<ProviderId, Omit<ProviderMeta, 'configured' | 'maskedKey' | 'usesServerDefault'>>>;
+}
+
+const VAULT_FILE = process.env.TROPA_VAULT_FILE || '';
+
+function resolveVaultKey(): Buffer {
   const seed = process.env.PROVIDER_VAULT_SECRET;
   if (seed && seed.length >= 16) {
     return crypto.createHash('sha256').update(seed).digest();
   }
+  if (VAULT_FILE) {
+    const keyFile = path.join(path.dirname(VAULT_FILE), '.vault-key');
+    try {
+      if (fs.existsSync(keyFile)) {
+        const hex = fs.readFileSync(keyFile, 'utf8').trim();
+        if (/^[0-9a-f]{64}$/i.test(hex)) {
+          return Buffer.from(hex, 'hex');
+        }
+      }
+      const generated = crypto.randomBytes(32);
+      fs.mkdirSync(path.dirname(keyFile), { recursive: true });
+      fs.writeFileSync(keyFile, generated.toString('hex'), { encoding: 'utf8', mode: 0o600 });
+      return generated;
+    } catch {
+      // Fallback to ephemeral key if filesystem is read-only
+    }
+  }
   return crypto.randomBytes(32);
-})();
+}
+
+const VAULT_KEY = resolveVaultKey();
 
 const encryptedStore = new Map<ProviderId, EncryptedRecord>();
 const metaStore = new Map<ProviderId, Omit<ProviderMeta, 'configured' | 'maskedKey' | 'usesServerDefault'>>();
+
+function loadPersistedVault(): void {
+  if (!VAULT_FILE) return;
+  try {
+    if (!fs.existsSync(VAULT_FILE)) return;
+    const raw = fs.readFileSync(VAULT_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as PersistedVaultPayload;
+    if (parsed?.version !== 1 || !parsed.records) return;
+    for (const [id, rec] of Object.entries(parsed.records)) {
+      if (rec && rec.iv && rec.tag && rec.ciphertext) {
+        encryptedStore.set(id as ProviderId, rec);
+      }
+    }
+    if (parsed.metas) {
+      for (const [id, meta] of Object.entries(parsed.metas)) {
+        if (meta && meta.status) {
+          metaStore.set(id as ProviderId, meta);
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupted vault file
+  }
+}
+
+function persistVaultToDisk(): void {
+  if (!VAULT_FILE) return;
+  try {
+    const records: PersistedVaultPayload['records'] = {};
+    for (const [k, v] of encryptedStore.entries()) {
+      records[k] = v;
+    }
+    const metas: PersistedVaultPayload['metas'] = {};
+    for (const [k, v] of metaStore.entries()) {
+      metas[k] = v;
+    }
+    const payload: PersistedVaultPayload = { version: 1, records, metas };
+    fs.mkdirSync(path.dirname(VAULT_FILE), { recursive: true });
+    fs.writeFileSync(VAULT_FILE, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // Ignore write failure in read-only environments
+  }
+}
+
+loadPersistedVault();
 
 function encryptSecret(plain: string): EncryptedRecord {
   const iv = crypto.randomBytes(12);
@@ -71,12 +145,14 @@ export function saveProviderKey(provider: ProviderId, rawKey: string): ProviderM
   const clean = rawKey.trim();
   encryptedStore.set(provider, encryptSecret(clean));
   metaStore.set(provider, { status: 'unverified' });
+  persistVaultToDisk();
   return getProviderMeta(provider);
 }
 
 export function removeProviderKey(provider: ProviderId): ProviderMeta {
   encryptedStore.delete(provider);
   metaStore.delete(provider);
+  persistVaultToDisk();
   return getProviderMeta(provider);
 }
 
@@ -109,6 +185,7 @@ export function setProviderStatus(
     lastVerifiedAt: status === 'connected' ? new Date().toISOString() : undefined,
     lastError: lastError ? lastError.slice(0, 300) : undefined,
   });
+  persistVaultToDisk();
   return getProviderMeta(provider);
 }
 
@@ -116,15 +193,25 @@ export function getProviderMeta(provider: ProviderId): ProviderMeta {
   const record = encryptedStore.get(provider);
   const storedMeta = metaStore.get(provider);
   if (record) {
-    const plain = decryptSecret(record);
-    return {
-      configured: true,
-      maskedKey: maskApiKey(plain),
-      status: storedMeta?.status || 'unverified',
-      lastVerifiedAt: storedMeta?.lastVerifiedAt,
-      lastError: storedMeta?.lastError,
-      usesServerDefault: false,
-    };
+    try {
+      const plain = decryptSecret(record);
+      return {
+        configured: true,
+        maskedKey: maskApiKey(plain),
+        status: storedMeta?.status || 'unverified',
+        lastVerifiedAt: storedMeta?.lastVerifiedAt,
+        lastError: storedMeta?.lastError,
+        usesServerDefault: false,
+      };
+    } catch {
+      return {
+        configured: false,
+        maskedKey: '',
+        status: 'error',
+        lastError: 'Não foi possível descriptografar a chave salva. Salve novamente.',
+        usesServerDefault: false,
+      };
+    }
   }
   if (provider === 'google' && process.env.GEMINI_API_KEY) {
     return {

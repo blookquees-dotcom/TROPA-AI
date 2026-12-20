@@ -6,14 +6,19 @@ directories:
   output: release
   buildResources: build
 
+asar: true
+
 files:
-  - dist/**/*
-  - dist-server/**/*
   - electron/**/*
   - build/icon.png
   - public/icon.png
   - package.json
-  - node_modules/**/*
+
+extraResources:
+  - from: dist
+    to: dist
+  - from: dist-server
+    to: dist-server
 
 win:
   target:
@@ -21,7 +26,7 @@ win:
       arch:
         - x64
   icon: build/icon.png
-  artifactName: TROPA-AI-Setup-${version}-x64.${ext}
+  artifactName: TROPA-AI-Setup.${ext}
 
 nsis:
   oneClick: false
@@ -32,4 +37,4 @@ nsis:
   shortcutName: TROPA AI
   runAfterFinish: true
   deleteAppDataOnUninstall: false
-  uninstallDisplayName: TROPA AI
+  uninstallDisplayName: TROPA AI 4.0

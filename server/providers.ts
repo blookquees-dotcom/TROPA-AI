@@ -556,3 +556,80 @@ export async function callExternalChatCompletion(params: {
   }
   return content;
 }
+
+export async function streamExternalChatCompletion(
+  params: {
+    provider: 'openai' | 'xai' | 'openrouter';
+    model: string;
+    systemInstruction: string;
+    messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+    signal?: AbortSignal;
+  },
+  onDelta: (chunk: string) => void
+): Promise<string> {
+  const key = getProviderKey(params.provider);
+  if (!key) {
+    throw new Error(`Configure a chave de API do provedor ${params.provider} nas Configurações.`);
+  }
+
+  const endpointMap = {
+    openai: 'https://api.openai.com/v1/chat/completions',
+    xai: 'https://api.x.ai/v1/chat/completions',
+    openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+  };
+
+  const res = await fetch(endpointMap[params.provider], {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({
+      model: params.model,
+      stream: true,
+      messages: [
+        { role: 'system', content: params.systemInstruction },
+        ...params.messages,
+      ],
+    }),
+    signal: params.signal,
+  });
+
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`${params.provider} HTTP ${res.status}: ${text.slice(0, 260)}`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let full = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const dataStr = trimmed.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(dataStr);
+        const delta = parsed?.choices?.[0]?.delta?.content;
+        if (typeof delta === 'string' && delta.length > 0) {
+          full += delta;
+          onDelta(delta);
+        }
+      } catch {
+        // Ignore partial SSE chunk
+      }
+    }
+  }
+
+  return full;
+}
+

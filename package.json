@@ -1,13 +1,13 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "0.0.0",
+  "version": "4.0.0",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
-    "build:server": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/server.js",
+    "build:server": "esbuild server.ts --bundle --platform=node --format=esm --external:vite --banner:js=\"import { createRequire as __tropaCreateRequire } from 'module'; const require = __tropaCreateRequire(import.meta.url);\" --outfile=dist-server/server.js",
     "dist:win": "npm run build && npm run build:server && electron-builder --win nsis --x64 --publish never",
     "start": "node server.ts",
     "preview": "vite preview",

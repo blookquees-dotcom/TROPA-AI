@@ -26,6 +26,14 @@ import {
 } from './lib/speech';
 import { universalVoice } from './lib/universalVoice';
 import { loadTropaSettings, saveTropaSettings } from './lib/settings';
+import { runAutonomousPlanLoop } from './lib/autonomousAgent';
+import {
+  applyPermissionResolution,
+  loadPermissionStore,
+  mapActionCategoryToPermission,
+  revokePermissionEntry,
+  syncPermissionsFromDesktop,
+} from './lib/permissions';
 import type {
   ActionCategory,
   AgentPlan,
@@ -35,6 +43,10 @@ import type {
   BridgeConfig,
   BridgeTelemetry,
   PendingConfirmation,
+  PermissionCapability,
+  PermissionRequest,
+  PermissionResolution,
+  PermissionStore,
   TropaPersistentSettings,
 } from './types';
 import { SignedOutLanding } from './components/SignedOutLanding';
@@ -43,6 +55,7 @@ import { LiveCallStage } from './components/LiveCallStage';
 import { SimpleSettingsView } from './components/SimpleSettingsView';
 import { LiveCallFloatingPanel } from './components/LiveCallFloatingPanel';
 import { ConfirmationModal } from './components/ConfirmationModal';
+import { PermissionPromptModal } from './components/PermissionPromptModal';
 import { CommandConsole } from './components/CommandConsole';
 import { GmailPanel } from './components/GmailPanel';
 import { VisionScreenPanel } from './components/VisionScreenPanel';
@@ -82,6 +95,18 @@ export default function App() {
   const handleUpdateSettings = useCallback((next: TropaPersistentSettings) => {
     setSettings(next);
     saveTropaSettings(next);
+  }, []);
+
+  // Persistent Permission Manager (synced with Electron userData when available)
+  const [permissions, setPermissions] = useState<PermissionStore>(loadPermissionStore);
+  const [activePermissionRequest, setActivePermissionRequest] = useState<PermissionRequest | null>(null);
+  const permissionsRef = useRef<PermissionStore>(permissions);
+  permissionsRef.current = permissions;
+
+  useEffect(() => {
+    void syncPermissionsFromDesktop().then((synced) => {
+      if (synced) setPermissions(synced);
+    });
   }, []);
 
   // ONLY THREE PRIMARY AREAS
@@ -167,6 +192,56 @@ export default function App() {
       });
     },
     []
+  );
+
+  const requestPermission = useCallback(
+    (
+      capability: PermissionCapability,
+      reason: string,
+      operationDetail?: string,
+      requiresElevation?: boolean
+    ): Promise<PermissionResolution> => {
+      const current = permissionsRef.current[capability];
+      if (current?.decision === 'always_allow') {
+        return Promise.resolve('always_allow');
+      }
+      if (current?.decision === 'deny') {
+        return Promise.resolve('deny');
+      }
+      return new Promise<PermissionResolution>((resolve) => {
+        setActivePermissionRequest({
+          id: `perm-${capability}-${Date.now()}`,
+          capability,
+          reason,
+          operationDetail,
+          requiresElevation,
+          onResolve: (resolution) => {
+            setPermissions((prev) => applyPermissionResolution(prev, capability, resolution));
+            setActivePermissionRequest(null);
+            pushAudit(
+              `Permissão ${capability}`,
+              resolution === 'always_allow'
+                ? 'Permitido sempre pelo usuário.'
+                : resolution === 'allow_once'
+                  ? 'Permitido uma vez.'
+                  : 'Negado pelo usuário.',
+              resolution === 'deny' ? 'warning' : 'security',
+              'system'
+            );
+            resolve(resolution);
+          },
+        });
+      });
+    },
+    [pushAudit]
+  );
+
+  const handleRevokePermission = useCallback(
+    (capability: PermissionCapability) => {
+      setPermissions((prev) => revokePermissionEntry(prev, capability));
+      pushAudit('Permissão revogada', `${capability} voltou para perguntar sempre.`, 'security', 'system');
+    },
+    [pushAudit]
   );
 
   // Firebase Auth listener
@@ -403,33 +478,129 @@ export default function App() {
         return;
       }
       stopFlagRef.current = false;
-      if (step.requiresApproval || step.riskLevel === 'high' || !step.reversible) {
-        setPendingConfirmation({
-          id: `step-${step.id}-${Date.now()}`,
-          kind: 'step',
-          title: `Autorizar etapa: ${step.title}?`,
-          description: step.description,
-          riskLabel: step.reversible ? 'Requer autorização' : 'Ação irreversível',
-          details: [
-            { label: 'Ferramenta', value: step.tool },
-            { label: 'Comando', value: step.command },
-          ],
-          confirmLabel: 'Executar',
-          onConfirm: async () => {
-            setIsExecuting(true);
-            await runSingleBridgeStep(step, true);
-            setIsExecuting(false);
-          },
-        });
-        return;
-      }
+
+      const capability = mapActionCategoryToPermission(step.category);
+      const needsAdmin =
+        /runas|administrator|administrador|set-executionpolicy|netsh|reg\s+(add|delete)|sc\s+(config|delete)|diskpart/i.test(
+          step.command || ''
+        );
+
       void (async () => {
+        const permRes = await requestPermission(
+          capability,
+          `A etapa "${step.title}" solicitou acesso a ${capability}.`,
+          step.command,
+          needsAdmin
+        );
+        if (permRes === 'deny') {
+          updateStepState(step.id, {
+            status: 'aborted',
+            error: 'Permissão negada pelo usuário.',
+          });
+          return;
+        }
+
+        if (step.requiresApproval || step.riskLevel === 'high' || !step.reversible || needsAdmin) {
+          setPendingConfirmation({
+            id: `step-${step.id}-${Date.now()}`,
+            kind: 'step',
+            title: `Autorizar etapa: ${step.title}?`,
+            description: step.description,
+            riskLabel: needsAdmin
+              ? 'Pode exigir UAC do Windows'
+              : step.reversible
+                ? 'Requer autorização'
+                : 'Ação irreversível',
+            details: [
+              { label: 'Ferramenta', value: step.tool },
+              { label: 'Comando', value: step.command },
+            ],
+            confirmLabel: 'Executar',
+            onConfirm: async () => {
+              setIsExecuting(true);
+              await runSingleBridgeStep(step, true);
+              setIsExecuting(false);
+            },
+          });
+          return;
+        }
+
         setIsExecuting(true);
-        await runSingleBridgeStep(step, false);
+        await runSingleBridgeStep(step, true);
         setIsExecuting(false);
       })();
     },
-    [bridgeTelemetry?.connected, runSingleBridgeStep]
+    [bridgeTelemetry?.connected, requestPermission, runSingleBridgeStep, updateStepState]
+  );
+
+  const executeAutonomousPlan = useCallback(
+    async (targetPlan: AgentPlan): Promise<string> => {
+      if (!bridgeTelemetry?.connected) {
+        return 'A ponte local do Windows ainda não está conectada.';
+      }
+      stopFlagRef.current = false;
+      setIsExecuting(true);
+      try {
+        const result = await runAutonomousPlanLoop({
+          plan: targetPlan,
+          bridgeConfig,
+          thinkingLevel: settings.thinkingLevel,
+          isStopped: () => stopFlagRef.current,
+          onStepUpdate: updateStepState,
+          onActiveLabel: setActiveTaskLabel,
+          onRequestPermission: requestPermission,
+          onLog: (t, d, s) => pushAudit(t, d, s, 'processes'),
+          onSignalRef: (ctrl) => {
+            abortControllerRef.current = ctrl;
+          },
+          maxRetriesPerStep: 1,
+        });
+        pushAudit('Loop autônomo finalizado', result.summary, result.failed ? 'warning' : 'success', 'system');
+        return result.summary;
+      } finally {
+        setIsExecuting(false);
+      }
+    },
+    [bridgeConfig, bridgeTelemetry?.connected, pushAudit, requestPermission, settings.thinkingLevel, updateStepState]
+  );
+
+  const executeVoiceTask = useCallback(
+    async (voiceInstruction: string): Promise<string | null> => {
+      if (!bridgeTelemetry?.connected) return null;
+      const res = await fetch('/api/agent/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instruction: voiceInstruction,
+          aiProvider: settings.selectedAiProvider,
+          aiModel: settings.selectedAiModel,
+          thinkingLevel: settings.thinkingLevel,
+          autonomyMode: 'autonomous',
+          bridgeConnected: true,
+        }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const generatedPlan: AgentPlan = {
+        id: `voice-plan-${Date.now()}`,
+        goal: voiceInstruction,
+        createdAt: new Date().toISOString(),
+        thinkingLevel: data.thinkingLevel || settings.thinkingLevel,
+        modelUsed: data.modelUsed || settings.selectedAiModel,
+        assistantMessage: data.assistantMessage || '',
+        reasoningSummary: data.reasoningSummary || '',
+        needsUserApproval: Boolean(data.needsUserApproval),
+        errorRecoveryNote: data.errorRecoveryNote || '',
+        steps: (Array.isArray(data.steps) ? data.steps : []).map((s: AgentStep) => ({
+          ...s,
+          status: 'pending',
+        })),
+      };
+      if (!generatedPlan.steps.length) return data.assistantMessage || null;
+      setPlan(generatedPlan);
+      return await executeAutonomousPlan(generatedPlan);
+    },
+    [bridgeTelemetry?.connected, executeAutonomousPlan, settings.selectedAiModel, settings.selectedAiProvider, settings.thinkingLevel]
   );
 
   const handleSubmitDevPlan = async (text: string) => {
@@ -634,7 +805,7 @@ export default function App() {
                 }
                 onClearScreenAttach={() => setPendingScreenAttach(null)}
                 onSubmitInstruction={(t) => void handleSubmitDevPlan(t)}
-                onExecuteAllSteps={() => plan && plan.steps[0] && requestStepExecution(plan.steps[0])}
+                onExecuteAllSteps={() => plan && void executeAutonomousPlan(plan)}
                 onExecuteStep={requestStepExecution}
                 onRecoverStep={handleRecoverStep}
                 onOpenBridgeTab={() => setDevTab('bridge')}
@@ -689,6 +860,10 @@ export default function App() {
           </div>
         </div>
         <ConfirmationModal confirmation={pendingConfirmation} onClose={() => setPendingConfirmation(null)} />
+        <PermissionPromptModal
+          request={activePermissionRequest}
+          onResolve={(res) => activePermissionRequest?.onResolve(res)}
+        />
       </div>
     );
   }
@@ -767,10 +942,9 @@ export default function App() {
           <LiveCallStage
             settings={settings}
             autoStartSignal={liveAutoStartSignal}
-            onPopOutFloating={() => {
-              setFloatingGreet(true);
-              setFloatingCallOpen(true);
-            }}
+            bridgeConnected={Boolean(bridgeTelemetry?.connected)}
+            onRequestPermission={requestPermission}
+            onExecuteVoiceTask={executeVoiceTask}
           />
         )}
 
@@ -779,8 +953,11 @@ export default function App() {
             user={user}
             hasGmailToken={Boolean(gmailToken)}
             settings={settings}
+            permissions={permissions}
             developerMode={developerMode}
             onChangeSettings={handleUpdateSettings}
+            onRevokePermission={handleRevokePermission}
+            onRequestPermission={requestPermission}
             onToggleDeveloperMode={handleToggleDevMode}
             onConnectGmail={handleGoogleSignIn}
             onLogout={handleLogout}
@@ -810,6 +987,11 @@ export default function App() {
       <ConfirmationModal
         confirmation={pendingConfirmation}
         onClose={() => setPendingConfirmation(null)}
+      />
+
+      <PermissionPromptModal
+        request={activePermissionRequest}
+        onResolve={(res) => activePermissionRequest?.onResolve(res)}
       />
     </div>
   );
