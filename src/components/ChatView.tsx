@@ -20,10 +20,16 @@ import {
   Play,
   FolderPlus,
   RefreshCw,
+  PanelRightOpen,
+  Coins,
+  Camera,
 } from 'lucide-react';
 import type {
+  BackgroundTask,
   GeneratedArtifact,
   TaskProgressStep,
+  TaskScreenshot,
+  TokenUsageBadge,
   TropaPersistentSettings,
   UnifiedExecutionResult,
   WorkspaceFileInfo,
@@ -39,6 +45,7 @@ import {
 } from '../lib/speech';
 import { universalVoice } from '../lib/universalVoice';
 import { FormattedMessage } from './FormattedMessage';
+import { TaskCenterPanel } from './TaskCenterPanel';
 
 const TROPA_ICON = '/src/assets/images/tropa_app_icon_1797724086505.jpg';
 const CHAT_STORAGE_KEY = 'tropa_ai_chat_history_v2';
@@ -51,9 +58,12 @@ export interface SimpleChatMessage {
   attachments?: Array<{ name: string; relativePath: string }>;
   steps?: TaskProgressStep[];
   artifacts?: GeneratedArtifact[];
+  screenshots?: TaskScreenshot[];
   youtubeResult?: YouTubeSearchResult | null;
   openedUrls?: string[];
   summary?: string;
+  usage?: TokenUsageBadge;
+  warning?: string;
 }
 
 function loadMessages(): SimpleChatMessage[] {
@@ -91,12 +101,16 @@ interface ChatViewProps {
   activeTaskLabel: string | null;
   activeSteps: TaskProgressStep[];
   isExecutingTask: boolean;
+  tasks: BackgroundTask[];
+  onStopTask: (taskId: string) => void;
+  onStopAllTasks: () => void;
   onStartLiveCall: () => void;
   onOpenSettings?: () => void;
   onStopExecution?: () => void;
   onRunUnifiedRequest: (params: {
     message: string;
     attachedPaths: string[];
+    conversationId?: string;
     history: Array<{ role: 'user' | 'assistant'; text: string }>;
     onStepsUpdate: (steps: TaskProgressStep[]) => void;
   }) => Promise<UnifiedExecutionResult>;
@@ -107,6 +121,9 @@ export function ChatView({
   activeTaskLabel,
   activeSteps,
   isExecutingTask,
+  tasks,
+  onStopTask,
+  onStopAllTasks,
   onStartLiveCall,
   onOpenSettings,
   onStopExecution,
@@ -114,7 +131,9 @@ export function ChatView({
 }: ChatViewProps) {
   const [messages, setMessages] = useState<SimpleChatMessage[]>(loadMessages);
   const [input, setInput] = useState('');
-  const [sending, setSending] = useState(false);
+  const [inFlightCount, setInFlightCount] = useState(0);
+  const [taskCenterOpen, setTaskCenterOpen] = useState(false);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [listening, setListening] = useState(false);
@@ -342,9 +361,9 @@ export function ChatView({
     }
   };
 
-  const sendMessage = async (text: string) => {
+  const sendMessage = (text: string) => {
     const clean = text.trim();
-    if ((!clean && pendingAttachments.length === 0) || sending) return;
+    if (!clean && pendingAttachments.length === 0) return;
 
     const currentAttachments = [...pendingAttachments];
     setFriendlyError(null);
@@ -352,7 +371,7 @@ export function ChatView({
     setPendingAttachments([]);
 
     const userMsg: SimpleChatMessage = {
-      id: `u-${Date.now()}`,
+      id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       role: 'user',
       text: clean || `Analise o(s) arquivo(s): ${currentAttachments.map((a) => a.name).join(', ')}`,
       createdAt: new Date().toISOString(),
@@ -361,70 +380,81 @@ export function ChatView({
 
     const nextHistory = [...messages.slice(-10), userMsg];
     setMessages((prev) => [...prev, userMsg]);
-    setSending(true);
+    setInFlightCount((c) => c + 1);
 
-    try {
-      const result = await onRunUnifiedRequest({
-        message: clean || 'Analise e resuma os arquivos anexados.',
-        attachedPaths: currentAttachments.map((a) => a.relativePath),
-        history: nextHistory.map((m) => ({ role: m.role, text: m.text })),
-        onStepsUpdate: () => {
-          // Live steps are displayed via activeSteps prop from App
-        },
-      });
-
-      const assistantMsg: SimpleChatMessage = {
-        id: `a-${Date.now()}`,
-        role: 'assistant',
-        text: result.assistantMessage || 'Concluído.',
-        createdAt: new Date().toISOString(),
-        steps: result.steps.length > 0 ? result.steps : undefined,
-        artifacts: result.artifacts.length > 0 ? result.artifacts : undefined,
-        youtubeResult: result.youtubeResult,
-        openedUrls: result.openedUrls.length > 0 ? result.openedUrls : undefined,
-        summary: result.summary || undefined,
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
-
-      if (result.artifacts.length > 0 && workspaceOpen) {
-        void loadWorkspaceFiles();
-      }
-
-      if (settings.autoSpeakResponses && result.spokenSummary) {
-        void universalVoice.speakWithProvider(
-          {
-            provider: settings.selectedVoiceProvider,
-            voiceId: settings.selectedVoiceId,
-            text: result.spokenSummary,
-            language: settings.language,
+    // Non-blocking background execution: composer remains free for new chat messages
+    void (async () => {
+      try {
+        const result = await onRunUnifiedRequest({
+          message: clean || 'Analise e resuma os arquivos anexados.',
+          attachedPaths: currentAttachments.map((a) => a.relativePath),
+          conversationId: 'main-chat',
+          history: nextHistory.map((m) => ({ role: m.role, text: m.text })),
+          onStepsUpdate: () => {
+            // Live steps tracked in background TaskCenterPanel + compact strip
           },
-          {
-            onError: (msg) => {
-              setFriendlyError({
-                message: `Resposta exibida, mas não foi possível reproduzir em voz: ${msg}`,
-                needsSettings: true,
-              });
+        });
+
+        const assistantMsg: SimpleChatMessage = {
+          id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          role: 'assistant',
+          text: result.assistantMessage || 'Concluído.',
+          createdAt: new Date().toISOString(),
+          steps: result.steps.length > 0 ? result.steps : undefined,
+          artifacts: result.artifacts.length > 0 ? result.artifacts : undefined,
+          screenshots: result.screenshots.length > 0 ? result.screenshots : undefined,
+          youtubeResult: result.youtubeResult,
+          openedUrls: result.openedUrls.length > 0 ? result.openedUrls : undefined,
+          summary: result.summary || undefined,
+          usage: result.usage,
+          warning: result.warning,
+        };
+        setMessages((prev) => [...prev, assistantMsg]);
+
+        if (result.artifacts.length > 0 && workspaceOpen) {
+          void loadWorkspaceFiles();
+        }
+
+        if (settings.autoSpeakResponses && result.spokenSummary) {
+          void universalVoice.speakWithProvider(
+            {
+              provider: settings.selectedVoiceProvider,
+              voiceId: settings.selectedVoiceId,
+              text: result.spokenSummary,
+              language: settings.language,
             },
-          }
-        );
+            {
+              onError: (msg) => {
+                setFriendlyError({
+                  message: `Resposta exibida, mas não foi possível reproduzir em voz: ${msg}`,
+                  needsSettings: true,
+                });
+              },
+            }
+          );
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+        const code = String(err?.code || '');
+        const status = Number(err?.status || 0);
+        const needsSettings =
+          code === 'API_KEY_MISSING' ||
+          code === 'API_KEY_INVALID' ||
+          code === 'MODEL_INVALID' ||
+          code === 'PAID_NOT_AUTHORIZED' ||
+          code === 'DAILY_BUDGET_LIMIT' ||
+          code === 'MONTHLY_BUDGET_LIMIT' ||
+          code === 'BUDGET_LIMIT_REACHED' ||
+          status === 401 ||
+          status === 403;
+        setFriendlyError({
+          message: err?.message || 'Não foi possível enviar sua mensagem.',
+          needsSettings,
+        });
+      } finally {
+        setInFlightCount((c) => Math.max(0, c - 1));
       }
-    } catch (err: any) {
-      if (err?.name === 'AbortError') return;
-      const code = String(err?.code || '');
-      const status = Number(err?.status || 0);
-      const needsSettings =
-        code === 'API_KEY_MISSING' ||
-        code === 'API_KEY_INVALID' ||
-        code === 'MODEL_INVALID' ||
-        status === 401 ||
-        status === 403;
-      setFriendlyError({
-        message: err?.message || 'Não foi possível enviar sua mensagem.',
-        needsSettings,
-      });
-    } finally {
-      setSending(false);
-    }
+    })();
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -552,20 +582,40 @@ export function ChatView({
       onDragLeave={() => setIsDragging(false)}
       onDrop={handleDrop}
     >
-      {/* Top compact toolbar: Workspace drawer toggle & Clear */}
-      <div className="pt-3 pb-1 flex items-center justify-between gap-2 shrink-0">
-        <button
-          type="button"
-          onClick={() => setWorkspaceOpen((v) => !v)}
-          className={`px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
-            workspaceOpen
-              ? 'border-red-600/80 bg-red-950/30 text-red-200'
-              : 'border-zinc-800 bg-[#0D0D0F] text-zinc-300 hover:text-white hover:border-zinc-700'
-          }`}
-        >
-          <FolderOpen className="w-3.5 h-3.5" />
-          <span>Workspace e Arquivos</span>
-        </button>
+      {/* Top compact toolbar: Workspace drawer, Task Center toggle & Clear */}
+      <div className="pt-3 pb-1 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setWorkspaceOpen((v) => !v)}
+            className={`px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+              workspaceOpen
+                ? 'border-red-600/80 bg-red-950/30 text-red-200'
+                : 'border-zinc-800 bg-[#0D0D0F] text-zinc-300 hover:text-white hover:border-zinc-700'
+            }`}
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>Workspace</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTaskCenterOpen(true)}
+            className={`px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+              tasks.some((t) => t.status === 'running')
+                ? 'border-red-600 bg-red-950/40 text-red-100'
+                : 'border-zinc-800 bg-[#0D0D0F] text-zinc-300 hover:text-white hover:border-zinc-700'
+            }`}
+          >
+            <PanelRightOpen className="w-3.5 h-3.5" />
+            <span>Central de Trabalho</span>
+            {tasks.filter((t) => t.status === 'running').length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-bold">
+                {tasks.filter((t) => t.status === 'running').length}
+              </span>
+            )}
+          </button>
+        </div>
 
         {messages.length > 0 && (
           <button
@@ -578,6 +628,41 @@ export function ChatView({
           </button>
         )}
       </div>
+
+      {/* Compact Running Background Tasks Strip */}
+      {tasks.some((t) => t.status === 'running') && (
+        <div className="mt-1.5 rounded-xl border border-red-900/70 bg-red-950/25 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 text-xs text-red-100 min-w-0">
+            <Loader2 className="w-3.5 h-3.5 text-red-400 animate-spin shrink-0" />
+            <span className="truncate font-medium">
+              {tasks.find((t) => t.status === 'running')?.title || 'Tarefa em segundo plano...'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const running = tasks.find((t) => t.status === 'running');
+                if (running) setSelectedTaskId(running.id);
+                setTaskCenterOpen(true);
+              }}
+              className="px-2.5 py-1 rounded-lg border border-red-700/70 bg-black/50 hover:bg-zinc-900 text-[11px] text-white"
+            >
+              Ver painel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const running = tasks.find((t) => t.status === 'running');
+                if (running) onStopTask(running.id);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+            >
+              <OctagonX className="w-3 h-3" /> STOP
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Isolated Workspace Drawer */}
       {workspaceOpen && (
@@ -882,6 +967,30 @@ export function ChatView({
                         </div>
                       )}
 
+                      {/* Screenshots attached to final delivery */}
+                      {msg.screenshots && msg.screenshots.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {msg.screenshots.map((shot) => {
+                            const src = shot.url || shot.dataUrl || '';
+                            if (!src) return null;
+                            return (
+                              <button
+                                key={shot.id}
+                                type="button"
+                                onClick={() => setTaskCenterOpen(true)}
+                                className="rounded-lg overflow-hidden border border-zinc-800 hover:border-red-600 bg-black w-40 text-left"
+                              >
+                                <img src={src} alt={shot.label} className="w-full h-24 object-cover" />
+                                <p className="px-2 py-1 text-[10px] text-zinc-300 truncate inline-flex items-center gap-1">
+                                  <Camera className="w-3 h-3 text-red-400 shrink-0" />
+                                  <span className="truncate">{shot.label}</span>
+                                </p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       {/* Direct URL links */}
                       {msg.openedUrls && msg.openedUrls.length > 0 && !msg.youtubeResult && (
                         <div className="flex flex-wrap gap-2">
@@ -896,6 +1005,23 @@ export function ChatView({
                               <span className="max-w-[260px] truncate">{url}</span>
                             </button>
                           ))}
+                        </div>
+                      )}
+
+                      {/* Cost / Token badge + budget warning */}
+                      {(msg.usage || msg.warning) && (
+                        <div className="pt-1 border-t border-zinc-800/70 flex flex-wrap items-center gap-2 text-[10px] text-zinc-500">
+                          {msg.usage && (
+                            <span className="inline-flex items-center gap-1 font-mono">
+                              <Coins className="w-3 h-3 text-amber-400/80" />
+                              {msg.usage.modelUsed} · {msg.usage.totalTokens.toLocaleString('pt-BR')} tok ·{' '}
+                              ${msg.usage.estimatedCostUsd < 0.001 ? msg.usage.estimatedCostUsd.toFixed(5) : msg.usage.estimatedCostUsd.toFixed(4)}
+                              {msg.usage.fallbackFrom ? ` (fallback de ${msg.usage.fallbackFrom})` : ''}
+                            </span>
+                          )}
+                          {msg.warning && (
+                            <span className="text-amber-300">{msg.warning}</span>
+                          )}
                         </div>
                       )}
                     </>
@@ -921,25 +1047,36 @@ export function ChatView({
               </div>
             ))}
 
-            {/* Live Task Progress Card */}
-            {(sending || isExecutingTask) && (
+            {/* Live Task Progress Card (non-blocking) */}
+            {(inFlightCount > 0 || isExecutingTask) && (
               <div className="flex justify-start">
                 <div className="w-full max-w-[94%] rounded-2xl px-4 py-3 bg-[#111113] border border-red-900/60 space-y-2.5">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2 text-xs text-zinc-200 min-w-0">
                       <Loader2 className="w-3.5 h-3.5 text-red-400 animate-spin shrink-0" />
-                      <span className="truncate">{activeTaskLabel || 'Processando solicitação...'}</span>
+                      <span className="truncate">
+                        {activeTaskLabel || 'Processando em segundo plano (você pode continuar conversando)...'}
+                      </span>
                     </div>
-                    {onStopExecution && (
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={onStopExecution}
-                        className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                        onClick={() => setTaskCenterOpen(true)}
+                        className="px-2.5 py-1 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-zinc-200 text-[11px]"
                       >
-                        <OctagonX className="w-3 h-3" />
-                        <span>STOP</span>
+                        Painel
                       </button>
-                    )}
+                      {onStopExecution && (
+                        <button
+                          type="button"
+                          onClick={onStopExecution}
+                          className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <OctagonX className="w-3 h-3" />
+                          <span>STOP</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {activeSteps.length > 0 && (
                     <ul className="space-y-1 border-t border-zinc-800/80 pt-2">
@@ -1090,15 +1227,25 @@ export function ChatView({
 
           <button
             type="submit"
-            disabled={(!input.trim() && pendingAttachments.length === 0) || sending}
+            disabled={!input.trim() && pendingAttachments.length === 0}
             className="p-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white transition-colors shrink-0"
             aria-label="Enviar"
-            title="Enviar"
+            title="Enviar (mesmo durante tarefas em segundo plano)"
           >
             <Send className="w-5 h-5" />
           </button>
         </div>
       </form>
+
+      <TaskCenterPanel
+        open={taskCenterOpen}
+        tasks={tasks}
+        selectedTaskId={selectedTaskId}
+        onSelectTask={setSelectedTaskId}
+        onClose={() => setTaskCenterOpen(false)}
+        onStopTask={onStopTask}
+        onStopAll={onStopAllTasks}
+      />
     </div>
   );
 }

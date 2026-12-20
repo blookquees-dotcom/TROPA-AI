@@ -137,8 +137,18 @@ export type SettingsSection =
   | 'general';
 
 export type VoiceProviderId = 'elevenlabs' | 'cartesia' | 'google' | 'openai_tts';
-export type AiProviderId = 'google' | 'openai' | 'groq' | 'xai' | 'openrouter';
-export type ProviderId = VoiceProviderId | AiProviderId;
+export type AiProviderId =
+  | 'google'
+  | 'groq'
+  | 'openai'
+  | 'anthropic'
+  | 'xai'
+  | 'deepseek'
+  | 'mistral'
+  | 'qwen'
+  | 'openrouter'
+  | `custom-${string}`;
+export type ProviderId = VoiceProviderId | Exclude<AiProviderId, `custom-${string}`>;
 
 export interface ProviderStatusInfo {
   configured: boolean;
@@ -147,6 +157,20 @@ export interface ProviderStatusInfo {
   lastVerifiedAt?: string;
   lastError?: string;
   usesServerDefault?: boolean;
+  baseUrl?: string;
+}
+
+export interface CustomProviderInfo {
+  id: string;
+  name: string;
+  baseUrl: string;
+  defaultModel: string;
+  configured: boolean;
+  maskedKey: string;
+  status: 'unverified' | 'connected' | 'error';
+  lastVerifiedAt?: string;
+  lastError?: string;
+  createdAt: string;
 }
 
 export interface VoiceOption {
@@ -167,6 +191,26 @@ export interface AiModelOption {
   provider: AiProviderId;
   description: string;
   isFree?: boolean;
+  tier?: 'free_tier' | 'paid' | 'custom';
+  inputPricePerMillion?: number;
+  outputPricePerMillion?: number;
+  contextWindow?: string;
+  rateLimitNote?: string;
+  category?: 'fast' | 'balanced' | 'pro' | 'coding' | 'free' | 'paid' | 'custom';
+}
+
+export interface CatalogProviderEntry {
+  id: string;
+  vaultProvider: Exclude<AiProviderId, `custom-${string}`>;
+  name: string;
+  vendor: string;
+  category: 'free' | 'paid';
+  billingSummary: string;
+  officialDocsUrl: string;
+  defaultModel: string;
+  supportsCustomBaseUrl?: boolean;
+  defaultBaseUrl?: string;
+  models: AiModelOption[];
 }
 
 export type AvatarPresetId = 'exec_male' | 'exec_female' | 'futuristic';
@@ -248,6 +292,80 @@ export interface OrbCustomSettings {
   animationSpeed: number; // 0.4 .. 2.0
 }
 
+export type CursorPresetId =
+  | 'system'
+  | 'classic_modern'
+  | 'neon_red'
+  | 'futuristic_blue'
+  | 'sword'
+  | 'katana'
+  | 'energy_ball'
+  | 'red_orb'
+  | 'custom_emoji'
+  | 'futuristic_hand'
+  | 'gaming'
+  | 'pixel'
+  | 'fire'
+  | 'electric'
+  | 'space'
+  | 'minimal_white'
+  | 'custom';
+
+export type CursorScopeMode = 'app_only' | 'windows_global';
+
+export interface CustomImportedCursor {
+  id: string;
+  name: string;
+  dataUrl: string;
+  rawBase64?: string;
+  format: 'png' | 'cur' | 'ani' | 'ico' | 'webp';
+  aspectRatio?: number;
+}
+
+export interface CursorSettings {
+  presetId: CursorPresetId;
+  scope: CursorScopeMode;
+  enabled: boolean;
+  size: number;           // 20 .. 64 px
+  hotspotX: number;       // 0 .. 100 %
+  hotspotY: number;       // 0 .. 100 %
+  animated: boolean;
+  animationSpeed: number; // 0.4 .. 2.0
+  emojiChar: string;
+  importedCursor: CustomImportedCursor | null;
+}
+
+export type BackgroundEffectId =
+  | 'minimal_black'
+  | 'red_particles'
+  | 'space'
+  | 'stars'
+  | 'energy_waves'
+  | 'futuristic_lines'
+  | 'smoke'
+  | 'luminous_particles'
+  | 'custom_image';
+
+export interface MouseEffectSettings {
+  enabled: boolean;
+  followParticles: boolean;
+  glowTrail: boolean;
+  clickRipples: boolean;
+  fadingSparks: boolean;
+  energyField: boolean;
+  particleAttraction: boolean;
+  hoverGlow: boolean;
+  intensity: number; // 0.2 .. 2.0
+  speed: number;     // 0.2 .. 2.0
+}
+
+export interface BackgroundSettings {
+  effectId: BackgroundEffectId;
+  customImageDataUrl: string | null;
+  customImageOpacity: number; // 0.1 .. 0.85
+  mouseEffects: MouseEffectSettings;
+}
+
 export interface TropaPersistentSettings {
   selectedVoiceProvider: VoiceProviderId;
   selectedVoiceId: string;
@@ -258,9 +376,18 @@ export interface TropaPersistentSettings {
   selectedAiModel: string;
   liveCallAiProvider: AiProviderId;
   liveCallAiModel: string;
+  codingAiProvider?: AiProviderId;
+  codingAiModel?: string;
+  economyAiProvider?: AiProviderId;
+  economyAiModel?: string;
+  autoModelRouting?: boolean;
+  fallbackAiProvider?: AiProviderId | '';
+  fallbackAiModel?: string;
   selectedMicDeviceId: string;
   avatar: AvatarSettings;
   orb: OrbCustomSettings;
+  cursor?: CursorSettings;
+  background?: BackgroundSettings;
   wakeWord: WakeWordSettings;
   thinkingLevel: ThinkingDepth;
   autonomyMode: AutonomyMode;
@@ -337,6 +464,11 @@ export type UnifiedActionType =
   | 'focus_window'
   | 'list_tabs'
   | 'switch_tab'
+  | 'inspect_tab'
+  | 'interact_tab'
+  | 'capture_screenshot'
+  | 'open_editor'
+  | 'compare_versions'
   | 'run_command'
   | 'mcp_call_tool'
   | 'bridge_step';
@@ -354,34 +486,100 @@ export interface UnifiedActionItem {
   toolLabel: string;
 }
 
+export interface TaskScreenshot {
+  id: string;
+  label: string;
+  phase: 'before' | 'after' | 'step' | 'manual';
+  dataUrl?: string;
+  url?: string;
+  relativePath?: string;
+  savedInProject?: boolean;
+  sourceTitle?: string;
+  capturedAt: string;
+}
+
 export interface TaskProgressStep {
   id: string;
   title: string;
   toolLabel: string;
   status: 'pending' | 'running' | 'completed' | 'failed' | 'aborted' | 'awaiting_confirmation';
   detail?: string;
+  result?: string;
   error?: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+export interface TokenUsageBadge {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  tier: 'free_tier' | 'paid' | 'custom';
+  modelUsed: string;
+  provider: string;
+  warning?: string;
+  fallbackFrom?: string;
+}
+
+export interface BackgroundTask {
+  id: string;
+  title: string;
+  goal: string;
+  status: 'running' | 'completed' | 'failed' | 'aborted' | 'awaiting_confirmation';
+  startedAt: string;
+  finishedAt?: string;
+  currentApp?: string;
+  modifiedFiles: string[];
+  createdFiles: string[];
+  backups: string[];
+  steps: TaskProgressStep[];
+  screenshots: TaskScreenshot[];
+  artifacts: GeneratedArtifact[];
+  errors: Array<{ stepTitle: string; message: string }>;
+  testsPassed: string[];
+  testsFailed: string[];
+  pendingUserActions: string[];
+  tokenUsage?: TokenUsageBadge;
+  summary?: string;
+  assistantMessage?: string;
+  youtubeResult?: YouTubeSearchResult | null;
+  openedUrls: string[];
 }
 
 export interface UnifiedAgentResponse {
   assistantMessage: string;
   mode: 'chat' | 'task';
+  taskTitle?: string;
   actions: UnifiedActionItem[];
   spokenSummary?: string;
   modelUsed?: string;
   provider?: AiProviderId;
+  usage?: TokenUsageBadge;
+  warning?: string;
 }
 
 export interface UnifiedExecutionResult {
   assistantMessage: string;
   spokenSummary: string;
   mode: 'chat' | 'task';
+  taskTitle?: string;
   steps: TaskProgressStep[];
   artifacts: GeneratedArtifact[];
+  screenshots: TaskScreenshot[];
+  modifiedFiles: string[];
+  createdFiles: string[];
+  backups: string[];
+  testsPassed: string[];
+  testsFailed: string[];
+  pendingUserActions: string[];
+  currentApp?: string;
   youtubeResult: YouTubeSearchResult | null;
   openedUrls: string[];
   aborted: boolean;
   summary: string;
+  usage?: TokenUsageBadge;
+  warning?: string;
   pendingConfirmation?: PendingConfirmation | null;
 }
 
@@ -421,20 +619,41 @@ export interface McpToolInfo {
   approved: boolean;
 }
 
+export interface McpCapabilities {
+  playToolName?: string;
+  stopToolName?: string;
+  screenshotToolName?: string;
+  logsToolName?: string;
+  hasPlayTest: boolean;
+  hasStopTest: boolean;
+  hasScreenshot: boolean;
+  hasLogs: boolean;
+}
+
+export interface McpErrorEntry {
+  at: string;
+  message: string;
+  context?: string;
+}
+
 export interface McpConnectionSummary {
   id: string;
   name: string;
   transport: 'stdio' | 'http';
   command?: string;
   args?: string[];
+  cwd?: string;
   url?: string;
   hasSecrets: boolean;
   connected: boolean;
   status: 'disconnected' | 'connected' | 'error';
   lastError?: string;
   lastTestedAt?: string;
+  errorHistory?: McpErrorEntry[];
+  capabilities?: McpCapabilities;
   tools: McpToolInfo[];
   rawConfigPreview: string;
+  expandedPreview?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -456,4 +675,39 @@ export interface PrivateCallStatus {
   unlocked: boolean;
   retentionDays: number;
   count: number;
+}
+
+export interface UsageSummaryResponse {
+  budget: {
+    dailyLimitUsd: number;
+    monthlyLimitUsd: number;
+    warningThresholdPct: number;
+    blockWhenLimitReached: boolean;
+    authorizedPaidProviders: string[];
+  };
+  totals: {
+    dailyCostUsd: number;
+    dailyTokens: number;
+    monthlyCostUsd: number;
+    monthlyTokens: number;
+    dailyWarning: boolean;
+    monthlyWarning: boolean;
+    dailyLimitHit: boolean;
+    monthlyLimitHit: boolean;
+  };
+  totalRequests: number;
+  byProvider: Record<string, { tokens: number; costUsd: number; requests: number }>;
+  byConversation: Array<{ id: string; tokens: number; costUsd: number; requests: number; lastAt: string }>;
+  byTask: Array<{ id: string; label: string; tokens: number; costUsd: number; requests: number; lastAt: string }>;
+  recent: Array<{
+    id: string;
+    timestamp: string;
+    mode: string;
+    provider: string;
+    model: string;
+    totalTokens: number;
+    estimatedCostUsd: number;
+    tier: string;
+    taskLabel?: string;
+  }>;
 }

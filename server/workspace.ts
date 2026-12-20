@@ -743,3 +743,211 @@ export function renameWorkspaceEntry(params: {
   });
 }
 
+// ---- v4.3 Screenshots & Backup Diff/Restore ----
+export interface WorkspaceScreenshotInfo {
+  id: string;
+  label: string;
+  phase: 'before' | 'after' | 'check';
+  taskId?: string;
+  relativePath: string;
+  downloadUrl: string;
+  size: number;
+  capturedAt: string;
+}
+
+export interface WorkspaceBackupInfo {
+  relativePath: string;
+  originalPathGuess: string;
+  size: number;
+  createdAt: string;
+}
+
+export function saveScreenshot(params: {
+  dataUrl: string;
+  label: string;
+  phase?: 'before' | 'after' | 'check';
+  taskId?: string;
+}): WorkspaceScreenshotInfo {
+  const raw = String(params.dataUrl || '');
+  const match = raw.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
+  if (!match) {
+    throw new Error('Formato de captura inválido. Esperado data URL PNG/JPEG/WEBP em base64.');
+  }
+  const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length === 0 || buffer.length > 8 * 1024 * 1024) {
+    throw new Error('Tamanho de captura inválido (limite de 8 MB).');
+  }
+
+  const shotsDir = resolveSafePath('screenshots');
+  fs.mkdirSync(shotsDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const safeLabel = sanitizeSegment(String(params.label || 'captura').slice(0, 40));
+  const phase = params.phase === 'before' || params.phase === 'after' ? params.phase : 'check';
+  const fileName = `${stamp}_${phase}_${safeLabel}.${ext}`;
+  const abs = path.join(shotsDir, fileName);
+  fs.writeFileSync(abs, buffer);
+
+  // Enforce retention cap of 40 screenshots to avoid unbounded disk bloat
+  try {
+    const files = fs
+      .readdirSync(shotsDir)
+      .filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f))
+      .map((f) => ({ f, mtime: fs.statSync(path.join(shotsDir, f)).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const stale of files.slice(40)) {
+      fs.unlinkSync(path.join(shotsDir, stale.f));
+    }
+  } catch {
+    // Non-fatal cleanup error
+  }
+
+  const rel = toRelativePosix(abs);
+  return {
+    id: `shot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    label: String(params.label || 'Captura').slice(0, 80),
+    phase,
+    taskId: params.taskId ? String(params.taskId).slice(0, 64) : undefined,
+    relativePath: rel,
+    downloadUrl: buildDownloadUrl(rel),
+    size: buffer.length,
+    capturedAt: new Date().toISOString(),
+  };
+}
+
+export function listScreenshots(): WorkspaceScreenshotInfo[] {
+  const shotsDir = path.join(getWorkspaceRoot(), 'screenshots');
+  if (!fs.existsSync(shotsDir)) return [];
+  return fs
+    .readdirSync(shotsDir)
+    .filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f))
+    .map((f) => {
+      const abs = path.join(shotsDir, f);
+      const stat = fs.statSync(abs);
+      const rel = toRelativePosix(abs);
+      const phase: 'before' | 'after' | 'check' = f.includes('_before_')
+        ? 'before'
+        : f.includes('_after_')
+          ? 'after'
+          : 'check';
+      return {
+        id: f,
+        label: f.replace(/^\d{4}-\d{2}-\d{2}T[^_]+_(before|after|check)_/, '').replace(/\.[^.]+$/, ''),
+        phase,
+        relativePath: rel,
+        downloadUrl: buildDownloadUrl(rel),
+        size: stat.size,
+        capturedAt: stat.mtime.toISOString(),
+      };
+    })
+    .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))
+    .slice(0, 30);
+}
+
+export function listBackups(): WorkspaceBackupInfo[] {
+  const backupDir = path.join(getWorkspaceRoot(), '.backups');
+  if (!fs.existsSync(backupDir)) return [];
+  return fs
+    .readdirSync(backupDir)
+    .filter((f) => f.endsWith('.bak'))
+    .map((f) => {
+      const abs = path.join(backupDir, f);
+      const stat = fs.statSync(abs);
+      const withoutStamp = f.replace(/^\d{4}-\d{2}-\d{2}T[^_]+_/, '').replace(/\.bak$/, '');
+      return {
+        relativePath: `.backups/${f}`,
+        originalPathGuess: withoutStamp.replace(/__/g, '/'),
+        size: stat.size,
+        createdAt: stat.mtime.toISOString(),
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 40);
+}
+
+export function getFileDiff(relativePath: string): {
+  relativePath: string;
+  backupPath: string | null;
+  hasBackup: boolean;
+  changedLines: number;
+  summary: string;
+  diffPreview: string;
+} {
+  const abs = resolveSafePath(relativePath);
+  if (!fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
+    throw new Error(`Arquivo não encontrado: ${relativePath}`);
+  }
+  const rel = toRelativePosix(abs);
+  const relKey = rel.replace(/\//g, '__');
+  const backupDir = path.join(getWorkspaceRoot(), '.backups');
+  const candidates = fs.existsSync(backupDir)
+    ? fs
+        .readdirSync(backupDir)
+        .filter((f) => f.endsWith(`_${relKey}.bak`))
+        .sort()
+        .reverse()
+    : [];
+
+  if (candidates.length === 0) {
+    return {
+      relativePath: rel,
+      backupPath: null,
+      hasBackup: false,
+      changedLines: 0,
+      summary: 'Nenhum backup anterior encontrado para este arquivo.',
+      diffPreview: '',
+    };
+  }
+
+  const latestBak = candidates[0];
+  const bakAbs = path.join(backupDir, latestBak);
+  const oldLines = fs.readFileSync(bakAbs, 'utf-8').split(/\r?\n/);
+  const newLines = fs.readFileSync(abs, 'utf-8').split(/\r?\n/);
+  const maxLen = Math.max(oldLines.length, newLines.length);
+  const diffs: string[] = [];
+  let changedLines = 0;
+
+  for (let i = 0; i < maxLen; i++) {
+    const o = oldLines[i];
+    const n = newLines[i];
+    if (o !== n) {
+      changedLines++;
+      if (diffs.length < 80) {
+        if (o !== undefined) diffs.push(`- L${i + 1}: ${o.slice(0, 140)}`);
+        if (n !== undefined) diffs.push(`+ L${i + 1}: ${n.slice(0, 140)}`);
+      }
+    }
+  }
+
+  return {
+    relativePath: rel,
+    backupPath: `.backups/${latestBak}`,
+    hasBackup: true,
+    changedLines,
+    summary:
+      changedLines === 0
+        ? 'O arquivo atual é idêntico ao último backup.'
+        : `${changedLines} linha(s) diferente(s) em relação a .backups/${latestBak}.`,
+    diffPreview: diffs.join('\n'),
+  };
+}
+
+export function restoreBackup(backupPath: string): { restoredTo: string; artifact: GeneratedArtifact } {
+  const cleanBak = normalizeRelativePath(backupPath);
+  if (!cleanBak.startsWith('.backups/') || !cleanBak.endsWith('.bak')) {
+    throw new Error('Caminho de backup inválido.');
+  }
+  const bakAbs = resolveSafePath(cleanBak);
+  if (!fs.existsSync(bakAbs) || !fs.statSync(bakAbs).isFile()) {
+    throw new Error('Backup não encontrado.');
+  }
+  const fileName = path.basename(bakAbs);
+  const originalRel = fileName
+    .replace(/^\d{4}-\d{2}-\d{2}T[^_]+_/, '')
+    .replace(/\.bak$/, '')
+    .replace(/__/g, '/');
+  const destAbs = resolveSafePath(originalRel);
+  fs.mkdirSync(path.dirname(destAbs), { recursive: true });
+  fs.copyFileSync(bakAbs, destAbs);
+  return { restoredTo: toRelativePosix(destAbs), artifact: makeArtifact(destAbs, 'file') };
+}

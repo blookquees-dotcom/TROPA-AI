@@ -7,6 +7,8 @@ import type {
   PermissionCapability,
   PermissionResolution,
   TaskProgressStep,
+  TaskScreenshot,
+  TokenUsageBadge,
   TropaPersistentSettings,
   UnifiedActionItem,
   UnifiedAgentResponse,
@@ -19,6 +21,8 @@ import { redactSecrets } from './security';
 export interface UnifiedAgentContext {
   message: string;
   attachedPaths?: string[];
+  conversationId?: string;
+  taskId?: string;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   settings: TropaPersistentSettings;
   bridgeConfig: BridgeConfig;
@@ -28,6 +32,18 @@ export interface UnifiedAgentContext {
   signal?: AbortSignal;
   onActiveLabel: (label: string | null) => void;
   onStepsUpdate?: (steps: TaskProgressStep[]) => void;
+  onTaskTitle?: (title: string) => void;
+  onAppChange?: (appName: string) => void;
+  onFileModified?: (filePath: string) => void;
+  onCreatedFile?: (filePath: string) => void;
+  onBackup?: (backupPath: string) => void;
+  onScreenshot?: (shot: TaskScreenshot) => void;
+  onArtifact?: (artifact: GeneratedArtifact) => void;
+  onTokenUsage?: (usage: TokenUsageBadge) => void;
+  onTestResult?: (passed: boolean, label: string) => void;
+  onPendingUserAction?: (note: string) => void;
+  acquireFileLock?: (filePath: string, ownerTaskId: string) => boolean;
+  releaseFileLock?: (filePath: string, ownerTaskId: string) => void;
   onRequestPermission: (
     capability: PermissionCapability,
     reason: string,
@@ -72,16 +88,22 @@ function mapActionToCapability(action: UnifiedActionItem): PermissionCapability 
     case 'extract_zip':
     case 'create_project':
     case 'analyze_files':
+    case 'compare_versions':
       return 'file_access';
+    case 'capture_screenshot':
+      return 'screen_capture';
     case 'open_url':
     case 'read_webpage':
     case 'web_search':
     case 'youtube_search_play':
     case 'list_tabs':
     case 'switch_tab':
+    case 'inspect_tab':
+    case 'interact_tab':
       return 'browser_automation';
     case 'launch_app':
     case 'close_app':
+    case 'open_editor':
     case 'media_control':
     case 'system_power':
     case 'list_windows':
@@ -117,7 +139,7 @@ export function looksLikeUnifiedActionIntent(text: string): boolean {
     }
   }
 
-  return /\b(abra|abrir|abre|feche|fechar|fecha|toque|tocar|toca|reproduza|reproduzir|coloca|coloque|pausa|pausar|pause|retoma|retomar|continua|continuar|proxima musica|proxima faixa|musica anterior|faixa anterior|avanca|voltar musica|volume|aumenta o som|abaixa o som|muta|silencia|youtube|musica|spotify|pesquise no|pesquisa no|procure no|procura no|busque no|busca no|leia a pagina|ler pagina|leia esse site|leia este site|ler site|resuma o site|resuma esse site|resuma este site|execute|executar|rode|rodar|powershell|terminal|cmd|vscode|brackets|cursor|roblox|chrome|edge|firefox|brave|discord|notepad|bloco de notas|calculadora|explorer|organize|organizar|organiza|copia o arquivo|copie o arquivo|copiar arquivo|mova o arquivo|move o arquivo|mover arquivo|renomeia|renomeie|renomear|crie uma pasta|cria uma pasta|criar pasta|crie um arquivo|cria um arquivo|criar arquivo|crie um projeto|cria um projeto|criar projeto|crie uma ilha|cria uma ilha|desligue o|desliga o|desligar o|reinicie o|reinicia o|reiniciar o|bloqueie o pc|bloqueia o pc|compacte|compactar|compacta|extraia|extrair|extrai|descompacte|descompacta|gerar zip|gera zip|criar zip|cria zip|liste os arquivos|lista os arquivos|listar arquivos|liste as abas|lista as abas|listar abas|troca de aba|troque de aba|trocar de aba|muda de aba|mude de aba|mudar de aba|janelas abertas|apague o arquivo|apaga o arquivo|exclua o arquivo|exclui o arquivo|delete o arquivo|deleta o arquivo|mcp|open |close |play |pause |resume |next track|previous track|volume |launch |shutdown|restart|search youtube|create folder|create file|create project|create zip|extract zip|list windows|focus window|list tabs|switch tab|read webpage)\b/.test(
+  return /\b(abra|abrir|abre|feche|fechar|fecha|toque|tocar|toca|reproduza|reproduzir|coloca|coloque|pausa|pausar|pause|retoma|retomar|continua|continuar|proxima musica|proxima faixa|musica anterior|faixa anterior|avanca|voltar musica|volume|aumenta o som|abaixa o som|muta|silencia|youtube|musica|spotify|pesquise no|pesquisa no|procure no|procura no|busque no|busca no|leia a pagina|ler pagina|leia esse site|leia este site|ler site|resuma o site|resuma esse site|resuma este site|inspecione a aba|inspecionar aba|inspecione a pagina|clique no|clicar no|preencha o|preencher o|execute|executar|rode|rodar|powershell|terminal|cmd|vscode|vs code|brackets|cursor|roblox|chrome|edge|firefox|brave|discord|notepad|bloco de notas|calculadora|explorer|organize|organizar|organiza|copia o arquivo|copie o arquivo|copiar arquivo|mova o arquivo|move o arquivo|mover arquivo|renomeia|renomeie|renomear|crie uma pasta|cria uma pasta|criar pasta|crie um arquivo|cria um arquivo|criar arquivo|crie um projeto|cria um projeto|criar projeto|crie uma ilha|cria uma ilha|desligue o|desliga o|desligar o|reinicie o|reinicia o|reiniciar o|bloqueie o pc|bloqueia o pc|compacte|compactar|compacta|extraia|extrair|extrai|descompacte|descompacta|gerar zip|gera zip|criar zip|cria zip|liste os arquivos|lista os arquivos|listar arquivos|liste as abas|lista as abas|listar abas|troca de aba|troque de aba|trocar de aba|muda de aba|mude de aba|mudar de aba|janelas abertas|apague o arquivo|apaga o arquivo|exclua o arquivo|exclui o arquivo|delete o arquivo|deleta o arquivo|print|screenshot|captura de tela|capture a tela|tirar print|tira print|comparar versoes|compare as versoes|diff|backup|restaurar backup|mcp|open |close |play |pause |resume |next track|previous track|volume |launch |shutdown|restart|search youtube|create folder|create file|create project|create zip|extract zip|list windows|focus window|list tabs|switch tab|read webpage|inspect tab|interact tab|screenshot|compare versions)\b/.test(
     norm
   );
 }
@@ -141,6 +163,15 @@ export async function runUnifiedAgentRequest(
       history: ctx.history.slice(-16),
       aiProvider: ctx.settings.selectedAiProvider,
       aiModel: ctx.settings.selectedAiModel,
+      autoModelRouting: ctx.settings.autoModelRouting,
+      economyAiProvider: ctx.settings.economyAiProvider,
+      economyAiModel: ctx.settings.economyAiModel,
+      codingAiProvider: ctx.settings.codingAiProvider,
+      codingAiModel: ctx.settings.codingAiModel,
+      fallbackAiProvider: ctx.settings.fallbackAiProvider,
+      fallbackAiModel: ctx.settings.fallbackAiModel,
+      conversationId: ctx.conversationId,
+      taskId: ctx.taskId,
       thinkingLevel: ctx.settings.thinkingLevel,
       language: ctx.settings.language,
       isDesktopApp,
@@ -166,9 +197,38 @@ export async function runUnifiedAgentRequest(
   const plan = data as UnifiedAgentResponse;
   const actions: UnifiedActionItem[] = Array.isArray(plan.actions) ? plan.actions : [];
   const artifacts: GeneratedArtifact[] = [];
+  const screenshots: TaskScreenshot[] = [];
+  const modifiedFiles: string[] = [];
+  const createdFiles: string[] = [];
+  const backups: string[] = [];
+  const testsPassed: string[] = [];
+  const testsFailed: string[] = [];
+  const pendingUserActions: string[] = [];
   const openedUrls: string[] = [];
+  const heldLocks: string[] = [];
+  let currentApp: string | undefined;
   let youtubeResult: YouTubeSearchResult | null = null;
   let aborted = false;
+
+  const taskTitle = plan.taskTitle || undefined;
+  if (taskTitle) ctx.onTaskTitle?.(taskTitle);
+
+  const rawUsage = (data as any)?.usage;
+  const usage: TokenUsageBadge | undefined =
+    rawUsage && typeof rawUsage.totalTokens === 'number'
+      ? {
+          promptTokens: Number(rawUsage.promptTokens || 0),
+          completionTokens: Number(rawUsage.completionTokens || 0),
+          totalTokens: Number(rawUsage.totalTokens || 0),
+          estimatedCostUsd: Number(rawUsage.estimatedCostUsd || 0),
+          tier: rawUsage.tier === 'paid' || rawUsage.tier === 'custom' ? rawUsage.tier : 'free_tier',
+          modelUsed: String(plan.modelUsed || ctx.settings.selectedAiModel),
+          provider: String(plan.provider || ctx.settings.selectedAiProvider),
+          warning: typeof data?.warning === 'string' ? data.warning : undefined,
+          fallbackFrom: typeof data?.fallbackFrom === 'string' ? data.fallbackFrom : undefined,
+        }
+      : undefined;
+  if (usage) ctx.onTokenUsage?.(usage);
 
   const steps: TaskProgressStep[] = actions.map((act) => ({
     id: act.id,
@@ -179,8 +239,64 @@ export async function runUnifiedAgentRequest(
   if (steps.length > 0) ctx.onStepsUpdate?.([...steps]);
 
   const setStep = (idx: number, patch: Partial<TaskProgressStep>) => {
-    steps[idx] = { ...steps[idx], ...patch };
+    const prev = steps[idx];
+    const now = new Date().toISOString();
+    steps[idx] = {
+      ...prev,
+      ...patch,
+      startedAt: patch.status === 'running' && !prev.startedAt ? now : prev.startedAt,
+      finishedAt:
+        patch.status === 'completed' || patch.status === 'failed' || patch.status === 'aborted'
+          ? now
+          : prev.finishedAt,
+    };
     ctx.onStepsUpdate?.([...steps]);
+  };
+
+  const trackApp = (appName: string) => {
+    currentApp = appName;
+    ctx.onAppChange?.(appName);
+  };
+  const trackCreated = (p: string) => {
+    if (!p) return;
+    if (!createdFiles.includes(p)) createdFiles.push(p);
+    ctx.onCreatedFile?.(p);
+  };
+  const trackModified = (p: string) => {
+    if (!p) return;
+    if (!modifiedFiles.includes(p)) modifiedFiles.push(p);
+    ctx.onFileModified?.(p);
+  };
+  const trackBackup = (p: string) => {
+    if (!p) return;
+    if (!backups.includes(p)) backups.push(p);
+    ctx.onBackup?.(p);
+  };
+  const trackShot = (shot: TaskScreenshot) => {
+    screenshots.push(shot);
+    ctx.onScreenshot?.(shot);
+  };
+  const trackArtifact = (art: GeneratedArtifact) => {
+    artifacts.push(art);
+    ctx.onArtifact?.(art);
+  };
+  const trackPending = (note: string) => {
+    if (!note) return;
+    if (!pendingUserActions.includes(note)) pendingUserActions.push(note);
+    ctx.onPendingUserAction?.(note);
+  };
+
+  const ownerTaskId = ctx.taskId || `task-${Date.now()}`;
+  const ensureLock = (filePath: string) => {
+    if (!filePath || !ctx.acquireFileLock) return;
+    if (heldLocks.includes(filePath)) return;
+    const locked = ctx.acquireFileLock(filePath, ownerTaskId);
+    if (!locked) {
+      throw new Error(
+        `O arquivo "${filePath}" está sendo modificado por outra tarefa em andamento. Aguarde concluir ou pare a outra tarefa.`
+      );
+    }
+    heldLocks.push(filePath);
   };
 
   let completedCount = 0;
@@ -267,6 +383,7 @@ export async function runUnifiedAgentRequest(
           case 'write_file':
           case 'edit_file': {
             const p = String(action.params.path || action.target || '').trim();
+            ensureLock(p);
             const content = String(action.params.content ?? '');
             const r = await fetch('/api/workspace/file', {
               method: 'POST',
@@ -276,7 +393,13 @@ export async function runUnifiedAgentRequest(
             });
             const d = await r.json().catch(() => ({}));
             if (!r.ok) throw new Error(d?.error || 'Erro ao salvar arquivo.');
-            if (d.artifact) artifacts.push(d.artifact);
+            if (d.artifact) trackArtifact(d.artifact);
+            if (d.backupPath) {
+              trackBackup(String(d.backupPath));
+              trackModified(p);
+            } else {
+              trackCreated(p);
+            }
             const note = d.backupPath ? ` (backup salvo em ${d.backupPath})` : '';
             setStep(i, { status: 'completed', detail: `Salvo: ${p}${note}` });
             ctx.onLog('Arquivo salvo', `${p}${note}`, 'success');
@@ -404,9 +527,17 @@ export async function runUnifiedAgentRequest(
             const d = await r.json().catch(() => ({}));
             if (!r.ok) throw new Error(d?.error || 'Erro ao criar projeto.');
             if (d.zipArtifact) {
-              artifacts.push(d.zipArtifact);
+              trackArtifact(d.zipArtifact);
             } else if (Array.isArray(d.createdFiles)) {
-              artifacts.push(...d.createdFiles.slice(0, 4));
+              d.createdFiles.slice(0, 4).forEach((art: GeneratedArtifact) => trackArtifact(art));
+            }
+            if (Array.isArray(d.createdFiles)) {
+              d.createdFiles.forEach((f: any) => {
+                if (f?.relativePath) trackCreated(String(f.relativePath));
+              });
+            }
+            if (Array.isArray(d.backups)) {
+              d.backups.forEach((b: any) => trackBackup(String(b)));
             }
             const bakNote = d.backupCount ? ` · ${d.backupCount} backup(s) criado(s)` : '';
             setStep(i, {
@@ -617,7 +748,153 @@ export async function runUnifiedAgentRequest(
             }
             const sr = await desktop.switchTab(tabId);
             if (!sr?.ok) throw new Error(sr?.error || 'Aba não encontrada.');
+            trackApp('Navegador interno');
             setStep(i, { status: 'completed', detail: `Aba ativa: ${sr.title || tabId}` });
+            completedCount++;
+            break;
+          }
+
+          case 'inspect_tab': {
+            if (!desktop?.inspectTab) {
+              throw new Error('Inspecionar elementos da aba exige o app desktop TROPA AI (.EXE).');
+            }
+            const tabId = action.params.tabId ? String(action.params.tabId) : undefined;
+            const ir = await desktop.inspectTab(tabId);
+            if (!ir?.ok) throw new Error(ir?.error || 'Não foi possível inspecionar a aba.');
+            trackApp('Navegador interno');
+            const buttons = Array.isArray(ir.buttons) ? ir.buttons.length : 0;
+            const links = Array.isArray(ir.links) ? ir.links.length : 0;
+            const inputs = Array.isArray(ir.inputs) ? ir.inputs.length : 0;
+            const media = Array.isArray(ir.media) ? ir.media.length : 0;
+            setStep(i, {
+              status: 'completed',
+              detail: `${ir.title || ir.url || 'Aba'}: ${buttons} botão(ões), ${links} link(s), ${inputs} campo(s), ${media} mídia(s)`,
+            });
+            extraReportLines.push(
+              `Inspeção da aba **${ir.title || ir.url}**: ${buttons} botão(ões), ${links} link(s), ${inputs} campo(s) (senhas omitidas por segurança), ${media} elemento(s) de mídia.`
+            );
+            completedCount++;
+            break;
+          }
+
+          case 'interact_tab': {
+            if (!desktop?.interactTab) {
+              throw new Error('Interagir com elementos da aba exige o app desktop TROPA AI (.EXE).');
+            }
+            const interaction = String(action.params.action || action.params.interaction || '').trim();
+            const selector = action.params.selector ? String(action.params.selector) : undefined;
+            const text = action.params.text ? String(action.params.text) : undefined;
+            const value = action.params.value !== undefined ? String(action.params.value) : undefined;
+            const url = action.params.url ? String(action.params.url) : undefined;
+            const tabId = action.params.tabId ? String(action.params.tabId) : undefined;
+            const ir = await desktop.interactTab({
+              tabId,
+              action: interaction,
+              selector,
+              text,
+              value,
+              url,
+            });
+            if (!ir?.ok) throw new Error(ir?.error || 'Falha ao interagir com a aba.');
+            trackApp('Navegador interno');
+            setStep(i, {
+              status: 'completed',
+              detail: ir.message || `Interação "${interaction}" concluída${ir.url ? ` (${ir.url})` : ''}`,
+            });
+            if (ir.url) openedUrls.push(String(ir.url));
+            completedCount++;
+            break;
+          }
+
+          case 'capture_screenshot': {
+            if (!desktop?.captureScreenshot) {
+              trackPending('Capturas reais da tela/app exigem o app desktop TROPA AI (.EXE) no Windows 11.');
+              throw new Error('A captura nativa de tela/app está disponível no app desktop TROPA AI (.EXE).');
+            }
+            const phaseRaw = String(action.params.phase || 'step');
+            const phase: TaskScreenshot['phase'] =
+              phaseRaw === 'before' || phaseRaw === 'after' || phaseRaw === 'manual' ? phaseRaw : 'step';
+            const label = String(action.params.label || action.title || 'Captura de tela');
+            const target = action.params.target === 'active_tab' ? 'active_tab' : 'screen';
+            const cap = await desktop.captureScreenshot({ target, label });
+            if (!cap?.ok || !cap?.dataUrl) {
+              throw new Error(cap?.error || 'Não foi possível capturar a tela.');
+            }
+            const saveRes = await fetch('/api/workspace/screenshots', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                label,
+                phase,
+                dataUrl: cap.dataUrl,
+                sourceTitle: cap.sourceTitle,
+                projectFolder: action.params.projectFolder ? String(action.params.projectFolder) : undefined,
+              }),
+              signal: ctx.signal,
+            });
+            const saved = await saveRes.json().catch(() => ({}));
+            const shot: TaskScreenshot = {
+              id: saved?.screenshot?.id || `shot-${Date.now()}`,
+              label,
+              phase,
+              dataUrl: saveRes.ok && saved?.screenshot?.url ? undefined : cap.dataUrl,
+              url: saved?.screenshot?.url || undefined,
+              relativePath: saved?.screenshot?.relativePath,
+              savedInProject: Boolean(saveRes.ok && saved?.screenshot?.relativePath),
+              sourceTitle: cap.sourceTitle,
+              capturedAt: saved?.screenshot?.capturedAt || new Date().toISOString(),
+            };
+            trackShot(shot);
+            setStep(i, {
+              status: 'completed',
+              detail: shot.savedInProject
+                ? `Captura salva (${shot.relativePath})`
+                : 'Captura realizada nesta sessão.',
+            });
+            ctx.onLog('Captura realizada', label, 'info');
+            completedCount++;
+            break;
+          }
+
+          case 'compare_versions': {
+            const p = String(action.params.path || action.target || '').trim();
+            const r = await fetch('/api/workspace/diff', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ path: p }),
+              signal: ctx.signal,
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d?.error || 'Não foi possível comparar versões.');
+            if (!d.hasBackup) {
+              setStep(i, { status: 'completed', detail: `Sem backup anterior para ${p}.` });
+              extraReportLines.push(`Nenhum backup anterior encontrado para \`${p}\`.`);
+            } else {
+              const summaryText =
+                d.summary ||
+                `${d.changedLines || 0} linha(s) alterada(s) comparado a \`${d.backupPath}\``;
+              setStep(i, { status: 'completed', detail: summaryText });
+              extraReportLines.push(
+                `Comparação de \`${p}\` (${summaryText}):\n\`\`\`diff\n${String(d.diff || '').slice(0, 2400)}\n\`\`\``
+              );
+              trackBackup(String(d.backupPath));
+            }
+            completedCount++;
+            break;
+          }
+
+          case 'open_editor': {
+            const editor = String(action.params.editor || action.params.app || 'vscode').trim().toLowerCase();
+            const targetPath = action.params.path ? String(action.params.path).trim() : undefined;
+            if (!desktop?.openEditor) {
+              trackPending(`Abra manualmente o editor ${editor}${targetPath ? ` em "${targetPath}"` : ''} no app desktop Windows.`);
+              throw new Error('Abrir editores locais (VS Code, Cursor, Brackets) exige o app desktop TROPA AI (.EXE).');
+            }
+            const er = await desktop.openEditor({ editor, path: targetPath });
+            if (!er?.ok) throw new Error(er?.error || `Não foi possível abrir "${editor}".`);
+            trackApp(er.editor || editor);
+            setStep(i, { status: 'completed', detail: `Editor aberto: ${er.editor || editor}` });
+            ctx.onLog('Editor aberto', `${er.editor || editor}${targetPath ? ` · ${targetPath}` : ''}`, 'success');
             completedCount++;
             break;
           }
@@ -627,6 +904,7 @@ export async function runUnifiedAgentRequest(
             if (desktop?.launchApp) {
               const lr = await desktop.launchApp(appName);
               if (!lr?.ok) throw new Error(lr?.error || `Não foi possível abrir "${appName}".`);
+              trackApp(lr.app || appName);
               setStep(i, { status: 'completed', detail: `Aplicativo iniciado: ${lr.app || appName}` });
               ctx.onLog('Aplicativo aberto', appName, 'success');
               completedCount++;
@@ -779,6 +1057,8 @@ export async function runUnifiedAgentRequest(
               extraReportLines.push(`Resultado MCP (${toolName}):\n\`\`\`text\n${redactSecrets(String(d.text).slice(0, 2000))}\n\`\`\``);
             }
             ctx.onLog('Ferramenta MCP', toolName, 'success');
+            testsPassed.push(`MCP: ${toolName}`);
+            ctx.onTestResult?.(true, `MCP: ${toolName}`);
             completedCount++;
             break;
           }
@@ -830,12 +1110,17 @@ export async function runUnifiedAgentRequest(
         } else {
           const msg = redactSecrets(stepErr?.message || 'Erro ao executar etapa.');
           setStep(i, { status: 'failed', error: msg });
+          if (action.type === 'mcp_call_tool') {
+            testsFailed.push(`${action.title}: ${msg}`);
+            ctx.onTestResult?.(false, `${action.title}: ${msg}`);
+          }
           ctx.onLog(`Falha: ${action.title}`, msg, 'error');
           failedCount++;
         }
       }
     }
   } finally {
+    heldLocks.forEach((p) => ctx.releaseFileLock?.(p, ownerTaskId));
     ctx.onActiveLabel(null);
   }
 
@@ -864,11 +1149,22 @@ export async function runUnifiedAgentRequest(
     assistantMessage: finalMessage,
     spokenSummary,
     mode: plan.mode,
+    taskTitle,
     steps,
     artifacts,
+    screenshots,
+    modifiedFiles,
+    createdFiles,
+    backups,
+    testsPassed,
+    testsFailed,
+    pendingUserActions,
+    currentApp,
     youtubeResult,
     openedUrls,
     aborted,
     summary,
+    usage,
+    warning: typeof data?.warning === 'string' ? data.warning : undefined,
   };
 }

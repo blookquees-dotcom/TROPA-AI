@@ -138,3 +138,35 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Custom in-app cursor mode — hybrid native CSS fallback + GPU overlay so every tab, button, and control stays 100% clickable */
+html.tropa-custom-cursor-active,
+html.tropa-custom-cursor-active body,
+html.tropa-custom-cursor-active button,
+html.tropa-custom-cursor-active a,
+html.tropa-custom-cursor-active select,
+html.tropa-custom-cursor-active label,
+html.tropa-custom-cursor-active summary,
+html.tropa-custom-cursor-active [role="button"],
+html.tropa-custom-cursor-active [role="tab"],
+html.tropa-custom-cursor-active input[type="checkbox"],
+html.tropa-custom-cursor-active input[type="radio"],
+html.tropa-custom-cursor-active input[type="range"] {
+  cursor: var(--tropa-native-cursor, auto) !important;
+}
+
+html.tropa-custom-cursor-active.tropa-custom-cursor-ready,
+html.tropa-custom-cursor-active.tropa-custom-cursor-ready *:not(input[type="text"]):not(input[type="email"]):not(input[type="password"]):not(input[type="url"]):not(input[type="search"]):not(input[type="number"]):not(textarea):not([contenteditable="true"]) {
+  cursor: none !important;
+}
+
+html.tropa-custom-cursor-active input[type="text"],
+html.tropa-custom-cursor-active input[type="email"],
+html.tropa-custom-cursor-active input[type="password"],
+html.tropa-custom-cursor-active input[type="url"],
+html.tropa-custom-cursor-active input[type="search"],
+html.tropa-custom-cursor-active input[type="number"],
+html.tropa-custom-cursor-active textarea,
+html.tropa-custom-cursor-active [contenteditable="true"] {
+  cursor: text !important;
+}

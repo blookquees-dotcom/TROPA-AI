@@ -25,7 +25,12 @@ import {
   type SpeechHandle,
 } from './lib/speech';
 import { universalVoice } from './lib/universalVoice';
-import { loadTropaSettings, saveTropaSettings } from './lib/settings';
+import {
+  DEFAULT_BACKGROUND_SETTINGS,
+  DEFAULT_CURSOR_SETTINGS,
+  loadTropaSettings,
+  saveTropaSettings,
+} from './lib/settings';
 import { runAutonomousPlanLoop } from './lib/autonomousAgent';
 import { runUnifiedAgentRequest } from './lib/unifiedAgent';
 import {
@@ -42,6 +47,7 @@ import type {
   AuditEntry,
   AuditSeverity,
   AuthorizedFolderEntry,
+  BackgroundTask,
   BridgeConfig,
   BridgeTelemetry,
   PendingConfirmation,
@@ -66,6 +72,8 @@ import { VisionScreenPanel } from './components/VisionScreenPanel';
 import { BridgeSetupPanel } from './components/BridgeSetupPanel';
 import { ActivityTimeline } from './components/ActivityTimeline';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
+import { InteractiveBackground } from './components/InteractiveBackground';
+import { CustomCursorOverlay } from './components/CustomCursorOverlay';
 
 const TROPA_ICON = '/src/assets/images/tropa_app_icon_1797724086505.jpg';
 const AUDIT_STORAGE_KEY = 'tropa_ai_audit_v2';
@@ -215,6 +223,77 @@ export default function App() {
     },
     []
   );
+
+  // Non-blocking background tasks (TROPA AI 4.3 Task Center)
+  const [tasks, setTasks] = useState<BackgroundTask[]>([]);
+  const taskControllersRef = useRef<Map<string, { controller: AbortController; stopped: boolean }>>(
+    new Map()
+  );
+  const fileLocksRef = useRef<Map<string, string>>(new Map());
+
+  const updateTaskById = useCallback(
+    (taskId: string, updater: (prev: BackgroundTask) => BackgroundTask) => {
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? updater(t) : t)));
+    },
+    []
+  );
+
+  const acquireFileLock = useCallback((filePath: string, ownerTaskId: string): boolean => {
+    const key = filePath.trim().toLowerCase().replace(/\\/g, '/');
+    const holder = fileLocksRef.current.get(key);
+    if (holder && holder !== ownerTaskId) return false;
+    fileLocksRef.current.set(key, ownerTaskId);
+    return true;
+  }, []);
+
+  const releaseFileLock = useCallback((filePath: string, ownerTaskId: string) => {
+    const key = filePath.trim().toLowerCase().replace(/\\/g, '/');
+    if (fileLocksRef.current.get(key) === ownerTaskId) {
+      fileLocksRef.current.delete(key);
+    }
+  }, []);
+
+  const handleStopTask = useCallback(
+    (taskId: string) => {
+      const entry = taskControllersRef.current.get(taskId);
+      if (entry) {
+        entry.stopped = true;
+        entry.controller.abort();
+      }
+      updateTaskById(taskId, (t) =>
+        t.status === 'running'
+          ? {
+              ...t,
+              status: 'aborted',
+              finishedAt: new Date().toISOString(),
+              summary: 'Tarefa interrompida pelo usuário.',
+            }
+          : t
+      );
+      void window.tropaDesktop?.stopCommand?.();
+      pushAudit('Tarefa interrompida', `ID ${taskId}`, 'security', 'system');
+    },
+    [pushAudit, updateTaskById]
+  );
+
+  const handleStopAllTasks = useCallback(() => {
+    taskControllersRef.current.forEach((entry) => {
+      entry.stopped = true;
+      entry.controller.abort();
+    });
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.status === 'running'
+          ? {
+              ...t,
+              status: 'aborted',
+              finishedAt: new Date().toISOString(),
+              summary: 'Interrompida pelo botão STOP.',
+            }
+          : t
+      )
+    );
+  }, []);
 
   const requestPermission = useCallback(
     (
@@ -427,12 +506,13 @@ export default function App() {
       resolvePending(false);
     }
     setPendingConfirmation(null);
+    handleStopAllTasks();
     void window.tropaDesktop?.stopCommand?.();
     if (bridgeTelemetry?.connected) {
       void stopBridgeExecution(bridgeConfig);
     }
     pushAudit('Interrupção imediata', 'Execução e áudio abortados.', 'security', 'system');
-  }, [bridgeConfig, bridgeTelemetry?.connected, pushAudit]);
+  }, [bridgeConfig, bridgeTelemetry?.connected, handleStopAllTasks, pushAudit]);
 
   const handleLogout = async () => {
     handleEmergencyStop();
@@ -620,41 +700,191 @@ export default function App() {
     async (params: {
       message: string;
       attachedPaths: string[];
+      conversationId?: string;
       history: Array<{ role: 'user' | 'assistant'; text: string }>;
       onStepsUpdate?: (steps: TaskProgressStep[]) => void;
     }): Promise<UnifiedExecutionResult> => {
+      const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const controller = new AbortController();
+      const entry = { controller, stopped: false };
+      taskControllersRef.current.set(taskId, entry);
+
+      const initialTitle =
+        params.message.length > 52 ? `${params.message.slice(0, 52)}…` : params.message || 'Nova tarefa';
+      const initialTask: BackgroundTask = {
+        id: taskId,
+        title: initialTitle,
+        goal: params.message,
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        modifiedFiles: [],
+        createdFiles: [],
+        backups: [],
+        steps: [],
+        screenshots: [],
+        artifacts: [],
+        errors: [],
+        testsPassed: [],
+        testsFailed: [],
+        pendingUserActions: [],
+        openedUrls: [],
+      };
+
+      setTasks((prev) => [initialTask, ...prev].slice(0, 30));
       stopFlagRef.current = false;
       setIsExecuting(true);
+      setActiveTaskLabel(initialTitle);
       setActiveSteps([]);
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
+
       try {
-        return await runUnifiedAgentRequest({
+        const result = await runUnifiedAgentRequest({
           message: params.message,
           attachedPaths: params.attachedPaths,
+          conversationId: params.conversationId || 'main-chat',
+          taskId,
           history: params.history,
           settings,
           bridgeConfig,
           bridgeConnected: Boolean(bridgeTelemetry?.connected),
           authorizedFolders: authorizedFoldersRef.current,
-          isStopped: () => stopFlagRef.current,
+          isStopped: () => entry.stopped || stopFlagRef.current,
           signal: controller.signal,
-          onActiveLabel: setActiveTaskLabel,
+          acquireFileLock,
+          releaseFileLock,
+          onActiveLabel: (label) => {
+            setActiveTaskLabel(label);
+          },
+          onTaskTitle: (title) => {
+            updateTaskById(taskId, (t) => ({ ...t, title }));
+          },
+          onAppChange: (appName) => {
+            updateTaskById(taskId, (t) => ({ ...t, currentApp: appName }));
+          },
+          onFileModified: (filePath) => {
+            updateTaskById(taskId, (t) => ({
+              ...t,
+              modifiedFiles: t.modifiedFiles.includes(filePath)
+                ? t.modifiedFiles
+                : [...t.modifiedFiles, filePath],
+            }));
+          },
+          onCreatedFile: (filePath) => {
+            updateTaskById(taskId, (t) => ({
+              ...t,
+              createdFiles: t.createdFiles.includes(filePath)
+                ? t.createdFiles
+                : [...t.createdFiles, filePath],
+            }));
+          },
+          onBackup: (backupPath) => {
+            updateTaskById(taskId, (t) => ({
+              ...t,
+              backups: t.backups.includes(backupPath) ? t.backups : [...t.backups, backupPath],
+            }));
+          },
+          onScreenshot: (shot) => {
+            updateTaskById(taskId, (t) => ({
+              ...t,
+              screenshots: [...t.screenshots, shot],
+            }));
+          },
+          onArtifact: (artifact) => {
+            updateTaskById(taskId, (t) => ({
+              ...t,
+              artifacts: [...t.artifacts, artifact],
+            }));
+          },
+          onTokenUsage: (usage) => {
+            updateTaskById(taskId, (t) => ({ ...t, tokenUsage: usage }));
+          },
+          onTestResult: (passed, label) => {
+            updateTaskById(taskId, (t) => ({
+              ...t,
+              testsPassed: passed ? [...t.testsPassed, label] : t.testsPassed,
+              testsFailed: !passed ? [...t.testsFailed, label] : t.testsFailed,
+            }));
+          },
+          onPendingUserAction: (note) => {
+            updateTaskById(taskId, (t) => ({
+              ...t,
+              pendingUserActions: t.pendingUserActions.includes(note)
+                ? t.pendingUserActions
+                : [...t.pendingUserActions, note],
+            }));
+          },
           onStepsUpdate: (nextSteps) => {
             setActiveSteps(nextSteps);
             params.onStepsUpdate?.(nextSteps);
+            const errs = nextSteps
+              .filter((s) => s.status === 'failed' && s.error)
+              .map((s) => ({ stepTitle: s.title, message: s.error! }));
+            updateTaskById(taskId, (t) => ({ ...t, steps: nextSteps, errors: errs }));
           },
           onRequestPermission: requestPermission,
           onConfirmAction: confirmActionAsync,
           onLog: (t, d, s) => pushAudit(t, d, s, 'system'),
         });
+
+        const hasFailed = result.steps.some((s) => s.status === 'failed');
+        const finalStatus: BackgroundTask['status'] = result.aborted
+          ? 'aborted'
+          : hasFailed
+            ? 'failed'
+            : 'completed';
+
+        updateTaskById(taskId, (t) => ({
+          ...t,
+          status: finalStatus,
+          title: result.taskTitle || t.title,
+          finishedAt: new Date().toISOString(),
+          steps: result.steps,
+          artifacts: result.artifacts,
+          screenshots: result.screenshots,
+          modifiedFiles: result.modifiedFiles,
+          createdFiles: result.createdFiles,
+          backups: result.backups,
+          testsPassed: result.testsPassed,
+          testsFailed: result.testsFailed,
+          pendingUserActions: result.pendingUserActions,
+          currentApp: result.currentApp || t.currentApp,
+          tokenUsage: result.usage || t.tokenUsage,
+          summary: result.summary,
+          assistantMessage: result.assistantMessage,
+          youtubeResult: result.youtubeResult,
+          openedUrls: result.openedUrls,
+        }));
+
+        return result;
+      } catch (err: any) {
+        const isAbort = err?.name === 'AbortError' || entry.stopped;
+        updateTaskById(taskId, (t) => ({
+          ...t,
+          status: isAbort ? 'aborted' : 'failed',
+          finishedAt: new Date().toISOString(),
+          errors: isAbort
+            ? t.errors
+            : [...t.errors, { stepTitle: 'Execução', message: err?.message || 'Erro.' }],
+          summary: isAbort ? 'Interrompida pelo usuário.' : err?.message || 'Falha na tarefa.',
+        }));
+        throw err;
       } finally {
-        if (abortControllerRef.current === controller) abortControllerRef.current = null;
-        setIsExecuting(false);
-        setActiveTaskLabel(null);
+        taskControllersRef.current.delete(taskId);
+        const stillRunning = taskControllersRef.current.size > 0;
+        setIsExecuting(stillRunning);
+        if (!stillRunning) setActiveTaskLabel(null);
       }
     },
-    [bridgeConfig, bridgeTelemetry?.connected, confirmActionAsync, pushAudit, requestPermission, settings]
+    [
+      acquireFileLock,
+      bridgeConfig,
+      bridgeTelemetry?.connected,
+      confirmActionAsync,
+      pushAudit,
+      releaseFileLock,
+      requestPermission,
+      settings,
+      updateTaskById,
+    ]
   );
 
   const executeVoiceTask = useCallback(
@@ -946,8 +1176,10 @@ export default function App() {
 
   // PRIMARY USER-FACING APP: ONLY 3 CLEAN AREAS (CHAT · LIVE CALL · SETTINGS)
   return (
-    <div className="h-screen flex flex-col bg-[#000000] text-white overflow-hidden">
-      <header className="h-16 px-5 sm:px-8 border-b border-zinc-900 bg-[#050505] flex items-center justify-between gap-6 shrink-0">
+    <div className="relative h-screen flex flex-col bg-transparent text-white overflow-hidden">
+      <InteractiveBackground settings={settings.background || DEFAULT_BACKGROUND_SETTINGS} />
+      <CustomCursorOverlay settings={settings.cursor || DEFAULT_CURSOR_SETTINGS} />
+      <header className="relative z-20 h-16 px-5 sm:px-8 border-b border-zinc-900/90 bg-[#050505]/85 backdrop-blur-sm flex items-center justify-between gap-6 shrink-0">
         {/* Brand */}
         <div className="flex items-center gap-2.5 shrink-0">
           <div className="w-8 h-8 rounded-lg overflow-hidden border border-red-900/70 bg-black">
@@ -1012,13 +1244,16 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 overflow-y-auto bg-[#000000]">
+      <main className="relative z-10 flex-1 overflow-y-auto bg-transparent">
         {area === 'chat' && (
           <ChatView
             settings={settings}
             activeTaskLabel={activeTaskLabel}
             activeSteps={activeSteps}
             isExecutingTask={isExecuting}
+            tasks={tasks}
+            onStopTask={handleStopTask}
+            onStopAllTasks={handleStopAllTasks}
             onStartLiveCall={() => {
               setArea('live');
               setLiveAutoStartSignal((n) => n + 1);

@@ -9,6 +9,7 @@ const {
   systemPreferences,
   dialog,
   safeStorage,
+  desktopCapturer,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -354,6 +355,7 @@ function startLocalBackend() {
   const vaultFile = path.join(app.getPath('userData'), 'provider-vault.enc');
   const privateHistoryFile = path.join(app.getPath('userData'), 'private-call-history.enc');
   const mcpFile = path.join(app.getPath('userData'), 'mcp-connections.json');
+  const usageFile = path.join(app.getPath('userData'), 'api-usage.json');
   const workspaceDir = WORKSPACE_DIR();
   fs.mkdirSync(workspaceDir, { recursive: true });
   backendProcess = spawn(process.execPath, [distServer], {
@@ -366,6 +368,7 @@ function startLocalBackend() {
       TROPA_VAULT_FILE: vaultFile,
       TROPA_PRIVATE_HISTORY_FILE: privateHistoryFile,
       TROPA_MCP_FILE: mcpFile,
+      TROPA_USAGE_FILE: usageFile,
       TROPA_WORKSPACE_DIR: workspaceDir,
     },
     stdio: 'ignore',
@@ -383,7 +386,7 @@ async function createWindow(startMinimized) {
     minHeight: 620,
     show: !startMinimized,
     backgroundColor: '#000000',
-    title: 'TROPA AI 4.2',
+    title: 'TROPA AI 4.4',
     icon,
     autoHideMenuBar: true,
     webPreferences: {
@@ -426,7 +429,25 @@ async function createWindow(startMinimized) {
     }
   }
 
+  const emitCursorVisibility = (visible) => {
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('tropa:cursor-visibility', Boolean(visible));
+      }
+    } catch {
+      // Ignore if window already destroyed
+    }
+  };
+
+  mainWindow.on('minimize', () => emitCursorVisibility(false));
+  mainWindow.on('blur', () => emitCursorVisibility(false));
+  mainWindow.on('hide', () => emitCursorVisibility(false));
+  mainWindow.on('focus', () => emitCursorVisibility(true));
+  mainWindow.on('show', () => emitCursorVisibility(true));
+  mainWindow.on('restore', () => emitCursorVisibility(true));
+
   mainWindow.on('close', (event) => {
+    emitCursorVisibility(false);
     const prefs = readPrefs();
     if (!isQuitting && prefs.minimizeToTray) {
       event.preventDefault();
@@ -760,6 +781,227 @@ if (!gotLock) {
         return { ok: true, ...result };
       } catch (err) {
         return { ok: false, error: err?.message || 'Não foi possível ler o conteúdo da aba.' };
+      }
+    });
+
+    // ---- v4.3 Smart Browser Inspection & Interaction (blocks password fields strictly) ----
+    ipcMain.handle('tropa:inspect-tab', async (_event, tabId) => {
+      const targetId = tabId ? String(tabId) : lastActiveTabId;
+      const entry = targetId ? managedTabs.get(targetId) : null;
+      if (!entry || !entry.win || entry.win.isDestroyed()) {
+        return { ok: false, error: 'Nenhuma aba gerenciada aberta para inspecionar.' };
+      }
+      try {
+        const result = await entry.win.webContents.executeJavaScript(
+          `(() => {
+            const visible = (el) => {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0;
+            };
+            const buttons = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"]'))
+              .filter(visible).slice(0, 25)
+              .map((el, i) => ({
+                index: i,
+                tag: el.tagName.toLowerCase(),
+                text: (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 80),
+                id: el.id || '',
+              }));
+            const links = Array.from(document.querySelectorAll('a[href]'))
+              .filter(visible).slice(0, 25)
+              .map((el, i) => ({
+                index: i,
+                text: (el.innerText || el.getAttribute('aria-label') || el.href).trim().slice(0, 80),
+                href: el.href.slice(0, 180),
+              }));
+            const inputs = Array.from(document.querySelectorAll('input, textarea, select'))
+              .filter((el) => visible(el) && String(el.type || '').toLowerCase() !== 'password')
+              .slice(0, 20)
+              .map((el, i) => ({
+                index: i,
+                tag: el.tagName.toLowerCase(),
+                type: el.type || 'text',
+                name: el.name || el.id || '',
+                placeholder: el.placeholder || el.getAttribute('aria-label') || '',
+              }));
+            const hasPasswordField = Boolean(document.querySelector('input[type="password"]'));
+            const media = Array.from(document.querySelectorAll('video, audio')).slice(0, 5).map((m) => ({
+              tag: m.tagName.toLowerCase(),
+              paused: m.paused,
+              currentTime: Math.round(m.currentTime || 0),
+              duration: Math.round(m.duration || 0),
+            }));
+            return {
+              title: document.title || '',
+              url: location.href,
+              hasPasswordField,
+              buttons,
+              links,
+              inputs,
+              media,
+              textPreview: (document.body?.innerText || '').slice(0, 2000),
+            };
+          })()`,
+          true
+        );
+        return { ok: true, tabId: entry.id, ...result };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Não foi possível inspecionar a aba.' };
+      }
+    });
+
+    ipcMain.handle('tropa:interact-tab', async (_event, payload) => {
+      const targetId = payload?.tabId ? String(payload.tabId) : lastActiveTabId;
+      const entry = targetId ? managedTabs.get(targetId) : null;
+      if (!entry || !entry.win || entry.win.isDestroyed()) {
+        return { ok: false, error: 'Nenhuma aba gerenciada aberta para interagir.' };
+      }
+      const action = String(payload?.action || '').toLowerCase();
+      const selector = typeof payload?.selector === 'string' ? payload.selector.slice(0, 180) : '';
+      const text = typeof payload?.text === 'string' ? payload.text.slice(0, 400) : '';
+      const value = typeof payload?.value === 'string' ? payload.value.slice(0, 1000) : '';
+
+      try {
+        if (action === 'navigate' && payload?.url) {
+          const parsed = new URL(String(payload.url));
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return { ok: false, error: 'Apenas URLs HTTP/HTTPS são permitidas.' };
+          }
+          await entry.win.loadURL(parsed.toString());
+          return { ok: true, verified: true, url: entry.win.webContents.getURL(), title: entry.win.getTitle() };
+        }
+
+        const safeArgsJson = JSON.stringify({ action, selector, text, value });
+        const result = await entry.win.webContents.executeJavaScript(
+          `(() => {
+            const p = ${safeArgsJson};
+            const findBySelectorOrText = (sel, txt, tags) => {
+              if (sel) {
+                try {
+                  const found = document.querySelector(sel);
+                  if (found) return found;
+                } catch {}
+              }
+              if (txt) {
+                const needle = txt.toLowerCase();
+                const list = Array.from(document.querySelectorAll(tags));
+                return list.find((el) =>
+                  ((el.innerText || el.value || el.getAttribute('aria-label') || el.placeholder || el.name || '')
+                    .toLowerCase().includes(needle))
+                ) || null;
+              }
+              return null;
+            };
+            if (p.action === 'click') {
+              const el = findBySelectorOrText(p.selector, p.text, 'button, a, [role="button"], input[type="submit"], input[type="button"]');
+              if (!el) return { ok: false, error: 'Elemento não encontrado na página.' };
+              el.click();
+              return { ok: true, verified: true, action: 'click', label: (el.innerText || el.value || '').trim().slice(0, 80), url: location.href };
+            }
+            if (p.action === 'fill') {
+              const el = findBySelectorOrText(p.selector, p.text, 'input, textarea, select');
+              if (!el) return { ok: false, error: 'Campo de formulário não encontrado.' };
+              if (String(el.type || '').toLowerCase() === 'password') {
+                return { ok: false, error: 'Preenchimento automático de campos de senha bloqueado por segurança.' };
+              }
+              el.focus();
+              el.value = p.value;
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              return { ok: true, verified: el.value === p.value, action: 'fill', field: el.name || el.id || el.placeholder || 'campo' };
+            }
+            if (p.action === 'submit') {
+              const form = p.selector ? document.querySelector(p.selector) : document.querySelector('form');
+              if (!form) return { ok: false, error: 'Formulário não encontrado.' };
+              if (typeof form.requestSubmit === 'function') form.requestSubmit();
+              else form.submit();
+              return { ok: true, verified: true, action: 'submit', url: location.href };
+            }
+            if (p.action === 'media_toggle') {
+              const m = document.querySelector('video, audio');
+              if (!m) return { ok: false, error: 'Nenhum player de vídeo/áudio encontrado na aba.' };
+              if (m.paused) { m.play(); return { ok: true, verified: true, paused: false }; }
+              m.pause();
+              return { ok: true, verified: true, paused: true };
+            }
+            return { ok: false, error: 'Ação de navegador inválida: ' + p.action };
+          })()`,
+          true
+        );
+        return result;
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Erro ao interagir com a aba.' };
+      }
+    });
+
+    // ---- v4.3 Native Screenshot Capture (rate-limited, never leaks sensitive prompts) ----
+    let lastScreenshotAt = 0;
+    ipcMain.handle('tropa:capture-screenshot', async (_event, payload) => {
+      const now = Date.now();
+      if (now - lastScreenshotAt < 1800) {
+        return { ok: false, error: 'Aguarde um instante entre capturas para evitar excesso de imagens.' };
+      }
+      lastScreenshotAt = now;
+      try {
+        const titleContains = typeof payload?.titleContains === 'string' ? payload.titleContains.trim().toLowerCase() : '';
+        const sources = await desktopCapturer.getSources({
+          types: titleContains ? ['window', 'screen'] : ['screen', 'window'],
+          thumbnailSize: { width: 1280, height: 720 },
+        });
+        if (!sources.length) {
+          return { ok: false, error: 'Nenhuma fonte de captura disponível.' };
+        }
+        let chosen = sources[0];
+        if (titleContains) {
+          const match = sources.find((s) => s.name.toLowerCase().includes(titleContains));
+          if (match) chosen = match;
+        }
+        const dataUrl = chosen.thumbnail.toDataURL();
+        if (!dataUrl || dataUrl.length < 100) {
+          return { ok: false, error: 'A captura retornou vazia. Verifique permissões de tela do sistema.' };
+        }
+        return {
+          ok: true,
+          sourceName: chosen.name,
+          dataUrl,
+          capturedAt: new Date().toISOString(),
+        };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Não foi possível capturar a tela.' };
+      }
+    });
+
+    // ---- v4.3 Open Installed Code Editor ----
+    ipcMain.handle('tropa:open-editor', async (_event, payload) => {
+      const editor = String(payload?.editor || 'vscode').toLowerCase();
+      const rawPath = typeof payload?.path === 'string' ? payload.path.trim() : '';
+      if (process.platform !== 'win32') {
+        return { ok: false, unsupported: true, error: `Abertura do editor "${editor}" disponível somente no Windows 11.` };
+      }
+      const cmdMap = {
+        vscode: 'code',
+        'vs code': 'code',
+        code: 'code',
+        cursor: 'cursor',
+        brackets: 'Brackets.exe',
+      };
+      const cmd = cmdMap[editor];
+      if (!cmd) {
+        return { ok: false, error: `Editor não reconhecido: "${editor}". Use vscode, cursor ou brackets.` };
+      }
+      const args = [];
+      if (rawPath) {
+        const resolved = path.resolve(rawPath);
+        if (isPathInsideAllowedRoots(resolved) && fs.existsSync(resolved)) {
+          args.push(resolved);
+        }
+      }
+      try {
+        const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: false });
+        child.on('error', () => {});
+        child.unref();
+        return { ok: true, editor: cmd, targetPath: args[0] || '' };
+      } catch (err) {
+        return { ok: false, error: err?.message || `Falha ao abrir ${editor}.` };
       }
     });
 
@@ -1191,6 +1433,341 @@ if (!gotLock) {
         mainWindow.focus();
       }
       return true;
+    });
+
+    // ---- TROPA AI 4.4: Windows Cursor Theme (Backup / Apply / Restore / Import) ----
+    const CURSOR_ROLES = [
+      'Arrow',
+      'Help',
+      'AppStarting',
+      'Wait',
+      'Crosshair',
+      'IBeam',
+      'NWPen',
+      'No',
+      'SizeNS',
+      'SizeWE',
+      'SizeNWSE',
+      'SizeNESW',
+      'SizeAll',
+      'UpArrow',
+      'Hand',
+    ];
+    const CURSOR_DIR = () => {
+      const dir = path.join(app.getPath('userData'), 'tropa-cursors');
+      fs.mkdirSync(dir, { recursive: true });
+      return dir;
+    };
+    const CURSOR_BACKUP_FILE = () => path.join(app.getPath('userData'), 'windows-cursor-backup.json');
+
+    const buildWindowsCurFromPng = (pngBuffer, hotspotX = 0, hotspotY = 0, size = 32) => {
+      const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length < 24 || !pngBuffer.subarray(0, 8).equals(pngSig)) {
+        throw new Error('O buffer fornecido não é uma imagem PNG válida.');
+      }
+      const clampedSize = Math.min(128, Math.max(16, Math.round(Number(size) || 32)));
+      const hx = Math.min(clampedSize - 1, Math.max(0, Math.round(Number(hotspotX) || 0)));
+      const hy = Math.min(clampedSize - 1, Math.max(0, Math.round(Number(hotspotY) || 0)));
+      // ICONDIR (6 bytes) + ICONDIRENTRY (16 bytes) + PNG payload
+      const header = Buffer.alloc(22);
+      header.writeUInt16LE(0, 0);          // Reserved
+      header.writeUInt16LE(2, 2);          // Type: 2 = CUR
+      header.writeUInt16LE(1, 4);          // Image count = 1
+      header.writeUInt8(clampedSize >= 256 ? 0 : clampedSize, 6); // Width
+      header.writeUInt8(clampedSize >= 256 ? 0 : clampedSize, 7); // Height
+      header.writeUInt8(0, 8);             // Color palette count
+      header.writeUInt8(0, 9);             // Reserved
+      header.writeUInt16LE(hx, 10);        // Hotspot X
+      header.writeUInt16LE(hy, 12);        // Hotspot Y
+      header.writeUInt32LE(pngBuffer.length, 14); // Payload size
+      header.writeUInt32LE(22, 18);        // Offset to image data
+      return Buffer.concat([header, pngBuffer]);
+    };
+
+    const readCursorRegistryValues = () => {
+      return new Promise((resolve) => {
+        if (process.platform !== 'win32') {
+          resolve({});
+          return;
+        }
+        execFile('reg.exe', ['query', 'HKCU\\Control Panel\\Cursors'], { windowsHide: true, timeout: 6000 }, (err, stdout) => {
+          if (err) {
+            resolve({});
+            return;
+          }
+          const map = {};
+          const lines = String(stdout || '').split(/\r?\n/);
+          for (const line of lines) {
+            const m = line.match(/^\s{2,}(.+?)\s{2,}REG_(?:EXPAND_)?SZ\s{2,}(.*)$/);
+            if (m) {
+              const k = m[1].trim();
+              const v = m[2].trim();
+              map[k] = v;
+            }
+          }
+          resolve(map);
+        });
+      });
+    };
+
+    const setCursorRegistryValue = (roleName, filePath, isExpand = true) => {
+      return new Promise((resolve, reject) => {
+        const regType = isExpand ? 'REG_EXPAND_SZ' : 'REG_SZ';
+        const args = [
+          'add',
+          'HKCU\\Control Panel\\Cursors',
+          '/v',
+          roleName,
+          '/t',
+          regType,
+          '/d',
+          String(filePath || ''),
+          '/f',
+        ];
+        execFile('reg.exe', args, { windowsHide: true, timeout: 5000 }, (err, _stdout, stderr) => {
+          if (err) reject(new Error(String(stderr || err.message)));
+          else resolve(true);
+        });
+      });
+    };
+
+    const broadcastCursorRefresh = () => {
+      return new Promise((resolve) => {
+        const ps = [
+          'Add-Type -TypeDefinition @"',
+          'using System;',
+          'using System.Runtime.InteropServices;',
+          'public class TropaCursorRefresh {',
+          '  [DllImport("user32.dll", SetLastError = true)]',
+          '  public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);',
+          '}',
+          '"@;',
+          '[TropaCursorRefresh]::SystemParametersInfo(0x0057, 0, [IntPtr]::Zero, 0x01 -bor 0x02) | Out-Null;',
+        ].join('\n');
+        execFile(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', ps],
+          { windowsHide: true, timeout: 9000 },
+          (err) => resolve(!err)
+        );
+      });
+    };
+
+    ipcMain.handle('tropa:get-windows-cursor-status', () => {
+      const backupFile = CURSOR_BACKUP_FILE();
+      let backupMeta = null;
+      if (fs.existsSync(backupFile)) {
+        try {
+          backupMeta = JSON.parse(fs.readFileSync(backupFile, 'utf-8'));
+        } catch {
+          backupMeta = null;
+        }
+      }
+      return {
+        supported: process.platform === 'win32',
+        platform: process.platform,
+        hasBackup: Boolean(backupMeta?.originalValues),
+        appliedPreset: backupMeta?.appliedPreset || null,
+        appliedAt: backupMeta?.appliedAt || null,
+        backupSavedAt: backupMeta?.savedAt || null,
+      };
+    });
+
+    ipcMain.handle('tropa:import-cursor-file', async () => {
+      const picked = await dialog.showOpenDialog(mainWindow || undefined, {
+        title: 'Importar cursor personalizado (PNG, CUR, ANI, ICO)',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Cursores e Imagens', extensions: ['png', 'cur', 'ani', 'ico', 'webp'] },
+          { name: 'Arquivos de Cursor Windows', extensions: ['cur', 'ani', 'ico'] },
+          { name: 'Imagens PNG / WEBP', extensions: ['png', 'webp'] },
+        ],
+      });
+      if (picked.canceled || !picked.filePaths?.[0]) {
+        return { canceled: true };
+      }
+      const filePath = picked.filePaths[0];
+      const ext = path.extname(filePath).toLowerCase().replace('.', '');
+      if (!['png', 'cur', 'ani', 'ico', 'webp'].includes(ext)) {
+        return { canceled: false, ok: false, error: 'Formato não suportado. Use PNG, CUR, ANI, ICO ou WEBP.' };
+      }
+      try {
+        const stat = fs.statSync(filePath);
+        if (stat.size > 4 * 1024 * 1024) {
+          return { canceled: false, ok: false, error: 'O arquivo excede o limite de 4 MB.' };
+        }
+        const raw = fs.readFileSync(filePath);
+        const mime =
+          ext === 'png'
+            ? 'image/png'
+            : ext === 'webp'
+              ? 'image/webp'
+              : ext === 'ico' || ext === 'cur'
+                ? 'image/x-icon'
+                : 'application/octet-stream';
+        return {
+          canceled: false,
+          ok: true,
+          name: path.basename(filePath),
+          format: ext,
+          size: stat.size,
+          rawBase64: raw.toString('base64'),
+          dataUrl: `data:${mime};base64,${raw.toString('base64')}`,
+        };
+      } catch (err) {
+        return { canceled: false, ok: false, error: err?.message || 'Erro ao ler o arquivo de cursor.' };
+      }
+    });
+
+    ipcMain.handle('tropa:apply-windows-cursor', async (_event, payload) => {
+      if (payload?.confirmedByUser !== true) {
+        return {
+          ok: false,
+          error: 'Alterar o cursor global do Windows exige confirmação explícita do usuário.',
+        };
+      }
+      if (process.platform !== 'win32') {
+        return {
+          ok: false,
+          unsupported: true,
+          error: 'Aplicar o cursor no sistema inteiro está disponível somente no aplicativo desktop TROPA AI para Windows 11.',
+        };
+      }
+      try {
+        const cursorName = String(payload?.cursorName || 'tropa-custom')
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, '-')
+          .slice(0, 40) || 'tropa-custom';
+        const format = String(payload?.format || 'png').toLowerCase();
+        const size = Math.min(128, Math.max(16, Math.round(Number(payload?.size) || 32)));
+        const hxPct = Math.min(100, Math.max(0, Number(payload?.hotspotX) || 0));
+        const hyPct = Math.min(100, Math.max(0, Number(payload?.hotspotY) || 0));
+        const hxPx = Math.round((hxPct / 100) * (size - 1));
+        const hyPx = Math.round((hyPct / 100) * (size - 1));
+
+        let outputExt = '.cur';
+        let outputBuf;
+
+        if ((format === 'cur' || format === 'ani') && typeof payload?.rawBase64 === 'string' && payload.rawBase64.length > 0) {
+          outputExt = format === 'ani' ? '.ani' : '.cur';
+          outputBuf = Buffer.from(payload.rawBase64, 'base64');
+        } else if (typeof payload?.pngDataUrl === 'string' && payload.pngDataUrl.startsWith('data:image/png;base64,')) {
+          const pngBuf = Buffer.from(payload.pngDataUrl.replace(/^data:image\/png;base64,/, ''), 'base64');
+          outputBuf = buildWindowsCurFromPng(pngBuf, hxPx, hyPx, size);
+        } else {
+          return { ok: false, error: 'Dados de imagem inválidos para criar o cursor do Windows.' };
+        }
+
+        if (outputBuf.length > 4 * 1024 * 1024) {
+          return { ok: false, error: 'O arquivo de cursor gerado excede 4 MB.' };
+        }
+
+        // Save original Windows cursor settings ONCE before modifying
+        const backupFile = CURSOR_BACKUP_FILE();
+        let existingBackup = null;
+        if (fs.existsSync(backupFile)) {
+          try {
+            existingBackup = JSON.parse(fs.readFileSync(backupFile, 'utf-8'));
+          } catch {
+            existingBackup = null;
+          }
+        }
+        const originalValues = existingBackup?.originalValues || (await readCursorRegistryValues());
+
+        const outPath = path.join(CURSOR_DIR(), `${cursorName}-${Date.now()}${outputExt}`);
+        fs.writeFileSync(outPath, outputBuf);
+
+        // Apply Arrow and Hand roles cleanly via reg.exe (official Windows user-level registry)
+        await setCursorRegistryValue('Arrow', outPath, true);
+        await setCursorRegistryValue('Hand', outPath, true);
+        if (payload?.applyAllRoles === true) {
+          for (const role of CURSOR_ROLES) {
+            if (role !== 'IBeam' && role !== 'Arrow' && role !== 'Hand') {
+              await setCursorRegistryValue(role, outPath, true).catch(() => {});
+            }
+          }
+        }
+
+        fs.writeFileSync(
+          backupFile,
+          JSON.stringify(
+            {
+              originalValues,
+              savedAt: existingBackup?.savedAt || new Date().toISOString(),
+              appliedPreset: cursorName,
+              appliedFile: outPath,
+              appliedAt: new Date().toISOString(),
+            },
+            null,
+            2
+          ),
+          'utf-8'
+        );
+
+        const refreshed = await broadcastCursorRefresh();
+        return {
+          ok: true,
+          appliedFile: outPath,
+          refreshed,
+          hasBackup: true,
+          message: refreshed
+            ? 'Cursor aplicado globalmente no Windows 11. O backup original foi salvo.'
+            : 'Cursor salvo no registro do Windows. Faça logoff/login se o ponteiro não atualizar imediatamente.',
+        };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Erro ao aplicar cursor global no Windows.' };
+      }
+    });
+
+    ipcMain.handle('tropa:restore-windows-cursor', async () => {
+      if (process.platform !== 'win32') {
+        return {
+          ok: false,
+          unsupported: true,
+          error: 'Restaurar o cursor global está disponível somente no Windows 11.',
+        };
+      }
+      try {
+        const backupFile = CURSOR_BACKUP_FILE();
+        if (fs.existsSync(backupFile)) {
+          const parsed = JSON.parse(fs.readFileSync(backupFile, 'utf-8'));
+          const originals = parsed?.originalValues || {};
+          for (const role of CURSOR_ROLES) {
+            const val = Object.prototype.hasOwnProperty.call(originals, role) ? originals[role] : '';
+            await setCursorRegistryValue(role, val, true).catch(() => {});
+          }
+          await broadcastCursorRefresh();
+          fs.writeFileSync(
+            backupFile,
+            JSON.stringify(
+              {
+                ...parsed,
+                appliedPreset: null,
+                appliedFile: null,
+                restoredAt: new Date().toISOString(),
+              },
+              null,
+              2
+            ),
+            'utf-8'
+          );
+          return {
+            ok: true,
+            message: 'Cursor original do Windows restaurado com sucesso a partir do backup salvo.',
+          };
+        }
+        // Fallback: clear user overrides so Windows falls back to system default Aero cursors
+        for (const role of CURSOR_ROLES) {
+          await setCursorRegistryValue(role, '', true).catch(() => {});
+        }
+        await broadcastCursorRefresh();
+        return {
+          ok: true,
+          message: 'Cursor padrão do Windows restaurado.',
+        };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Erro ao restaurar cursor do Windows.' };
+      }
     });
 
     ipcMain.handle('tropa:quit-app', () => {

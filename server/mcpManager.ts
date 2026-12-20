@@ -10,6 +10,23 @@ export interface McpToolRecord {
   inputSchema?: Record<string, any>;
 }
 
+export interface McpErrorEntry {
+  at: string;
+  message: string;
+  context?: string;
+}
+
+export interface McpCapabilities {
+  hasPlayTest: boolean;
+  hasStopTest: boolean;
+  hasScreenshot: boolean;
+  hasLogs: boolean;
+  playToolName?: string;
+  stopToolName?: string;
+  screenshotToolName?: string;
+  logsToolName?: string;
+}
+
 interface EncryptedSecretBlob {
   iv: string;
   tag: string;
@@ -22,12 +39,14 @@ interface StoredMcpConnection {
   transport: 'stdio' | 'http';
   command?: string;
   args?: string[];
+  cwd?: string;
   url?: string;
   encryptedEnv?: EncryptedSecretBlob;
   encryptedHeaders?: EncryptedSecretBlob;
   hasSecrets: boolean;
   approvedTools: string[];
   tools: McpToolRecord[];
+  errorHistory?: McpErrorEntry[];
   lastError?: string;
   lastTestedAt?: string;
   createdAt: string;
@@ -58,13 +77,17 @@ export interface McpConnectionSummary {
   transport: 'stdio' | 'http';
   command?: string;
   args?: string[];
+  cwd?: string;
+  expandedPreview?: string;
   url?: string;
   hasSecrets: boolean;
   connected: boolean;
   status: 'disconnected' | 'connected' | 'error';
   lastError?: string;
+  errorHistory: McpErrorEntry[];
   lastTestedAt?: string;
   tools: Array<McpToolRecord & { approved: boolean }>;
+  capabilities: McpCapabilities;
   rawConfigPreview: string;
   createdAt: string;
   updatedAt: string;
@@ -72,6 +95,20 @@ export interface McpConnectionSummary {
 
 const DEFAULT_MCP_FILE = path.join(os.tmpdir(), 'tropa-ai-mcp-connections.json');
 const BLOCKED_META_HOSTS = new Set(['169.254.169.254', 'metadata.google.internal']);
+const MAX_ERROR_HISTORY = 12;
+
+const ALLOWED_WINDOWS_ENV_VARS = new Set([
+  'LOCALAPPDATA',
+  'APPDATA',
+  'USERPROFILE',
+  'PROGRAMFILES',
+  'PROGRAMFILES(X86)',
+  'TEMP',
+  'TMP',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'SystemRoot',
+]);
 
 function getMcpFilePath(): string {
   return process.env.TROPA_MCP_FILE || DEFAULT_MCP_FILE;
@@ -141,31 +178,186 @@ function readConnections(): StoredMcpConnection[] {
 function writeConnections(list: StoredMcpConnection[]): void {
   const fp = getMcpFilePath();
   fs.mkdirSync(path.dirname(fp), { recursive: true });
-  fs.writeFileSync(fp, JSON.stringify({ version: 1, connections: list }, null, 2), {
+  fs.writeFileSync(fp, JSON.stringify({ version: 2, connections: list }, null, 2), {
     encoding: 'utf8',
     mode: 0o600,
   });
 }
 
-function validateSafeCommand(cmd: string): string {
+function recordConnectionError(id: string, message: string, context?: string): void {
+  const list = readConnections();
+  const conn = list.find((c) => c.id === id);
+  if (!conn) return;
+  const clean = String(message || 'Erro desconhecido').slice(0, 420);
+  const now = new Date().toISOString();
+  conn.lastError = clean;
+  conn.lastTestedAt = now;
+  conn.updatedAt = now;
+  const history = Array.isArray(conn.errorHistory) ? conn.errorHistory : [];
+  history.unshift({ at: now, message: clean, context });
+  conn.errorHistory = history.slice(0, MAX_ERROR_HISTORY);
+  writeConnections(list);
+}
+
+/**
+ * Expands allowlisted Windows environment variables like %LOCALAPPDATA% safely.
+ */
+export function expandWindowsEnvVars(input: string, envOverride?: Record<string, string>): string {
+  return String(input || '').replace(/%([A-Za-z0-9_()]+)%/g, (match, varName: string) => {
+    const upper = varName.toUpperCase();
+    const matchedKey = Array.from(ALLOWED_WINDOWS_ENV_VARS).find((k) => k.toUpperCase() === upper);
+    if (!matchedKey) return match;
+    if (envOverride) {
+      const oKey = Object.keys(envOverride).find((k) => k.toUpperCase() === upper);
+      if (oKey && envOverride[oKey]) return envOverride[oKey];
+    }
+    const pKey = Object.keys(process.env).find((k) => k.toUpperCase() === upper);
+    if (pKey && process.env[pKey]) return String(process.env[pKey]);
+    if (upper === 'LOCALAPPDATA') {
+      return process.platform === 'win32'
+        ? path.join(os.homedir(), 'AppData', 'Local')
+        : `${os.homedir()}\\AppData\\Local`;
+    }
+    if (upper === 'APPDATA') {
+      return process.platform === 'win32'
+        ? path.join(os.homedir(), 'AppData', 'Roaming')
+        : `${os.homedir()}\\AppData\\Roaming`;
+    }
+    if (upper === 'USERPROFILE') return os.homedir();
+    return match;
+  });
+}
+
+function stripOuterQuotes(s: string): string {
+  const t = s.trim();
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+    return t.slice(1, -1).trim();
+  }
+  return t;
+}
+
+function splitSimpleArgs(raw: string): string[] {
+  const out: string[] = [];
+  const regex = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(raw)) !== null) {
+    out.push(m[1] ?? m[2] ?? m[3]);
+  }
+  return out;
+}
+
+/**
+ * Safely parses common Windows cmd.exe launcher patterns such as:
+ *   { "command": "cmd.exe", "args": ["/c", "cd /d %LOCALAPPDATA%\\Roblox && .\\mcp.bat"] }
+ *   or { "command": "cmd", "args": ["/c", "C:\\Path\\mcp.bat"] }
+ * Rejects all arbitrary chaining (; | ` $() < > newlines) and non-launcher commands.
+ */
+export function resolveCmdWrapperSafely(
+  command: string,
+  args: string[],
+  envMap?: Record<string, string>
+): { executable: string; args: string[]; cwd?: string; rawLauncher: string } {
+  const base = path.basename(command).toLowerCase();
+  if (base !== 'cmd' && base !== 'cmd.exe') {
+    throw new Error(
+      `Por segurança, o interpretador "${base}" não é aceito diretamente como servidor MCP. Informe o executável real do servidor (ex.: node, npx, python, uvx, .exe ou padrão cmd.exe /c cd /d <pasta> && <arquivo.bat>).`
+    );
+  }
+
+  // Must start with /c or /d /s /c style flags
+  const idxC = args.findIndex((a) => a.toLowerCase() === '/c');
+  if (idxC === -1 || idxC >= args.length - 1) {
+    throw new Error('Uso de cmd.exe inválido: informe ["/c", "cd /d <pasta> && .\\\\script.bat"].');
+  }
+
+  const beforeC = args.slice(0, idxC).map((a) => a.toLowerCase());
+  const allowedFlags = new Set(['/d', '/s', '/q']);
+  for (const flag of beforeC) {
+    if (!allowedFlags.has(flag)) {
+      throw new Error(`Flag não permitida para cmd.exe: "${flag}".`);
+    }
+  }
+
+  const tail = args.slice(idxC + 1).join(' ').trim();
+  if (!tail || /[;|`$<>()\r\n]/.test(tail)) {
+    throw new Error(
+      'Argumento de cmd.exe bloqueado por segurança: apenas o padrão "cd /d <pasta> && <launcher.bat|.cmd|.exe>" é permitido (sem ; | ` $ < >).'
+    );
+  }
+
+  let cwd: string | undefined;
+  let launcherSegment = tail;
+
+  if (tail.includes('&&')) {
+    const parts = tail.split('&&').map((p) => p.trim());
+    if (parts.length !== 2) {
+      throw new Error('Apenas uma operação "cd /d <pasta> && <launcher>" é permitida em cmd.exe.');
+    }
+    const cdMatch = parts[0].match(/^cd(?:\s+\/d)?\s+(.+)$/i);
+    if (!cdMatch) {
+      throw new Error('O primeiro comando antes de "&&" deve ser "cd /d <pasta>".');
+    }
+    cwd = expandWindowsEnvVars(stripOuterQuotes(cdMatch[1]), envMap);
+    launcherSegment = parts[1];
+  }
+
+  // Block any remaining & after splitting the single safe &&
+  if (launcherSegment.includes('&')) {
+    throw new Error('Encadeamento adicional com "&" não é permitido na configuração MCP.');
+  }
+
+  const tokens = splitSimpleArgs(launcherSegment);
+  if (tokens.length === 0) {
+    throw new Error('Nenhum arquivo executável ou script .bat encontrado após cd.');
+  }
+
+  const expandedLauncher = expandWindowsEnvVars(tokens[0], envMap);
+  const launcherExt = path.extname(expandedLauncher).toLowerCase();
+  const isAllowedLauncher =
+    launcherExt === '.bat' || launcherExt === '.cmd' || launcherExt === '.exe';
+  if (!isAllowedLauncher) {
+    throw new Error(
+      `Launcher "${tokens[0]}" não permitido via cmd.exe. Apenas arquivos .bat, .cmd ou .exe são aceitos.`
+    );
+  }
+
+  const finalLauncherPath =
+    cwd && (expandedLauncher.startsWith('.\\') || expandedLauncher.startsWith('./'))
+      ? path.win32.join(cwd, expandedLauncher)
+      : expandedLauncher;
+
+  const extraArgs = tokens.slice(1).map((t) => expandWindowsEnvVars(t, envMap));
+
+  return {
+    executable: finalLauncherPath,
+    args: extraArgs,
+    cwd,
+    rawLauncher: tokens[0],
+  };
+}
+
+function validateSafeCommand(cmd: string, args: string[] = []): string {
   const clean = String(cmd || '').trim();
   if (!clean) {
     throw new Error('O campo "command" está vazio na configuração MCP.');
   }
-  if (clean.length > 260) {
+  if (clean.length > 320) {
     throw new Error('O campo "command" excede o tamanho máximo permitido.');
   }
-  // Reject shell metacharacters, command chaining, or newline injection
   if (/[;&|`$<>()\r\n]/.test(clean)) {
     throw new Error(
       'Comando MCP inválido: caracteres especiais de shell (;, &, |, `, $, <, >) não são permitidos.'
     );
   }
-  // Reject direct shell interpreters wrapping arbitrary script strings unless explicitly disallowed
   const base = path.basename(clean).toLowerCase();
-  if (['cmd', 'cmd.exe', 'sh', 'bash', 'zsh', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'].includes(base)) {
+  if (['cmd', 'cmd.exe'].includes(base)) {
+    // Validate the safe cmd.exe wrapper pattern strictly
+    resolveCmdWrapperSafely(clean, args);
+    return clean;
+  }
+  if (['sh', 'bash', 'zsh', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'].includes(base)) {
     throw new Error(
-      `Por segurança, o comando "${base}" não é aceito diretamente como servidor MCP. Informe o executável real do servidor (ex.: node, npx, python, uvx ou caminho .exe).`
+      `Por segurança, o comando "${base}" não é aceito diretamente como servidor MCP. Informe o executável real do servidor (ex.: node, npx, python, uvx ou .exe).`
     );
   }
   return clean;
@@ -188,6 +380,17 @@ function validateSafeArgs(args: unknown): string[] {
     }
     return item;
   });
+}
+
+function validateSafeCwd(cwd: unknown): string | undefined {
+  if (cwd === undefined || cwd === null || cwd === '') return undefined;
+  if (typeof cwd !== 'string') {
+    throw new Error('O campo "cwd" deve ser uma string.');
+  }
+  if (/[;&|`$<>\r\n\0]/.test(cwd)) {
+    throw new Error('O campo "cwd" contém caracteres inválidos.');
+  }
+  return cwd.trim().slice(0, 320);
 }
 
 function validateSafeMcpUrl(rawUrl: string): string {
@@ -221,15 +424,52 @@ function sanitizeStringMap(obj: unknown, label: string): Record<string, string> 
   return out;
 }
 
-export function parseAndValidateMcpConfig(nameInput: string, rawJson: string): {
+export interface ParsedMcpServerEntry {
   name: string;
   transport: 'stdio' | 'http';
   command?: string;
   args?: string[];
+  cwd?: string;
   url?: string;
   env: Record<string, string>;
   headers: Record<string, string>;
-} {
+}
+
+function parseSingleServerDef(inferredName: string, serverDef: any): ParsedMcpServerEntry {
+  if (!serverDef || typeof serverDef !== 'object' || Array.isArray(serverDef)) {
+    throw new Error(`Definição inválida para o servidor "${inferredName}".`);
+  }
+  const name = String(inferredName || '').trim().slice(0, 64);
+  if (!name) {
+    throw new Error('Informe um nome para esta conexão MCP.');
+  }
+
+  const hasUrl = typeof serverDef.url === 'string' && serverDef.url.trim().length > 0;
+  const hasCommand = typeof serverDef.command === 'string' && serverDef.command.trim().length > 0;
+
+  if (hasUrl && !hasCommand) {
+    const url = validateSafeMcpUrl(serverDef.url);
+    const headers = sanitizeStringMap(serverDef.headers, 'headers');
+    return { name, transport: 'http', url, env: {}, headers };
+  }
+
+  if (hasCommand) {
+    const args = validateSafeArgs(serverDef.args);
+    const command = validateSafeCommand(serverDef.command, args);
+    const cwd = validateSafeCwd(serverDef.cwd);
+    const env = sanitizeStringMap(serverDef.env, 'env');
+    return { name, transport: 'stdio', command, args, cwd, env, headers: {} };
+  }
+
+  throw new Error(
+    `Servidor "${name}" incompleto. Informe "command" (STDIO local) ou "url" (HTTP remoto).`
+  );
+}
+
+export function parseAndValidateMcpConfigBatch(
+  rawJson: string,
+  fallbackName?: string
+): ParsedMcpServerEntry[] {
   let parsed: any;
   try {
     parsed = JSON.parse(String(rawJson || ''));
@@ -240,48 +480,67 @@ export function parseAndValidateMcpConfig(nameInput: string, rawJson: string): {
     throw new Error('A configuração MCP deve ser um objeto JSON.');
   }
 
-  let serverDef = parsed;
-  let inferredName = String(nameInput || '').trim();
-
-  // Support standard {"mcpServers": {"my-server": {...}}} JSON format
   if (parsed.mcpServers && typeof parsed.mcpServers === 'object' && !Array.isArray(parsed.mcpServers)) {
-    const keys = Object.keys(parsed.mcpServers);
-    if (keys.length === 0) {
+    const entries = Object.entries(parsed.mcpServers);
+    if (entries.length === 0) {
       throw new Error('O objeto "mcpServers" está vazio.');
     }
-    const pickedKey = keys[0];
-    if (!inferredName) inferredName = pickedKey;
-    serverDef = parsed.mcpServers[pickedKey];
+    return entries.map(([key, def]) =>
+      parseSingleServerDef(entries.length === 1 && fallbackName?.trim() ? fallbackName.trim() : key, def)
+    );
   }
 
-  if (!serverDef || typeof serverDef !== 'object' || Array.isArray(serverDef)) {
-    throw new Error('Definição do servidor MCP inválida.');
+  return [parseSingleServerDef(fallbackName?.trim() || '', parsed)];
+}
+
+export function parseAndValidateMcpConfig(nameInput: string, rawJson: string): ParsedMcpServerEntry {
+  return parseAndValidateMcpConfigBatch(rawJson, nameInput)[0];
+}
+
+export function detectMcpCapabilities(tools: McpToolRecord[]): McpCapabilities {
+  const caps: McpCapabilities = {
+    hasPlayTest: false,
+    hasStopTest: false,
+    hasScreenshot: false,
+    hasLogs: false,
+  };
+  for (const t of tools) {
+    const n = t.name.toLowerCase();
+    if (!caps.hasPlayTest && /(start.*play|play.*test|run_play|start_game|^play$)/.test(n)) {
+      caps.hasPlayTest = true;
+      caps.playToolName = t.name;
+    }
+    if (!caps.hasStopTest && /(stop.*play|stop.*test|end.*play|^stop$)/.test(n)) {
+      caps.hasStopTest = true;
+      caps.stopToolName = t.name;
+    }
+    if (!caps.hasScreenshot && /(screenshot|capture.*screen|take.*photo|viewport_image)/.test(n)) {
+      caps.hasScreenshot = true;
+      caps.screenshotToolName = t.name;
+    }
+    if (!caps.hasLogs && /(get.*log|output.*log|console.*output|read.*error|diagnostics)/.test(n)) {
+      caps.hasLogs = true;
+      caps.logsToolName = t.name;
+    }
   }
+  return caps;
+}
 
-  if (!inferredName) {
-    throw new Error('Informe um nome para esta conexão MCP.');
+function buildExpandedPreview(conn: StoredMcpConnection): string | undefined {
+  if (conn.transport !== 'stdio' || !conn.command) return undefined;
+  const base = path.basename(conn.command).toLowerCase();
+  if (base === 'cmd' || base === 'cmd.exe') {
+    try {
+      const resolved = resolveCmdWrapperSafely(conn.command, conn.args || []);
+      return `${resolved.executable}${resolved.args.length ? ' ' + resolved.args.join(' ') : ''}${resolved.cwd ? ` (cwd: ${resolved.cwd})` : ''}`;
+    } catch {
+      return undefined;
+    }
   }
-  inferredName = inferredName.slice(0, 64);
-
-  const hasUrl = typeof serverDef.url === 'string' && serverDef.url.trim().length > 0;
-  const hasCommand = typeof serverDef.command === 'string' && serverDef.command.trim().length > 0;
-
-  if (hasUrl && !hasCommand) {
-    const url = validateSafeMcpUrl(serverDef.url);
-    const headers = sanitizeStringMap(serverDef.headers, 'headers');
-    return { name: inferredName, transport: 'http', url, env: {}, headers };
-  }
-
-  if (hasCommand) {
-    const command = validateSafeCommand(serverDef.command);
-    const args = validateSafeArgs(serverDef.args);
-    const env = sanitizeStringMap(serverDef.env, 'env');
-    return { name: inferredName, transport: 'stdio', command, args, env, headers: {} };
-  }
-
-  throw new Error(
-    'Configuração MCP incompleta. Informe "command" (para servidor stdio local) ou "url" (para servidor HTTP/SSE).'
-  );
+  const expandedCmd = expandWindowsEnvVars(conn.command);
+  const expandedArgs = (conn.args || []).map((a) => expandWindowsEnvVars(a));
+  const expandedCwd = conn.cwd ? expandWindowsEnvVars(conn.cwd) : '';
+  return `${expandedCmd}${expandedArgs.length ? ' ' + expandedArgs.join(' ') : ''}${expandedCwd ? ` (cwd: ${expandedCwd})` : ''}`;
 }
 
 function toSummary(conn: StoredMcpConnection): McpConnectionSummary {
@@ -297,6 +556,7 @@ function toSummary(conn: StoredMcpConnection): McpConnectionSummary {
       : {
           command: conn.command,
           args: conn.args || [],
+          ...(conn.cwd ? { cwd: conn.cwd } : {}),
           ...(conn.encryptedEnv ? { env: '/* protegido no cofre */' } : {}),
         };
 
@@ -306,16 +566,20 @@ function toSummary(conn: StoredMcpConnection): McpConnectionSummary {
     transport: conn.transport,
     command: conn.command,
     args: conn.args,
+    cwd: conn.cwd,
+    expandedPreview: buildExpandedPreview(conn),
     url: conn.url,
     hasSecrets: conn.hasSecrets,
     connected,
     status: connected ? 'connected' : conn.lastError ? 'error' : 'disconnected',
     lastError: conn.lastError,
+    errorHistory: Array.isArray(conn.errorHistory) ? conn.errorHistory : [],
     lastTestedAt: conn.lastTestedAt,
     tools: (conn.tools || []).map((t) => ({
       ...t,
       approved: approvedSet.has(t.name),
     })),
+    capabilities: detectMcpCapabilities(conn.tools || []),
     rawConfigPreview: JSON.stringify({ mcpServers: { [conn.name]: previewObj } }, null, 2),
     createdAt: conn.createdAt,
     updatedAt: conn.updatedAt,
@@ -348,6 +612,7 @@ export function saveMcpConnection(params: {
       transport: validated.transport,
       command: validated.command,
       args: validated.args,
+      cwd: validated.cwd,
       url: validated.url,
       encryptedEnv: Object.keys(validated.env).length > 0 ? encryptJson(validated.env) : undefined,
       encryptedHeaders:
@@ -367,6 +632,7 @@ export function saveMcpConnection(params: {
     transport: validated.transport,
     command: validated.command,
     args: validated.args,
+    cwd: validated.cwd,
     url: validated.url,
     encryptedEnv: Object.keys(validated.env).length > 0 ? encryptJson(validated.env) : undefined,
     encryptedHeaders:
@@ -374,12 +640,85 @@ export function saveMcpConnection(params: {
     hasSecrets,
     approvedTools: [],
     tools: [],
+    errorHistory: [],
     createdAt: now,
     updatedAt: now,
   };
   list.push(created);
   writeConnections(list);
   return toSummary(created);
+}
+
+/**
+ * Batch imports one or multiple servers from a standard {"mcpServers": {...}} JSON string.
+ * Never marks servers as connected on import.
+ */
+export function importMcpConfigBatch(
+  rawJson: string,
+  fallbackName?: string
+): { imported: McpConnectionSummary[]; updatedCount: number; createdCount: number } {
+  const entries = parseAndValidateMcpConfigBatch(rawJson, fallbackName);
+  const list = readConnections();
+  const now = new Date().toISOString();
+  const imported: McpConnectionSummary[] = [];
+  let updatedCount = 0;
+  let createdCount = 0;
+
+  for (const validated of entries) {
+    const hasSecrets =
+      Object.keys(validated.env).length > 0 || Object.keys(validated.headers).length > 0;
+    const existingIdx = list.findIndex((c) => c.name.toLowerCase() === validated.name.toLowerCase());
+    if (existingIdx !== -1) {
+      const prev = list[existingIdx];
+      disconnectMcpConnection(prev.id);
+      const updated: StoredMcpConnection = {
+        ...prev,
+        name: validated.name,
+        transport: validated.transport,
+        command: validated.command,
+        args: validated.args,
+        cwd: validated.cwd,
+        url: validated.url,
+        encryptedEnv:
+          Object.keys(validated.env).length > 0 ? encryptJson(validated.env) : prev.encryptedEnv,
+        encryptedHeaders:
+          Object.keys(validated.headers).length > 0
+            ? encryptJson(validated.headers)
+            : prev.encryptedHeaders,
+        hasSecrets: hasSecrets || prev.hasSecrets,
+        lastError: undefined,
+        updatedAt: now,
+      };
+      list[existingIdx] = updated;
+      imported.push(toSummary(updated));
+      updatedCount++;
+    } else {
+      const created: StoredMcpConnection = {
+        id: `mcp-${crypto.randomBytes(6).toString('hex')}`,
+        name: validated.name,
+        transport: validated.transport,
+        command: validated.command,
+        args: validated.args,
+        cwd: validated.cwd,
+        url: validated.url,
+        encryptedEnv: Object.keys(validated.env).length > 0 ? encryptJson(validated.env) : undefined,
+        encryptedHeaders:
+          Object.keys(validated.headers).length > 0 ? encryptJson(validated.headers) : undefined,
+        hasSecrets,
+        approvedTools: [],
+        tools: [],
+        errorHistory: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      list.push(created);
+      imported.push(toSummary(created));
+      createdCount++;
+    }
+  }
+
+  writeConnections(list);
+  return { imported, updatedCount, createdCount };
 }
 
 export function deleteMcpConnection(id: string): boolean {
@@ -477,7 +816,7 @@ function sendRpcStdio(
     const timer = setTimeout(() => {
       session.pending.delete(id);
       reject(new Error(`Timeout aguardando resposta MCP para "${method}".`));
-    }, 12_000);
+    }, 15_000);
     session.pending.set(id, { resolve, reject, timer });
     const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
     session.proc!.stdin!.write(payload, (err) => {
@@ -536,18 +875,21 @@ export async function connectMcpConnection(id: string): Promise<McpConnectionSum
         {
           protocolVersion: '2024-11-05',
           capabilities: {},
-          clientInfo: { name: 'tropa-ai', version: '4.2.0' },
+          clientInfo: { name: 'tropa-ai', version: '4.3.0' },
         },
         1
       );
       await sendRpcHttp(url, headers, 'notifications/initialized', {}).catch(() => {});
       const toolResult = await sendRpcHttp(url, headers, 'tools/list', {}, 2);
       const rawTools = Array.isArray(toolResult?.tools) ? toolResult.tools : [];
-      tools = rawTools.slice(0, 100).map((t: any) => ({
-        name: String(t.name || ''),
-        description: String(t.description || '').slice(0, 400),
-        inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : undefined,
-      })).filter((t: McpToolRecord) => t.name.length > 0);
+      tools = rawTools
+        .slice(0, 120)
+        .map((t: any) => ({
+          name: String(t.name || ''),
+          description: String(t.description || '').slice(0, 400),
+          inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : undefined,
+        }))
+        .filter((t: McpToolRecord) => t.name.length > 0);
 
       activeSessions.set(id, {
         id,
@@ -559,12 +901,40 @@ export async function connectMcpConnection(id: string): Promise<McpConnectionSum
         pending: new Map(),
       });
     } else {
-      const command = validateSafeCommand(conn.command || '');
-      const args = validateSafeArgs(conn.args || []);
       const envSecrets = decryptJson(conn.encryptedEnv);
+      const command = validateSafeCommand(conn.command || '', conn.args || []);
+      const rawArgs = validateSafeArgs(conn.args || []);
+      const base = path.basename(command).toLowerCase();
 
-      // Explicitly never pass shell: true
-      const proc = spawn(command, args, {
+      let spawnCmd = expandWindowsEnvVars(command, envSecrets);
+      let spawnArgs = rawArgs.map((a) => expandWindowsEnvVars(a, envSecrets));
+      let spawnCwd = conn.cwd ? expandWindowsEnvVars(conn.cwd, envSecrets) : undefined;
+
+      if (base === 'cmd' || base === 'cmd.exe') {
+        const resolved = resolveCmdWrapperSafely(command, rawArgs, envSecrets);
+        spawnCwd = resolved.cwd || spawnCwd;
+
+        if (process.platform !== 'win32') {
+          throw new Error(
+            `Este servidor MCP usa launcher Windows ("${resolved.executable}"). O aplicativo precisa estar rodando no Windows com o software instalado (caminho expandido: ${resolved.executable}${spawnCwd ? `, pasta: ${spawnCwd}` : ''}).`
+          );
+        }
+
+        if (!fs.existsSync(resolved.executable)) {
+          throw new Error(
+            `Launcher não encontrado no Windows: "${resolved.executable}". Verifique se o aplicativo (ex.: Roblox Studio) está instalado e se mcp.bat existe nesta pasta.`
+          );
+        }
+
+        // Safely invoke cmd.exe with shell: false and explicit arguments array
+        spawnCmd = 'cmd.exe';
+        spawnArgs = ['/d', '/s', '/c', resolved.executable, ...resolved.args];
+      } else if (spawnCwd && !fs.existsSync(spawnCwd)) {
+        throw new Error(`Diretório "cwd" não encontrado: "${spawnCwd}".`);
+      }
+
+      const proc = spawn(spawnCmd, spawnArgs, {
+        cwd: spawnCwd || undefined,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
         shell: false,
@@ -582,7 +952,7 @@ export async function connectMcpConnection(id: string): Promise<McpConnectionSum
 
       let stderrTail = '';
       proc.stderr?.on('data', (chunk) => {
-        stderrTail = (stderrTail + chunk.toString('utf8')).slice(-600);
+        stderrTail = (stderrTail + chunk.toString('utf8')).slice(-800);
       });
 
       proc.stdout?.on('data', (chunk) => {
@@ -611,25 +981,28 @@ export async function connectMcpConnection(id: string): Promise<McpConnectionSum
       });
 
       proc.on('error', (err) => {
+        const msg = `Falha ao iniciar "${spawnCmd}": ${err.message}`;
         for (const p of session.pending.values()) {
           clearTimeout(p.timer);
-          p.reject(new Error(`Falha ao iniciar "${command}": ${err.message}`));
+          p.reject(new Error(msg));
         }
         session.pending.clear();
         activeSessions.delete(id);
+        recordConnectionError(id, msg, 'spawn_error');
       });
 
       proc.on('close', (code) => {
+        const msg = `Processo MCP encerrado (código ${code ?? 'desconhecido'}).${stderrTail ? ` Detalhe: ${stderrTail.trim()}` : ''}`;
+        const hadPending = session.pending.size > 0;
         for (const p of session.pending.values()) {
           clearTimeout(p.timer);
-          p.reject(
-            new Error(
-              `Servidor MCP encerrado (código ${code}).${stderrTail ? ` Detalhe: ${stderrTail.trim()}` : ''}`
-            )
-          );
+          p.reject(new Error(msg));
         }
         session.pending.clear();
-        activeSessions.delete(id);
+        const wasActive = activeSessions.delete(id);
+        if (hadPending || (wasActive && code !== 0)) {
+          recordConnectionError(id, msg, 'process_exit');
+        }
       });
 
       activeSessions.set(id, session);
@@ -638,35 +1011,44 @@ export async function connectMcpConnection(id: string): Promise<McpConnectionSum
         await sendRpcStdio(session, 'initialize', {
           protocolVersion: '2024-11-05',
           capabilities: {},
-          clientInfo: { name: 'tropa-ai', version: '4.2.0' },
+          clientInfo: { name: 'tropa-ai', version: '4.3.0' },
         });
         await sendRpcStdio(session, 'notifications/initialized', {}, false);
         const toolResult = await sendRpcStdio(session, 'tools/list', {});
         const rawTools = Array.isArray(toolResult?.tools) ? toolResult.tools : [];
-        tools = rawTools.slice(0, 100).map((t: any) => ({
-          name: String(t.name || ''),
-          description: String(t.description || '').slice(0, 400),
-          inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : undefined,
-        })).filter((t: McpToolRecord) => t.name.length > 0);
+        tools = rawTools
+          .slice(0, 120)
+          .map((t: any) => ({
+            name: String(t.name || ''),
+            description: String(t.description || '').slice(0, 400),
+            inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : undefined,
+          }))
+          .filter((t: McpToolRecord) => t.name.length > 0);
       } catch (rpcErr) {
         disconnectMcpConnection(id);
         throw rpcErr;
       }
     }
 
-    conn.tools = tools;
-    conn.lastError = undefined;
-    conn.lastTestedAt = new Date().toISOString();
-    conn.updatedAt = conn.lastTestedAt;
-    writeConnections(list);
-    return toSummary(conn);
+    const latestList = readConnections();
+    const target = latestList.find((c) => c.id === id);
+    if (!target) throw new Error('Conexão removida durante a inicialização.');
+    target.tools = tools;
+    target.lastError = undefined;
+    target.lastTestedAt = new Date().toISOString();
+    target.updatedAt = target.lastTestedAt;
+    writeConnections(latestList);
+    return toSummary(target);
   } catch (err: any) {
-    conn.lastError = String(err?.message || 'Falha ao conectar ao servidor MCP.').slice(0, 400);
-    conn.lastTestedAt = new Date().toISOString();
-    conn.updatedAt = conn.lastTestedAt;
-    writeConnections(list);
-    throw new Error(conn.lastError);
+    const message = String(err?.message || 'Falha ao conectar ao servidor MCP.').slice(0, 420);
+    recordConnectionError(id, message, 'connect');
+    throw new Error(message);
   }
+}
+
+export async function reconnectMcpConnection(id: string): Promise<McpConnectionSummary> {
+  disconnectMcpConnection(id);
+  return connectMcpConnection(id);
 }
 
 export async function callAuthorizedMcpTool(params: {
@@ -676,20 +1058,18 @@ export async function callAuthorizedMcpTool(params: {
 }): Promise<{ ok: boolean; result?: any; text?: string; error?: string }> {
   const list = readConnections();
   const conn = list.find((c) => c.id === params.connectionId);
-  if (!conn) {
-    return { ok: false, error: 'Conexão MCP não encontrada.' };
-  }
+  if (!conn) return { ok: false, error: 'Conexão MCP não encontrada.' };
   if (!(conn.approvedTools || []).includes(params.toolName)) {
     return {
       ok: false,
-      error: `A ferramenta MCP "${params.toolName}" não está autorizada. Autorize-a em Configurações → MCP Connections.`,
+      error: `A ferramenta MCP "${params.toolName}" não está autorizada. Autorize-a em Settings → MCP Connections.`,
     };
   }
   const session = activeSessions.get(params.connectionId);
   if (!session) {
     return {
       ok: false,
-      error: `A conexão MCP "${conn.name}" está desconectada. Clique em Connect em Configurações → MCP Connections.`,
+      error: `A conexão MCP "${conn.name}" está desconectada. Clique em Connect/Reconnect em Settings → MCP Connections.`,
     };
   }
   try {
@@ -712,14 +1092,20 @@ export async function callAuthorizedMcpTool(params: {
         if (typeof c?.text === 'string') textParts.push(c.text);
       }
     }
+    const text = textParts.join('\n').trim() || JSON.stringify(raw).slice(0, 1400);
+    if (raw?.isError) {
+      recordConnectionError(params.connectionId, `Erro na ferramenta ${params.toolName}: ${text.slice(0, 260)}`, 'tool_call');
+    }
     return {
       ok: !raw?.isError,
       result: raw,
-      text: textParts.join('\n').trim() || JSON.stringify(raw).slice(0, 1200),
-      error: raw?.isError ? textParts.join('\n') || 'Erro ao executar ferramenta MCP.' : undefined,
+      text,
+      error: raw?.isError ? text || 'Erro ao executar ferramenta MCP.' : undefined,
     };
   } catch (err: any) {
-    return { ok: false, error: String(err?.message || 'Erro ao chamar ferramenta MCP.') };
+    const msg = String(err?.message || 'Erro ao chamar ferramenta MCP.');
+    recordConnectionError(params.connectionId, msg, 'tool_call');
+    return { ok: false, error: msg };
   }
 }
 

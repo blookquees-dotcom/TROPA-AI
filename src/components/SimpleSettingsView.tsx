@@ -28,6 +28,7 @@ import {
   Check,
   Loader2,
   Lock,
+  MousePointer2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
@@ -56,6 +57,8 @@ import { ORB_COLOR_PRESETS } from '../lib/settings';
 import { RedAiOrb } from './RedAiOrb';
 import { McpConnectionsPanel } from './McpConnectionsPanel';
 import { PrivateCallHistoryPanel } from './PrivateCallHistoryPanel';
+import { AiModelsCostTab } from './AiModelsCostTab';
+import { CursorBackgroundTab } from './CursorBackgroundTab';
 
 declare global {
   interface Window {
@@ -128,7 +131,7 @@ declare global {
       }) => Promise<{ canceled: boolean; ok?: boolean; savedPath?: string; error?: string }>;
       openExternalUrl?: (
         url: string,
-        options?: { newTab?: boolean; tabKey?: string }
+        options?: { newTab?: boolean; tabKey?: string; external?: boolean }
       ) => Promise<{ ok: boolean; url?: string; reused?: boolean; tabId?: string; error?: string }>;
       listTabs?: () => Promise<{ ok: boolean; tabs: BrowserTabInfo[] }>;
       switchTab?: (tabId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -140,6 +143,32 @@ declare global {
         text?: string;
         error?: string;
       }>;
+      inspectTab?: (tabId?: string) => Promise<{
+        ok: boolean;
+        title?: string;
+        url?: string;
+        buttons?: Array<{ selector: string; text: string }>;
+        links?: Array<{ selector: string; text: string; href: string }>;
+        inputs?: Array<{ selector: string; type: string; name?: string; placeholder?: string }>;
+        media?: Array<{ tag: string; paused?: boolean; src?: string }>;
+        error?: string;
+      }>;
+      interactTab?: (payload: {
+        tabId?: string;
+        action: string;
+        selector?: string;
+        text?: string;
+        value?: string;
+        url?: string;
+      }) => Promise<{ ok: boolean; url?: string; message?: string; error?: string }>;
+      captureScreenshot?: (payload?: {
+        target?: 'screen' | 'active_tab';
+        label?: string;
+      }) => Promise<{ ok: boolean; dataUrl?: string; sourceTitle?: string; error?: string }>;
+      openEditor?: (payload: {
+        editor: string;
+        path?: string;
+      }) => Promise<{ ok: boolean; editor?: string; error?: string }>;
       openLocalPath?: (targetPath: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
       trashItem?: (targetPath: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
       launchApp?: (appName: string) => Promise<{ ok: boolean; unsupported?: boolean; error?: string }>;
@@ -186,6 +215,50 @@ declare global {
       stopCommand?: () => Promise<boolean>;
       restoreWindow: () => Promise<boolean>;
       quitApp: () => Promise<boolean>;
+      getWindowsCursorStatus?: () => Promise<{
+        supported: boolean;
+        platform: string;
+        hasBackup: boolean;
+        appliedPreset: string | null;
+        appliedAt: string | null;
+        backupSavedAt: string | null;
+      }>;
+      importCursorFile?: () => Promise<{
+        canceled: boolean;
+        ok?: boolean;
+        name?: string;
+        format?: string;
+        size?: number;
+        rawBase64?: string;
+        dataUrl?: string;
+        error?: string;
+      }>;
+      applyWindowsCursor?: (payload: {
+        confirmedByUser: boolean;
+        cursorName: string;
+        format: string;
+        size: number;
+        hotspotX: number;
+        hotspotY: number;
+        rawBase64?: string;
+        pngDataUrl?: string;
+        applyAllRoles?: boolean;
+      }) => Promise<{
+        ok: boolean;
+        unsupported?: boolean;
+        appliedFile?: string;
+        refreshed?: boolean;
+        hasBackup?: boolean;
+        message?: string;
+        error?: string;
+      }>;
+      restoreWindowsCursor?: () => Promise<{
+        ok: boolean;
+        unsupported?: boolean;
+        message?: string;
+        error?: string;
+      }>;
+      onCursorVisibility?: (callback: (visible: boolean) => void) => () => void;
       onOpenLiveCall: (cb: () => void) => () => void;
     };
   }
@@ -219,6 +292,7 @@ interface SimpleSettingsViewProps {
 type SettingsTabId =
   | 'general'
   | 'appearance'
+  | 'cursor_bg'
   | 'ai_models'
   | 'voice'
   | 'privacy'
@@ -227,8 +301,8 @@ type SettingsTabId =
   | 'workspace'
   | 'about';
 
-const SETTINGS_TAB_STORAGE_KEY = 'tropa_ai_settings_tab_v42';
-const APP_VERSION = '4.2.0';
+const SETTINGS_TAB_STORAGE_KEY = 'tropa_ai_settings_tab_v44';
+const APP_VERSION = '4.4.0';
 
 const SETTINGS_TABS: Array<{
   id: SettingsTabId;
@@ -247,6 +321,12 @@ const SETTINGS_TABS: Array<{
     label: 'Appearance',
     description: 'Cor da esfera, brilho, animações e nome exibido.',
     icon: Palette,
+  },
+  {
+    id: 'cursor_bg',
+    label: 'Cursor & Background',
+    description: '15 cursores personalizados, Windows, importação e fundos interativos.',
+    icon: MousePointer2,
   },
   {
     id: 'ai_models',
@@ -851,10 +931,8 @@ export function SimpleSettingsView({
 
   useEffect(() => () => stopMicTest(), []);
 
-  const activeTabMeta = SETTINGS_TABS.find((t) => t.id === activeTab)!;
-  const activeAiInfo = AI_PROVIDERS.find((p) => p.id === aiTab)!;
-  const activeAiMeta = metas[aiTab];
-  const activeVoiceInfo = VOICE_PROVIDERS.find((p) => p.id === voiceTab)!;
+  const activeTabMeta = SETTINGS_TABS.find((t) => t.id === activeTab) || SETTINGS_TABS[0];
+  const activeVoiceInfo = VOICE_PROVIDERS.find((p) => p.id === voiceTab) || VOICE_PROVIDERS[0];
   const activeVoiceMeta = metas[voiceTab];
 
   const privacyPermissions = PERMISSION_CATALOG.filter((m) => PRIVACY_CAPABILITIES.has(m.capability));
@@ -1404,257 +1482,22 @@ export function SimpleSettingsView({
               </section>
             )}
 
+            {/* 2.5 CURSOR & BACKGROUND */}
+            {activeTab === 'cursor_bg' && (
+              <CursorBackgroundTab
+                settings={settings}
+                onChangeSettings={updateSettings}
+                onAuditLog={onAuditLog}
+              />
+            )}
+
             {/* 3. AI MODELS */}
             {activeTab === 'ai_models' && (
-              <>
-                <section className="rounded-2xl border border-zinc-800/90 bg-[#0E0E10] p-5 sm:p-6 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h3 className="text-sm font-semibold text-white">Chaves de API e Modelo do Chat</h3>
-                    <a
-                      href={activeAiInfo.keyUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs font-semibold text-red-400 hover:text-red-300 inline-flex items-center gap-1"
-                    >
-                      <span>GET API KEY</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                    {AI_PROVIDERS.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setAiTab(p.id)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-                          aiTab === p.id
-                            ? 'bg-red-600 text-white'
-                            : 'bg-[#17171A] text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs rounded-xl border border-zinc-800/80 bg-[#08080A] px-3.5 py-2.5">
-                    <div className="space-y-0.5">
-                      <p className="text-zinc-300">
-                        Ativo no Chat:{' '}
-                        <strong className="text-white">{settings.selectedAiProvider}</strong> /{' '}
-                        <span className="font-mono text-red-300">{settings.selectedAiModel}</span>
-                      </p>
-                      <p className="text-[11px] text-zinc-500">
-                        Status do provedor ({activeAiInfo.label}):{' '}
-                        <span
-                          className={
-                            activeAiMeta?.status === 'connected'
-                              ? 'text-emerald-400 font-medium'
-                              : activeAiMeta?.status === 'error'
-                                ? 'text-red-400 font-medium'
-                                : activeAiMeta?.configured
-                                  ? 'text-amber-300 font-medium'
-                                  : 'text-zinc-400 font-medium'
-                          }
-                        >
-                          {activeAiMeta?.status === 'connected'
-                            ? 'Conexão válida'
-                            : activeAiMeta?.status === 'error'
-                              ? 'Conexão inválida'
-                              : activeAiMeta?.configured
-                                ? 'Não testada'
-                                : 'Chave ausente'}
-                        </span>
-                      </p>
-                    </div>
-                    {activeAiMeta?.configured && (
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono text-zinc-400">{activeAiMeta.maskedKey}</span>
-                        {!activeAiMeta.usesServerDefault && (
-                          <button
-                            type="button"
-                            onClick={() => void handleRemoveKey(aiTab, 'ai')}
-                            className="text-red-400 hover:text-red-300 inline-flex items-center gap-1"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Remover</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {!activeAiMeta?.configured && (
-                    <p className="text-[11px] text-amber-200/90 bg-amber-950/30 border border-amber-900/60 rounded-xl px-3.5 py-2.5 leading-relaxed">
-                      Configure sua própria chave de API de <strong>{activeAiInfo.label}</strong> (clique em{' '}
-                      <strong>GET API KEY</strong>, gere a chave no site oficial, cole abaixo, clique em{' '}
-                      <strong>Salvar</strong> e depois em <strong>Testar conexão</strong>).
-                    </p>
-                  )}
-
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <div className="relative flex-1">
-                      <input
-                        type={showAiKey ? 'text' : 'password'}
-                        value={aiKeyInput}
-                        onChange={(e) => setAiKeyInput(e.target.value)}
-                        placeholder={`Cole sua chave ${activeAiInfo.label}`}
-                        className="w-full bg-[#050505] border border-zinc-800 rounded-xl pl-3.5 pr-10 py-2 text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-600"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowAiKey((v) => !v)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
-                        aria-label="Mostrar ou ocultar chave"
-                      >
-                        {showAiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={busy || aiKeyInput.trim().length < 8}
-                      onClick={() => void handleSaveKey(aiTab, aiKeyInput, 'ai')}
-                      className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-xs font-semibold text-white whitespace-nowrap"
-                    >
-                      Salvar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy || !activeAiMeta?.configured}
-                      onClick={() => void handleVerify(aiTab, 'ai')}
-                      className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-xs font-semibold text-white whitespace-nowrap"
-                    >
-                      Testar conexão
-                    </button>
-                  </div>
-
-                  {aiFeedback && (
-                    <p
-                      className={`text-xs inline-flex items-center gap-1.5 ${
-                        aiFeedback.ok ? 'text-emerald-400' : 'text-red-400'
-                      }`}
-                    >
-                      {aiFeedback.ok ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <XCircle className="w-3.5 h-3.5" />
-                      )}
-                      <span>{aiFeedback.text}</span>
-                    </p>
-                  )}
-
-                  <div className="pt-2 space-y-2">
-                    <div className="flex items-center justify-between text-xs text-zinc-400">
-                      <span>Modelo do Chat</span>
-                      <button
-                        type="button"
-                        onClick={() => void fetchModels(aiTab)}
-                        className="hover:text-white inline-flex items-center gap-1"
-                        title="Atualizar lista de modelos da API"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${loadingModels ? 'animate-spin' : ''}`} />
-                        <span>Atualizar</span>
-                      </button>
-                    </div>
-                    <select
-                      value={settings.selectedAiProvider === aiTab ? settings.selectedAiModel : ''}
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-                        updateSettings({
-                          ...settings,
-                          selectedAiProvider: aiTab,
-                          selectedAiModel: e.target.value,
-                        });
-                      }}
-                      className="w-full bg-[#050505] border border-zinc-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-red-600"
-                    >
-                      <option value="">
-                        {loadingModels
-                          ? 'Carregando modelos...'
-                          : models.length
-                            ? 'Selecione um modelo para o Chat'
-                            : 'Verifique a chave para listar modelos'}
-                      </option>
-                      {models.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name} {m.isFree ? '(Gratuito)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </section>
-
-                <section className="rounded-2xl border border-zinc-800/90 bg-[#0E0E10] p-5 sm:p-6 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-white">
-                        Modelo separado para Live Call (baixa latência)
-                      </h3>
-                      <p className="text-xs text-zinc-400">
-                        Use um modelo ultra-rápido (ex: Groq Llama ou Gemini Flash-Lite) nas chamadas de voz, mantendo outro modelo no Chat.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void fetchLiveCallModels(settings.liveCallAiProvider || settings.selectedAiProvider)
-                      }
-                      className="text-zinc-400 hover:text-white shrink-0"
-                      title="Atualizar modelos do Live Call"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${loadingLiveCallModels ? 'animate-spin' : ''}`}
-                      />
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <select
-                      value={settings.liveCallAiProvider || settings.selectedAiProvider}
-                      onChange={(e) => {
-                        const nextProv = e.target.value as AiProviderId;
-                        updateSettings({
-                          ...settings,
-                          liveCallAiProvider: nextProv,
-                          liveCallAiModel: '',
-                        });
-                      }}
-                      className="bg-[#050505] border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-red-600"
-                    >
-                      {AI_PROVIDERS.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      value={settings.liveCallAiModel || ''}
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-                        updateSettings({
-                          ...settings,
-                          liveCallAiProvider: settings.liveCallAiProvider || settings.selectedAiProvider,
-                          liveCallAiModel: e.target.value,
-                        });
-                      }}
-                      className="sm:col-span-2 bg-[#050505] border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-red-600"
-                    >
-                      <option value="">
-                        {loadingLiveCallModels
-                          ? 'Carregando modelos...'
-                          : liveCallModels.length
-                            ? 'Selecione o modelo do Live Call'
-                            : 'Configure e teste a chave deste provedor'}
-                      </option>
-                      {liveCallModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name} {m.isFree ? '(Gratuito)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </section>
-              </>
+              <AiModelsCostTab
+                settings={settings}
+                onChangeSettings={updateSettings}
+                onAuditLog={onAuditLog}
+              />
             )}
 
             {/* 4. VOICE */}

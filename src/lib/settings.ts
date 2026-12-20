@@ -1,4 +1,41 @@
-import type { AvatarPresetId, OrbColorPresetId, TropaPersistentSettings } from '../types';
+import type {
+  AvatarPresetId,
+  BackgroundSettings,
+  CursorSettings,
+  OrbColorPresetId,
+  TropaPersistentSettings,
+} from '../types';
+
+export const DEFAULT_CURSOR_SETTINGS: CursorSettings = {
+  presetId: 'system',
+  scope: 'app_only',
+  enabled: false,
+  size: 32,
+  hotspotX: 10,
+  hotspotY: 8,
+  animated: true,
+  animationSpeed: 1,
+  emojiChar: '🔥',
+  importedCursor: null,
+};
+
+export const DEFAULT_BACKGROUND_SETTINGS: BackgroundSettings = {
+  effectId: 'minimal_black',
+  customImageDataUrl: null,
+  customImageOpacity: 0.35,
+  mouseEffects: {
+    enabled: false,
+    followParticles: true,
+    glowTrail: true,
+    clickRipples: true,
+    fadingSparks: true,
+    energyField: false,
+    particleAttraction: true,
+    hoverGlow: true,
+    intensity: 1,
+    speed: 1,
+  },
+};
 
 export const SETTINGS_STORAGE_KEY = 'tropa_ai_settings_v2';
 
@@ -53,6 +90,13 @@ export const DEFAULT_TROPA_SETTINGS: TropaPersistentSettings = {
   selectedAiModel: 'gemini-helium',
   liveCallAiProvider: 'google',
   liveCallAiModel: 'gemini-3.5-flash-lite',
+  codingAiProvider: 'google',
+  codingAiModel: 'gemini-helium',
+  economyAiProvider: 'google',
+  economyAiModel: 'gemini-3.5-flash-lite',
+  autoModelRouting: true,
+  fallbackAiProvider: 'groq',
+  fallbackAiModel: 'openai/gpt-oss-120b',
   selectedMicDeviceId: '',
   avatar: {
     presetId: 'futuristic',
@@ -68,6 +112,8 @@ export const DEFAULT_TROPA_SETTINGS: TropaPersistentSettings = {
     glowIntensity: 1,
     animationSpeed: 1,
   },
+  cursor: DEFAULT_CURSOR_SETTINGS,
+  background: DEFAULT_BACKGROUND_SETTINGS,
   wakeWord: {
     enabled: false,
     phrase: 'tropa',
@@ -90,8 +136,28 @@ export function loadTropaSettings(): TropaPersistentSettings {
       ...parsed,
       liveCallAiProvider: parsed?.liveCallAiProvider || parsed?.selectedAiProvider || DEFAULT_TROPA_SETTINGS.liveCallAiProvider,
       liveCallAiModel: parsed?.liveCallAiModel || parsed?.selectedAiModel || DEFAULT_TROPA_SETTINGS.liveCallAiModel,
+      codingAiProvider: parsed?.codingAiProvider || parsed?.selectedAiProvider || DEFAULT_TROPA_SETTINGS.codingAiProvider,
+      codingAiModel: parsed?.codingAiModel || parsed?.selectedAiModel || DEFAULT_TROPA_SETTINGS.codingAiModel,
+      economyAiProvider: parsed?.economyAiProvider || DEFAULT_TROPA_SETTINGS.economyAiProvider,
+      economyAiModel: parsed?.economyAiModel || DEFAULT_TROPA_SETTINGS.economyAiModel,
+      autoModelRouting: typeof parsed?.autoModelRouting === 'boolean' ? parsed.autoModelRouting : DEFAULT_TROPA_SETTINGS.autoModelRouting,
+      fallbackAiProvider: parsed?.fallbackAiProvider !== undefined ? parsed.fallbackAiProvider : DEFAULT_TROPA_SETTINGS.fallbackAiProvider,
+      fallbackAiModel: parsed?.fallbackAiModel !== undefined ? parsed.fallbackAiModel : DEFAULT_TROPA_SETTINGS.fallbackAiModel,
       avatar: { ...DEFAULT_TROPA_SETTINGS.avatar, ...(parsed?.avatar || {}) },
       orb: { ...DEFAULT_TROPA_SETTINGS.orb, ...(parsed?.orb || {}) },
+      cursor: {
+        ...DEFAULT_CURSOR_SETTINGS,
+        ...(parsed?.cursor || {}),
+        importedCursor: parsed?.cursor?.importedCursor || null,
+      },
+      background: {
+        ...DEFAULT_BACKGROUND_SETTINGS,
+        ...(parsed?.background || {}),
+        mouseEffects: {
+          ...DEFAULT_BACKGROUND_SETTINGS.mouseEffects,
+          ...(parsed?.background?.mouseEffects || {}),
+        },
+      },
       wakeWord: { ...DEFAULT_TROPA_SETTINGS.wakeWord, ...(parsed?.wakeWord || {}) },
     };
   } catch {

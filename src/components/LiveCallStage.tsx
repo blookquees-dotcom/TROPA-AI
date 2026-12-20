@@ -1018,7 +1018,7 @@ export function LiveCallStage({
           : 'Microfone ouvindo';
 
   return (
-    <div className="h-full w-full bg-[#000000] flex flex-col items-center justify-center px-6 py-8 gap-6 select-none">
+    <div className="h-full w-full bg-transparent flex flex-col items-center justify-center px-6 py-8 gap-6 select-none">
       {/* Assistant name & minimal state */}
       <div className="text-center space-y-1.5">
         <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.2em] text-white uppercase">

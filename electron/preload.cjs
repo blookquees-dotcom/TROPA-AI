@@ -24,6 +24,10 @@ contextBridge.exposeInMainWorld('tropaDesktop', {
   switchTab: (tabId) => ipcRenderer.invoke('tropa:switch-tab', tabId),
   closeTab: (tabId) => ipcRenderer.invoke('tropa:close-tab', tabId),
   readActiveTab: (tabId) => ipcRenderer.invoke('tropa:read-active-tab', tabId),
+  inspectTab: (tabId) => ipcRenderer.invoke('tropa:inspect-tab', tabId),
+  interactTab: (payload) => ipcRenderer.invoke('tropa:interact-tab', payload),
+  captureScreenshot: (payload) => ipcRenderer.invoke('tropa:capture-screenshot', payload),
+  openEditor: (payload) => ipcRenderer.invoke('tropa:open-editor', payload),
   openLocalPath: (targetPath) => ipcRenderer.invoke('tropa:open-local-path', targetPath),
   trashItem: (targetPath) => ipcRenderer.invoke('tropa:trash-item', targetPath),
   launchApp: (appName) => ipcRenderer.invoke('tropa:launch-app', appName),
@@ -37,6 +41,15 @@ contextBridge.exposeInMainWorld('tropaDesktop', {
   stopCommand: () => ipcRenderer.invoke('tropa:stop-command'),
   restoreWindow: () => ipcRenderer.invoke('tropa:restore-window'),
   quitApp: () => ipcRenderer.invoke('tropa:quit-app'),
+  getWindowsCursorStatus: () => ipcRenderer.invoke('tropa:get-windows-cursor-status'),
+  importCursorFile: () => ipcRenderer.invoke('tropa:import-cursor-file'),
+  applyWindowsCursor: (payload) => ipcRenderer.invoke('tropa:apply-windows-cursor', payload),
+  restoreWindowsCursor: () => ipcRenderer.invoke('tropa:restore-windows-cursor'),
+  onCursorVisibility: (callback) => {
+    const listener = (_event, visible) => callback(Boolean(visible));
+    ipcRenderer.on('tropa:cursor-visibility', listener);
+    return () => ipcRenderer.removeListener('tropa:cursor-visibility', listener);
+  },
   onOpenLiveCall: (callback) => {
     const listener = () => callback();
     ipcRenderer.on('tropa:open-live-call', listener);

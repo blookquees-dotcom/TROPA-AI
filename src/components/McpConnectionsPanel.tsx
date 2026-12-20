@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   Plug,
   CheckCircle2,
@@ -10,10 +10,26 @@ import {
   RefreshCw,
   ShieldCheck,
   ShieldOff,
+  Upload,
+  Play,
+  Square,
+  Camera,
+  Terminal,
+  AlertTriangle,
+  RotateCw,
 } from 'lucide-react';
 import type { McpConnectionSummary } from '../types';
 
-const EXAMPLE_MCP_JSON = `{
+const EXAMPLE_ROBLOX_JSON = `{
+  "mcpServers": {
+    "Roblox_Studio": {
+      "command": "cmd.exe",
+      "args": ["/c", "cd /d %LOCALAPPDATA%\\\\Roblox && .\\\\mcp.bat"]
+    }
+  }
+}`;
+
+const EXAMPLE_GENERIC_JSON = `{
   "mcpServers": {
     "meu-servidor": {
       "command": "npx",
@@ -32,6 +48,7 @@ export function McpConnectionsPanel() {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadConnections = useCallback(async () => {
     setLoading(true);
@@ -58,21 +75,76 @@ export function McpConnectionsPanel() {
     setConfigJson('');
   };
 
-  const handleSave = async () => {
+  const handleFileImport = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      JSON.parse(text);
+      setConfigJson(text);
+      if (!name.trim()) {
+        setName(file.name.replace(/\.json$/i, ''));
+      }
+      setFeedback({
+        ok: true,
+        text: `Arquivo "${file.name}" carregado. Revise e clique em "Importar JSON" ou "Salvar".`,
+      });
+    } catch (err: any) {
+      setFeedback({
+        ok: false,
+        text: `O arquivo "${file.name}" não contém JSON válido: ${err?.message || 'verifique o formato.'}`,
+      });
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleSaveOrImport = async () => {
     setFeedback(null);
     if (!configJson.trim()) {
-      setFeedback({ ok: false, text: 'Cole o JSON de configuração MCP antes de salvar.' });
+      setFeedback({ ok: false, text: 'Cole o JSON ou importe um arquivo .json antes de continuar.' });
       return;
     }
+    let parsed: any;
     try {
-      JSON.parse(configJson);
+      parsed = JSON.parse(configJson);
     } catch (err: any) {
-      setFeedback({ ok: false, text: `JSON inválido: ${err?.message || 'verifique as chaves e vírgulas.'}` });
+      setFeedback({
+        ok: false,
+        text: `JSON inválido: ${err?.message || 'verifique as chaves e vírgulas.'}`,
+      });
       return;
     }
 
     setSaving(true);
     try {
+      // Use batch import when adding new multi-server or mcpServers config
+      const isBatchImport = !editingId && parsed && typeof parsed.mcpServers === 'object';
+      if (isBatchImport) {
+        const res = await fetch('/api/mcp/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ configJson }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setFeedback({ ok: false, text: data?.error || 'Não foi possível importar o JSON MCP.' });
+          return;
+        }
+        if (Array.isArray(data.connections)) setConnections(data.connections);
+        const importedCount = Array.isArray(data.imported) ? data.imported.length : 0;
+        const skippedCount = Array.isArray(data.errors) ? data.errors.length : 0;
+        setFeedback({
+          ok: importedCount > 0,
+          text:
+            importedCount > 0
+              ? `${importedCount} servidor(es) importado(s) como desconectado(s)${skippedCount ? ` (${skippedCount} erro(s))` : ''}. Clique em "Connect" ou "Test" para validar.`
+              : `Nenhum servidor importado: ${(data.errors || []).map((x: any) => x.error).join('; ')}`,
+        });
+        if (importedCount > 0) resetForm();
+        return;
+      }
+
       const url = editingId ? `/api/mcp/connections/${editingId}` : '/api/mcp/connections';
       const method = editingId ? 'PUT' : 'POST';
       const res = await fetch(url, {
@@ -90,17 +162,20 @@ export function McpConnectionsPanel() {
         ok: true,
         text: editingId
           ? 'Conexão MCP atualizada. Clique em Connect para testar.'
-          : 'Conexão MCP salva com segurança. Clique em Connect para descobrir as ferramentas.',
+          : 'Conexão MCP salva como desconectada. Clique em Connect para descobrir as ferramentas reais.',
       });
       resetForm();
     } catch {
-      setFeedback({ ok: false, text: 'Falha de rede ao salvar a conexão MCP.' });
+      setFeedback({ ok: false, text: 'Falha de rede ao salvar/importar a conexão MCP.' });
     } finally {
       setSaving(false);
     }
   };
 
-  const handleAction = async (id: string, action: 'connect' | 'disconnect' | 'test') => {
+  const handleAction = async (
+    id: string,
+    action: 'connect' | 'reconnect' | 'disconnect' | 'test'
+  ) => {
     setFeedback(null);
     setBusyId(id);
     try {
@@ -121,6 +196,31 @@ export function McpConnectionsPanel() {
       });
     } catch {
       setFeedback({ ok: false, text: 'Erro de comunicação ao falar com o servidor MCP.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCallControl = async (connId: string, toolName: string, label: string) => {
+    setBusyId(connId);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/mcp/connections/${encodeURIComponent(connId)}/call`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toolName, args: {} }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setFeedback({ ok: false, text: data?.error || `Falha ao executar ${label} (${toolName}).` });
+        return;
+      }
+      setFeedback({
+        ok: true,
+        text: data?.text ? `${label}: ${String(data.text).slice(0, 320)}` : `${label} concluído (${toolName}).`,
+      });
+    } catch {
+      setFeedback({ ok: false, text: `Erro ao chamar ${label} no servidor MCP.` });
     } finally {
       setBusyId(null);
     }
@@ -166,7 +266,7 @@ export function McpConnectionsPanel() {
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm text-zinc-300">
-            Conecte servidores compatíveis com MCP (como Roblox Studio ou outras ferramentas externas) colando o JSON de configuração. Segredos de <code className="text-zinc-200">env</code>/<code className="text-zinc-200">headers</code> ficam criptografados no servidor, e nenhuma ferramenta roda sem sua autorização explícita.
+            Importe qualquer servidor compatível com MCP colando JSON (inclusive múltiplos em <code className="text-zinc-200">mcpServers</code>) ou carregando um arquivo <code className="text-zinc-200">.json</code>. Segredos em <code className="text-zinc-200">env</code>/<code className="text-zinc-200">headers</code> ficam criptografados e nenhuma conexão é marcada como conectada antes de testar.
           </p>
         </div>
         <button
@@ -179,37 +279,64 @@ export function McpConnectionsPanel() {
         </button>
       </div>
 
-      {/* Add / Edit form */}
+      {/* Add / Edit / Batch Import form */}
       <div className="rounded-xl bg-black border border-zinc-800 p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-medium text-zinc-300">
-            {editingId ? 'Editando conexão MCP' : 'Nova conexão MCP'}
+            {editingId ? 'Editando conexão MCP' : 'Nova conexão ou importação em lote'}
           </span>
-          {editingId && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={resetForm}
-              className="text-xs text-zinc-400 hover:text-white"
+              onClick={() => {
+                setEditingId(null);
+                setName('Roblox_Studio');
+                setConfigJson(EXAMPLE_ROBLOX_JSON);
+              }}
+              className="text-[11px] px-2 py-1 rounded border border-zinc-700 text-zinc-300 hover:text-white hover:border-red-600/80"
             >
-              Cancelar edição
+              Inserir exemplo Roblox Studio
             </button>
-          )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleFileImport(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="text-[11px] px-2.5 py-1 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 inline-flex items-center gap-1"
+            >
+              <Upload className="w-3 h-3" /> Importar .json
+            </button>
+            {editingId && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="text-xs text-zinc-400 hover:text-white"
+              >
+                Cancelar edição
+              </button>
+            )}
+          </div>
         </div>
 
         <input
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Nome da conexão (ex.: Roblox Studio)"
+          placeholder="Nome (opcional para JSON com múltiplos mcpServers)"
           className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-red-600"
         />
 
         <textarea
           value={configJson}
           onChange={(e) => setConfigJson(e.target.value)}
-          rows={6}
+          rows={7}
           spellCheck={false}
-          placeholder={EXAMPLE_MCP_JSON}
+          placeholder={EXAMPLE_GENERIC_JSON}
           className="w-full px-3 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-red-600 resize-y"
         />
 
@@ -217,13 +344,13 @@ export function McpConnectionsPanel() {
           <button
             type="button"
             disabled={saving}
-            onClick={() => void handleSave()}
+            onClick={() => void handleSaveOrImport()}
             className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-xs font-semibold text-white transition-colors"
           >
-            {saving ? 'Salvando...' : editingId ? 'Salvar alterações' : 'Save'}
+            {saving ? 'Processando...' : editingId ? 'Salvar alterações' : 'Importar / Salvar JSON'}
           </button>
           <span className="text-[11px] text-zinc-500">
-            Suporta servidores stdio locais (command/args/env) e HTTP/SSE (url/headers).
+            Suporta STDIO local (command/args/cwd/env, expansão segura de %LOCALAPPDATA% e wrappers cmd.exe /c &quot;cd /d ... &amp;&amp; .\\mcp.bat&quot;) e HTTP/SSE (url/headers).
           </span>
         </div>
       </div>
@@ -254,6 +381,11 @@ export function McpConnectionsPanel() {
         <div className="space-y-3">
           {connections.map((conn) => {
             const isBusy = busyId === conn.id;
+            const caps = conn.capabilities;
+            const hasControls =
+              conn.connected &&
+              caps &&
+              (caps.hasPlayTest || caps.hasStopTest || caps.hasScreenshot || caps.hasLogs);
             return (
               <div
                 key={conn.id}
@@ -310,10 +442,20 @@ export function McpConnectionsPanel() {
                     <button
                       type="button"
                       disabled={isBusy}
+                      onClick={() => void handleAction(conn.id, 'reconnect')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200"
+                    >
+                      <RotateCw className="w-3 h-3" />
+                      Reconnect
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
                       onClick={() => void handleAction(conn.id, 'test')}
                       className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200"
                     >
-                      Test Connection
+                      Test
                     </button>
 
                     <button
@@ -360,17 +502,100 @@ export function McpConnectionsPanel() {
                 </div>
 
                 {conn.lastError && (
-                  <p className="text-xs text-red-300 bg-red-950/30 border border-red-900/50 rounded-lg px-3 py-2">
+                  <p className="text-xs text-red-300 bg-red-950/30 border border-red-900/50 rounded-lg px-3 py-2 break-words">
                     {conn.lastError}
                   </p>
                 )}
 
-                <p className="text-[11px] text-zinc-500 font-mono truncate">
-                  {conn.transport === 'http'
-                    ? conn.url
-                    : `${conn.command} ${(conn.args || []).join(' ')}`}
-                  {conn.hasSecrets ? ' · segredos criptografados' : ''}
-                </p>
+                <div className="space-y-0.5 text-[11px] text-zinc-500 font-mono">
+                  <p className="truncate">
+                    {conn.transport === 'http'
+                      ? conn.url
+                      : `${conn.command} ${(conn.args || []).join(' ')}`}
+                    {conn.cwd ? ` · cwd: ${conn.cwd}` : ''}
+                    {conn.hasSecrets ? ' · segredos criptografados' : ''}
+                  </p>
+                  {conn.expandedPreview && conn.expandedPreview !== conn.command && (
+                    <p className="truncate text-zinc-400">
+                      Caminho resolvido: {conn.expandedPreview}
+                    </p>
+                  )}
+                </div>
+
+                {/* Real conditional Play/Stop/Screenshot/Logs controls */}
+                {hasControls && caps && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-900">
+                    <span className="text-[10px] uppercase tracking-wider text-zinc-400 mr-1">
+                      Controles reais expostos:
+                    </span>
+                    {caps.hasPlayTest && caps.playToolName && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleCallControl(conn.id, caps.playToolName!, 'Play')}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 text-white text-[11px] font-medium inline-flex items-center gap-1"
+                      >
+                        <Play className="w-3 h-3" /> Play
+                      </button>
+                    )}
+                    {caps.hasStopTest && caps.stopToolName && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleCallControl(conn.id, caps.stopToolName!, 'Stop')}
+                        className="px-2.5 py-1 rounded-lg bg-red-700/80 hover:bg-red-600 text-white text-[11px] font-medium inline-flex items-center gap-1"
+                      >
+                        <Square className="w-3 h-3" /> Stop
+                      </button>
+                    )}
+                    {caps.hasScreenshot && caps.screenshotToolName && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleCallControl(conn.id, caps.screenshotToolName!, 'Screenshot')
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[11px] font-medium inline-flex items-center gap-1"
+                      >
+                        <Camera className="w-3 h-3" /> Screenshot
+                      </button>
+                    )}
+                    {caps.hasLogs && caps.logsToolName && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleCallControl(conn.id, caps.logsToolName!, 'Logs')}
+                        className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[11px] font-medium inline-flex items-center gap-1"
+                      >
+                        <Terminal className="w-3 h-3" /> Logs
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Collapsible Error History */}
+                {conn.errorHistory && conn.errorHistory.length > 0 && (
+                  <details className="text-[11px] pt-1 border-t border-zinc-900">
+                    <summary className="cursor-pointer text-amber-300 hover:text-amber-200 inline-flex items-center gap-1 select-none">
+                      <AlertTriangle className="w-3 h-3" />
+                      Histórico de erros ({conn.errorHistory.length})
+                    </summary>
+                    <ul className="mt-2 space-y-1 max-h-36 overflow-y-auto pr-1">
+                      {conn.errorHistory.map((entry, idx) => (
+                        <li
+                          key={`${entry.at}-${idx}`}
+                          className="rounded bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 text-zinc-300"
+                        >
+                          <span className="text-[10px] font-mono text-zinc-500 mr-1.5">
+                            {new Date(entry.at).toLocaleString('pt-BR')}
+                            {entry.context ? ` · ${entry.context}` : ''}
+                          </span>
+                          <span className="break-words">{entry.message}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
 
                 {/* Discovered tools with per-tool approval */}
                 {conn.tools.length > 0 ? (
@@ -417,7 +642,7 @@ export function McpConnectionsPanel() {
                   </div>
                 ) : (
                   <p className="text-[11px] text-zinc-500 pt-1 border-t border-zinc-900">
-                    Clique em Connect ou Test Connection para descobrir as ferramentas deste servidor.
+                    Clique em Connect ou Test para descobrir as ferramentas reais deste servidor.
                   </p>
                 )}
               </div>
