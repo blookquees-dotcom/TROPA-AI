@@ -50,6 +50,41 @@ declare global {
       getMicAccessStatus?: () => Promise<string>;
       openWindowsPrivacyMic?: () => Promise<boolean>;
       setTrayStatus?: (tooltip: string) => Promise<boolean>;
+      getGoogleOAuthStatus?: () => Promise<{
+        configured: boolean;
+        clientIdMasked: string;
+        hasClientSecret: boolean;
+        source: 'env' | 'file' | 'none';
+        encryptionAvailable: boolean;
+      }>;
+      importGoogleOAuthJson?: () => Promise<{
+        canceled: boolean;
+        ok?: boolean;
+        code?: string;
+        error?: string;
+        status?: {
+          configured: boolean;
+          clientIdMasked: string;
+          hasClientSecret: boolean;
+          source: 'env' | 'file' | 'none';
+          encryptionAvailable: boolean;
+        };
+      }>;
+      clearGoogleOAuthConfig?: () => Promise<{
+        configured: boolean;
+        clientIdMasked: string;
+        hasClientSecret: boolean;
+        source: 'env' | 'file' | 'none';
+        encryptionAvailable: boolean;
+      }>;
+      googleOAuthSignIn?: (scopes?: string[]) => Promise<{
+        ok: boolean;
+        idToken?: string;
+        accessToken?: string;
+        code?: string;
+        error?: string;
+      }>;
+      cancelGoogleOAuth?: () => Promise<boolean>;
       restoreWindow: () => Promise<boolean>;
       quitApp: () => Promise<boolean>;
       onOpenLiveCall: (cb: () => void) => () => void;
@@ -138,6 +173,14 @@ export function SimpleSettingsView({
 
   const [verifyFeedback, setVerifyFeedback] = useState<string | null>(null);
   const [nativeMicStatus, setNativeMicStatus] = useState<string>('unknown');
+  const [desktopOAuthStatus, setDesktopOAuthStatus] = useState<{
+    configured: boolean;
+    clientIdMasked: string;
+    hasClientSecret: boolean;
+    source: 'env' | 'file' | 'none';
+    encryptionAvailable: boolean;
+  } | null>(null);
+  const [oauthFeedback, setOauthFeedback] = useState<string | null>(null);
 
   const loadMetas = useCallback(async () => {
     try {
@@ -176,6 +219,7 @@ export function SimpleSettingsView({
     void queryNativeMicrophoneStatus().then(setNativeMicStatus).catch(() => {});
     if (window.tropaDesktop?.isDesktopApp) {
       void window.tropaDesktop.getPrefs().then(setDesktopPrefs).catch(() => {});
+      void window.tropaDesktop.getGoogleOAuthStatus?.().then(setDesktopOAuthStatus).catch(() => {});
     }
   }, [loadMetas]);
 
@@ -951,6 +995,54 @@ export function SimpleSettingsView({
             <span>Sair</span>
           </button>
         </div>
+
+        {window.tropaDesktop?.isDesktopApp && (
+          <div className="pt-4 mt-2 border-t border-zinc-800/80 space-y-2.5">
+            <div>
+              <p className="text-xs font-medium text-zinc-200">
+                Login Google Desktop (Navegador externo + Loopback PKCE)
+              </p>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                {desktopOAuthStatus?.configured
+                  ? `Configurado (${desktopOAuthStatus.clientIdMasked}${desktopOAuthStatus.hasClientSecret ? ' • com secret criptografado' : ''}).`
+                  : 'Nenhuma credencial OAuth "App para computador" importada ainda.'}
+              </p>
+            </div>
+            {oauthFeedback && <p className="text-[11px] text-zinc-300">{oauthFeedback}</p>}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  setOauthFeedback(null);
+                  const res = await window.tropaDesktop?.importGoogleOAuthJson?.();
+                  if (!res || res.canceled) return;
+                  if (!res.ok) {
+                    setOauthFeedback(res.error || 'Falha ao importar JSON OAuth.');
+                    return;
+                  }
+                  if (res.status) setDesktopOAuthStatus(res.status);
+                  setOauthFeedback('Credencial Google OAuth Desktop salva com segurança.');
+                }}
+                className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-[11px] text-zinc-200"
+              >
+                {desktopOAuthStatus?.configured ? 'Atualizar JSON OAuth' : 'Importar JSON OAuth (Desktop)'}
+              </button>
+              {desktopOAuthStatus?.configured && desktopOAuthStatus.source === 'file' && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const next = await window.tropaDesktop?.clearGoogleOAuthConfig?.();
+                    if (next) setDesktopOAuthStatus(next);
+                    setOauthFeedback('Credencial local removida.');
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-red-900/70 hover:bg-red-950/50 text-[11px] text-red-300"
+                >
+                  Remover credencial
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Discrete Developer Mode toggle (keeps technical Console/Vision/Gmail/Bridge hidden from normal UI) */}

@@ -7,10 +7,19 @@ const {
   nativeImage,
   shell,
   systemPreferences,
+  dialog,
+  safeStorage,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
+const {
+  getDesktopOAuthStatus,
+  saveDesktopOAuthConfig,
+  clearDesktopOAuthConfig,
+  startDesktopGoogleOAuth,
+  cancelActiveGoogleOAuth,
+} = require('./googleOAuth.cjs');
 
 let mainWindow = null;
 let tray = null;
@@ -152,8 +161,18 @@ async function createWindow(startMinimized) {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) {
-      shell.openExternal(url);
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        // Never send Firebase popup auth handler URLs to the external browser,
+        // because /__/auth/handler requires window.opener and breaks outside a popup.
+        if (parsed.pathname.startsWith('/__/auth/handler')) {
+          return { action: 'deny' };
+        }
+        shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // Ignore malformed URLs
     }
     return { action: 'deny' };
   });
@@ -298,6 +317,68 @@ if (!gotLock) {
       return false;
     });
 
+    ipcMain.handle('tropa:google-oauth-status', () => {
+      return getDesktopOAuthStatus(app.getPath('userData'), safeStorage);
+    });
+
+    ipcMain.handle('tropa:google-oauth-import-json', async () => {
+      const result = await dialog.showOpenDialog(mainWindow || undefined, {
+        title: 'Selecionar credencial Google OAuth (App para computador)',
+        properties: ['openFile'],
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return { canceled: true };
+      }
+      try {
+        const selectedFile = result.filePaths[0];
+        const raw = fs.readFileSync(selectedFile, 'utf-8');
+        const status = saveDesktopOAuthConfig(app.getPath('userData'), safeStorage, raw);
+        return { canceled: false, ok: true, status };
+      } catch (err) {
+        return {
+          canceled: false,
+          ok: false,
+          code: err?.code || 'OAUTH_IMPORT_FAILED',
+          error: err?.message || 'Não foi possível importar o arquivo JSON.',
+        };
+      }
+    });
+
+    ipcMain.handle('tropa:google-oauth-clear-config', () => {
+      clearDesktopOAuthConfig(app.getPath('userData'));
+      return getDesktopOAuthStatus(app.getPath('userData'), safeStorage);
+    });
+
+    ipcMain.handle('tropa:google-oauth-signin', async (_event, extraScopes) => {
+      const focusWindow = () => {
+        if (!mainWindow) return;
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      };
+      try {
+        const tokens = await startDesktopGoogleOAuth({
+          userDataDir: app.getPath('userData'),
+          safeStorage,
+          openExternal: (url) => shell.openExternal(url),
+          onFocusWindow: focusWindow,
+          extraScopes: Array.isArray(extraScopes) ? extraScopes : [],
+        });
+        return { ok: true, idToken: tokens.idToken, accessToken: tokens.accessToken };
+      } catch (err) {
+        return {
+          ok: false,
+          code: err?.code || 'OAUTH_FAILED',
+          error: err?.message || 'Não foi possível concluir o login com Google.',
+        };
+      }
+    });
+
+    ipcMain.handle('tropa:google-oauth-cancel', () => {
+      return cancelActiveGoogleOAuth();
+    });
+
     ipcMain.handle('tropa:restore-window', () => {
       if (!mainWindow) createWindow(false);
       else {
@@ -309,6 +390,7 @@ if (!gotLock) {
 
     ipcMain.handle('tropa:quit-app', () => {
       isQuitting = true;
+      cancelActiveGoogleOAuth();
       if (backendProcess) backendProcess.kill();
       app.quit();
       return true;
@@ -317,6 +399,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    cancelActiveGoogleOAuth();
     if (backendProcess) backendProcess.kill();
   });
 

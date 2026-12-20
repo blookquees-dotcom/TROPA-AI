@@ -1,8 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import {
+  cancelGoogleSignIn,
   emailSignIn,
   emailSignUp,
+  isDesktopOAuthAvailable,
   sendPasswordReset,
   translateFirebaseAuthError,
 } from '../lib/auth';
@@ -29,6 +31,40 @@ export function SignedOutLanding({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const isDesktop = isDesktopOAuthAvailable();
+  const [desktopOAuthConfigured, setDesktopOAuthConfigured] = useState<boolean | null>(
+    isDesktop ? null : true
+  );
+  const [importingOAuth, setImportingOAuth] = useState(false);
+
+  useEffect(() => {
+    if (!isDesktop || !window.tropaDesktop?.getGoogleOAuthStatus) return;
+    void window.tropaDesktop
+      .getGoogleOAuthStatus()
+      .then((status) => setDesktopOAuthConfigured(Boolean(status?.configured)))
+      .catch(() => setDesktopOAuthConfigured(false));
+  }, [isDesktop]);
+
+  const handleImportDesktopOAuth = async () => {
+    if (!window.tropaDesktop?.importGoogleOAuthJson) return;
+    setError(null);
+    setSuccess(null);
+    setImportingOAuth(true);
+    try {
+      const res = await window.tropaDesktop.importGoogleOAuthJson();
+      if (res?.canceled) return;
+      if (!res?.ok) {
+        setError(res?.error || 'Não foi possível importar o JSON OAuth.');
+        return;
+      }
+      setDesktopOAuthConfigured(Boolean(res.status?.configured));
+      setSuccess('Credencial Google OAuth (Desktop) salva com segurança neste PC.');
+    } catch {
+      setError('Falha ao abrir ou validar o arquivo JSON OAuth.');
+    } finally {
+      setImportingOAuth(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -92,9 +128,33 @@ export function SignedOutLanding({
           <div className="flex flex-col gap-2">
             <GoogleSignInButton
               onClick={onGoogleSignIn}
-              disabled={isGoogleSigningIn || busy}
-              label={isGoogleSigningIn ? 'Conectando...' : 'Sign in with Google'}
+              disabled={isGoogleSigningIn || busy || importingOAuth}
+              label={isGoogleSigningIn ? 'Aguardando navegador...' : 'Entrar com Google'}
             />
+            {isDesktop && isGoogleSigningIn && (
+              <button
+                type="button"
+                onClick={() => void cancelGoogleSignIn()}
+                className="text-[11px] text-zinc-400 hover:text-white underline-offset-2 hover:underline self-center pt-1"
+              >
+                Cancelar login no navegador
+              </button>
+            )}
+            {isDesktop && desktopOAuthConfigured === false && (
+              <div className="rounded-xl border border-amber-800/60 bg-amber-950/30 p-3 text-left space-y-2 mt-1">
+                <p className="text-[11px] text-amber-200 leading-relaxed">
+                  No aplicativo Windows, o login Google usa o navegador externo com retorno seguro local (<code className="text-amber-100">127.0.0.1</code>). Importe o JSON de uma credencial OAuth do tipo <strong>App para computador</strong> do Google Cloud Console.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleImportDesktopOAuth}
+                  disabled={importingOAuth}
+                  className="w-full px-3 py-1.5 rounded-lg border border-amber-700/70 bg-amber-900/30 hover:bg-amber-900/50 text-amber-100 text-[11px] font-medium disabled:opacity-60 transition-colors"
+                >
+                  {importingOAuth ? 'Validando JSON...' : 'Importar JSON OAuth (Desktop)'}
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-3 text-[11px] text-zinc-500">

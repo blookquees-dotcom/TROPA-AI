@@ -12,7 +12,7 @@ import {
   OctagonX,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { initAuth, googleSignIn, logout } from './lib/auth';
+import { initAuth, googleSignIn, logout, translateFirebaseAuthError } from './lib/auth';
 import { redactSecrets } from './lib/security';
 import {
   executeBridgeAction,
@@ -379,8 +379,8 @@ export default function App() {
         setGmailToken(result.accessToken);
         setNeedsAuth(false);
       }
-    } catch {
-      setAuthNotice('O login Google foi cancelado ou bloqueado.');
+    } catch (err: any) {
+      setAuthNotice(translateFirebaseAuthError(err));
     } finally {
       setIsGoogleSigningIn(false);
     }

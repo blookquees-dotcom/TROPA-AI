@@ -2,6 +2,7 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
   signInWithPopup,
+  signInWithCredential,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendEmailVerification,
@@ -32,6 +33,14 @@ let isSigningIn = false;
 // Gmail OAuth access token is kept strictly in memory — never saved to Web Storage.
 let cachedAccessToken: string | null = null;
 
+export function isDesktopOAuthAvailable(): boolean {
+  return Boolean(
+    typeof window !== 'undefined' &&
+      (window as any).tropaDesktop?.isDesktopApp &&
+      typeof (window as any).tropaDesktop?.googleOAuthSignIn === 'function'
+  );
+}
+
 export const initAuth = (
   onAuthSuccess?: (user: User, token: string | null) => void,
   onAuthFailure?: () => void
@@ -51,6 +60,34 @@ export const initAuth = (
 export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
   try {
     isSigningIn = true;
+
+    // In Electron desktop (Windows installed app), use the external system browser
+    // with RFC 8252 loopback HTTP + PKCE (S256) + state + nonce, then sign into
+    // Firebase Auth with signInWithCredential. Never route signInWithPopup to an
+    // external browser (which breaks /__/auth/handler with "The requested action is invalid.").
+    if (isDesktopOAuthAvailable()) {
+      const desktopBridge = (window as any).tropaDesktop;
+      const oauthResult = await desktopBridge.googleOAuthSignIn([...GMAIL_SCOPES]);
+      if (!oauthResult?.ok) {
+        const err: any = new Error(
+          oauthResult?.error || 'Não foi possível concluir o login com Google no desktop.'
+        );
+        err.code = oauthResult?.code || 'OAUTH_FAILED';
+        throw err;
+      }
+
+      const credential = GoogleAuthProvider.credential(
+        oauthResult.idToken,
+        oauthResult.accessToken || undefined
+      );
+      const result = await signInWithCredential(auth, credential);
+      const accessToken =
+        typeof oauthResult.accessToken === 'string' ? oauthResult.accessToken : '';
+      cachedAccessToken = accessToken || null;
+      return { user: result.user, accessToken };
+    }
+
+    // Standard Web browser flow (AI Studio preview / Cloud Run / browser)
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
@@ -60,6 +97,12 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
     return { user: result.user, accessToken: cachedAccessToken };
   } finally {
     isSigningIn = false;
+  }
+};
+
+export const cancelGoogleSignIn = async (): Promise<void> => {
+  if (isDesktopOAuthAvailable()) {
+    await (window as any).tropaDesktop.cancelGoogleOAuth?.();
   }
 };
 
@@ -113,6 +156,16 @@ export const logout = async () => {
 
 export function translateFirebaseAuthError(err: any): string {
   const code = String(err?.code || '');
+  const rawMessage = String(err?.message || '');
+
+  if (
+    rawMessage.includes('INVALID_IDP_RESPONSE') ||
+    rawMessage.includes('not allowed to be used with this application') ||
+    rawMessage.includes('audience')
+  ) {
+    return 'O Client ID do Google Desktop precisa ser autorizado no Firebase Console (Authentication → Sign-in method → Google → Web SDK configuration → Lista de permissões de Client IDs).';
+  }
+
   switch (code) {
     case 'auth/invalid-email':
       return 'E-mail inválido. Verifique o endereço digitado.';
@@ -121,16 +174,31 @@ export function translateFirebaseAuthError(err: any): string {
     case 'auth/user-not-found':
     case 'auth/wrong-password':
     case 'auth/invalid-credential':
-      return 'E-mail ou senha incorretos.';
+      return 'Credencial inválida ou não autorizada. Verifique e-mail/senha ou se o Client ID OAuth Desktop está autorizado no Firebase Console.';
     case 'auth/email-already-in-use':
       return 'Este e-mail já está cadastrado. Tente entrar ou recuperar a senha.';
     case 'auth/weak-password':
       return 'A senha deve ter pelo menos 6 caracteres.';
     case 'auth/popup-closed-by-user':
       return 'A janela de login do Google foi fechada antes da conclusão.';
+    case 'auth/account-exists-with-different-credential':
+      return 'Já existe uma conta cadastrada com este e-mail usando outro método de login.';
     case 'auth/too-many-requests':
       return 'Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente.';
+    case 'OAUTH_NOT_CONFIGURED':
+      return 'Importe o arquivo JSON da credencial Google OAuth ("App para computador") abaixo antes de entrar com Google no desktop.';
+    case 'OAUTH_CANCELLED':
+      return 'O login com Google foi cancelado.';
+    case 'OAUTH_TIMEOUT':
+      return 'Tempo esgotado aguardando a confirmação no navegador. Tente novamente.';
+    case 'OAUTH_STATE_MISMATCH':
+    case 'OAUTH_NONCE_MISMATCH':
+      return 'Falha na verificação de segurança do retorno OAuth. Tente entrar novamente.';
+    case 'OAUTH_CLIENT_SECRET_MISSING':
+      return 'O Google exigiu o client_secret desta credencial. Importe o JSON completo do tipo "App para computador" no Google Cloud Console.';
+    case 'OAUTH_WRONG_CLIENT_TYPE':
+      return 'Use uma credencial OAuth do tipo "App para computador" (Desktop app), não "Aplicativo da Web".';
     default:
-      return err?.message || 'Não foi possível concluir a autenticação.';
+      return rawMessage || 'Não foi possível concluir a autenticação.';
   }
 }
