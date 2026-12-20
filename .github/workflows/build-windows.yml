@@ -25,7 +25,22 @@ jobs:
           node-version: 22
 
       - name: Install project dependencies from package-lock.json
-        run: npm ci --no-audit --no-fund
+        run: npm ci --include=optional --no-audit --no-fund
+
+      - name: Verify Windows x64 native bindings are installed
+        shell: pwsh
+        run: |
+          $requiredBindings = @(
+            "node_modules/@rolldown/binding-win32-x64-msvc",
+            "node_modules/@tailwindcss/oxide-win32-x64-msvc",
+            "node_modules/lightningcss-win32-x64-msvc",
+            "node_modules/@esbuild/win32-x64"
+          )
+          foreach ($binding in $requiredBindings) {
+            if (-not (Test-Path $binding)) {
+              throw "Missing required Windows x64 native binding: $binding"
+            }
+          }
 
       - name: Install Electron and electron-builder for packaging
         run: npm install --no-save electron electron-builder
