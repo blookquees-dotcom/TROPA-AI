@@ -24,14 +24,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install project dependencies (using lockfile when present)
-        shell: pwsh
-        run: |
-          if (Test-Path "package-lock.json") {
-            npm ci --no-audit --no-fund
-          } else {
-            npm install --no-audit --no-fund
-          }
+      - name: Install project dependencies from package-lock.json
+        run: npm ci --no-audit --no-fund
 
       - name: Install Electron and electron-builder for packaging
         run: npm install --no-save electron electron-builder
