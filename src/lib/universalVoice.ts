@@ -27,7 +27,7 @@ async function pickSystemVoice(lang: string): Promise<SpeechSynthesisVoice | nul
         resolve();
       };
       window.speechSynthesis.addEventListener('voiceschanged', done);
-      window.setTimeout(done, 450);
+      window.setTimeout(done, 200);
     });
     voices = window.speechSynthesis.getVoices();
   }
@@ -340,7 +340,7 @@ class UniversalVoiceEngine {
         if (cancelled || closed) return;
         const clean = sentence.replace(/[`*_#]/g, '').trim().slice(0, 600);
         if (!clean) return;
-        const shouldPrefetch = queue.length < 2 && !anyProviderError;
+        const shouldPrefetch = queue.length < 3 && !anyProviderError;
         queue.push({
           text: clean,
           blobPromise: shouldPrefetch

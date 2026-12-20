@@ -97,8 +97,17 @@ export function looksLikeUnifiedActionIntent(text: string): boolean {
   const norm = String(text || '')
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-  return /\b(abra|abrir|abre|feche|fechar|fecha|toque|tocar|toca|reproduza|reproduzir|coloca|coloque|youtube|musica|video|pesquise|pesquisar|procure|procurar|busque|buscar|execute|executar|rode|rodar|powershell|terminal|cmd|blender|vscode|chrome|edge|notepad|bloco de notas|calculadora|explorer|organize|organizar|mover|crie|criar|cria|gere|gerar|edite|editar|altere|alterar|apague|apagar|delete|deletar|exclua|excluir|compacte|compactar|zip|extraia|extrair|descompacte|projeto|script|codigo|programa|site|app|janela|janelas|analise|analisar|resuma|resumir|open|close|play|launch|search|create|build|zip|extract|delete|edit|analyze|run|window|windows)\b/.test(
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+
+  // Questions asking for explanations/memory should stay on the ultra-fast streaming chat path
+  if (/^(o que|qual|quais|quem|quando|onde|por que|como|voce lembra|lembra|me explica|explique)\b/.test(norm)) {
+    if (!/\b(youtube|pasta|arquivo|zip|janela|janelas|powershell|cmd|terminal|notepad|chrome|edge|blender|vscode|calculadora)\b/.test(norm)) {
+      return false;
+    }
+  }
+
+  return /\b(abra|abrir|abre|feche|fechar|fecha|toque|tocar|toca|reproduza|reproduzir|coloca|coloque|youtube|musica|pesquise no|pesquisa no|procure no|procura no|busque no|busca no|execute|executar|rode|rodar|powershell|terminal|cmd|blender|vscode|chrome|edge|notepad|bloco de notas|calculadora|explorer|organize|organizar|organiza|mover arquivo|crie uma pasta|cria uma pasta|criar pasta|crie um arquivo|cria um arquivo|criar arquivo|crie um projeto|cria um projeto|criar projeto|compacte|compactar|compacta|extraia|extrair|extrai|descompacte|descompacta|gerar zip|gera zip|criar zip|cria zip|liste os arquivos|lista os arquivos|listar arquivos|apague o arquivo|apaga o arquivo|exclua o arquivo|exclui o arquivo|delete o arquivo|deleta o arquivo|open |close |play |launch |search youtube|create folder|create file|create project|create zip|extract zip|list windows|focus window)\b/.test(
     norm
   );
 }
@@ -119,7 +128,7 @@ export async function runUnifiedAgentRequest(
     body: JSON.stringify({
       message: ctx.message,
       attachedPaths: ctx.attachedPaths || [],
-      history: ctx.history.slice(-10),
+      history: ctx.history.slice(-16),
       aiProvider: ctx.settings.selectedAiProvider,
       aiModel: ctx.settings.selectedAiModel,
       thinkingLevel: ctx.settings.thinkingLevel,

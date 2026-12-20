@@ -704,7 +704,7 @@ async function createApp() {
           store: false,
         });
         res.json({
-          reply: redactSecrets((interaction.output_text || '').trim() || 'Senhor, o que posso fazer por você?'),
+          reply: redactSecrets((interaction.output_text || '').trim()),
           provider: 'google',
           modelUsed: aiModel,
         });
@@ -766,7 +766,7 @@ async function createApp() {
     const historyItems: Array<{ role: 'user' | 'assistant'; text: string }> = Array.isArray(
       req.body?.history
     )
-      ? req.body.history.slice(-8)
+      ? req.body.history.slice(-16)
       : [];
     const language = req.body?.language === 'en-US' ? 'en-US' : 'pt-BR';
 
@@ -782,13 +782,28 @@ async function createApp() {
       }
     };
 
+    // IMPORTANT: In Node.js 18-22 + Express, req.on('close') fires as soon as
+    // express.json() finishes reading the POST body — NOT when the client disconnects!
+    // Listen to res.on('close') checking !res.writableEnded so the stream is never aborted prematurely.
     const clientAbort = new AbortController();
-    req.on('close', () => clientAbort.abort());
+    res.on('close', () => {
+      if (!res.writableEnded) clientAbort.abort();
+    });
 
     const systemInstruction =
       language === 'en-US'
-        ? 'You are TROPA, an ultra-responsive personal voice assistant on Windows 11. Reply naturally in 1-3 concise spoken sentences without markdown, asterisks, or bullet symbols.'
-        : 'Você é TROPA, assistente pessoal inteligente e rápido inspirado no Jarvis para Windows 11. Responda em português do Brasil em 1 a 3 frases curtas e diretas, prontas para leitura imediata por voz, sem markdown, asteriscos ou listas.';
+        ? [
+            'You are TROPA, a fast, natural, attentive personal voice assistant in a live phone call.',
+            'Remember everything the user said earlier in the conversation history and answer directly with context.',
+            'NEVER repeat the greeting "How can I help you?" after the conversation has started.',
+            'Reply in 1 to 2 short, direct spoken sentences with no markdown, asterisks, or bullet points.',
+          ].join(' ')
+        : [
+            'Você é TROPA, assistente pessoal de voz inteligente em uma ligação ao vivo.',
+            'Lembre-se de tudo que o usuário já disse no histórico da conversa e responda diretamente ao assunto atual usando esse contexto.',
+            'NUNCA repita a saudação "Senhor, o que posso fazer por você?" depois que a conversa já começou.',
+            'Responda em português do Brasil em 1 a 2 frases curtas, naturais e diretas para leitura rápida em voz alta, sem markdown, asteriscos ou listas.',
+          ].join(' ');
 
     try {
       let fullReply = '';
@@ -796,9 +811,10 @@ async function createApp() {
       if (aiProvider === 'google') {
         const ai = getGeminiClient();
         const priorContext = historyItems
+          .filter((h) => h && typeof h.text === 'string' && h.text.trim())
           .map(
             (h) =>
-              `${h.role === 'user' ? 'Usuário' : 'TROPA'}: ${redactSecrets(String(h.text || '').slice(0, 300))}`
+              `${h.role === 'user' ? 'Usuário' : 'TROPA'}: ${redactSecrets(h.text.trim().slice(0, 800))}`
           )
           .join('\n');
         const targetModel = aiModel.startsWith('gemini') ? aiModel : DEFAULT_GEMINI_MODEL;
@@ -809,7 +825,9 @@ async function createApp() {
 
         const stream = await ai.interactions.create({
           model: targetModel,
-          input: priorContext ? `Contexto:\n${priorContext}\n\nUsuário: ${message}` : message,
+          input: priorContext
+            ? `Histórico da conversa (use para lembrar o que o usuário já disse):\n${priorContext}\n\nNova fala do usuário:\n${message}`
+            : message,
           system_instruction: systemInstruction,
           generation_config: { thinking_level: thinkingLevel },
           stream: true,
@@ -826,14 +844,41 @@ async function createApp() {
             const safeChunk = redactSecrets(event.delta.text);
             fullReply += safeChunk;
             writeEvent({ type: 'delta', text: safeChunk });
+          } else if (
+            event.event_type === 'interaction.completed' &&
+            !fullReply &&
+            Array.isArray(event.interaction?.steps)
+          ) {
+            const fallbackParts: string[] = [];
+            for (const step of event.interaction.steps) {
+              if (step?.type === 'model_output' && Array.isArray(step.content)) {
+                for (const part of step.content) {
+                  if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+                    fallbackParts.push(part.text);
+                  }
+                }
+              }
+            }
+            const joined = fallbackParts.join('').trim();
+            if (joined) {
+              const safeText = redactSecrets(joined);
+              fullReply = safeText;
+              writeEvent({ type: 'delta', text: safeText });
+            }
+          } else if (event.event_type === 'error') {
+            const errMsg = redactSecrets(String((event as any)?.error?.message || 'Erro no streaming de IA.'));
+            writeEvent({ type: 'error', code: 'STREAM_ERROR', error: errMsg });
+            return;
           }
         }
       } else {
         const messages = [
-          ...historyItems.map((h) => ({
-            role: (h.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
-            content: redactSecrets(String(h.text || '').slice(0, 600)),
-          })),
+          ...historyItems
+            .filter((h) => h && typeof h.text === 'string' && h.text.trim())
+            .map((h) => ({
+              role: (h.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+              content: redactSecrets(h.text.trim().slice(0, 800)),
+            })),
           { role: 'user' as const, content: message },
         ];
         fullReply = await streamExternalChatCompletion(
@@ -851,9 +896,18 @@ async function createApp() {
       }
 
       if (!clientAbort.signal.aborted) {
+        const cleaned = redactSecrets(fullReply.trim());
+        if (!cleaned) {
+          writeEvent({
+            type: 'error',
+            code: 'EMPTY_REPLY',
+            error: `O modelo ${aiModel} não retornou resposta. Tente novamente ou troque o modelo em Configurações.`,
+          });
+          return;
+        }
         writeEvent({
           type: 'done',
-          reply: redactSecrets(fullReply.trim() || 'Senhor, o que posso fazer por você?'),
+          reply: cleaned,
           provider: aiProvider,
           modelUsed: aiModel,
         });
@@ -1503,8 +1557,8 @@ async function createApp() {
       );
 
       res.json({
-        assistantMessage: assistantMessage || 'Senhor, o que posso fazer por você?',
-        spokenSummary,
+        assistantMessage: assistantMessage || spokenSummary || 'Não recebi uma resposta do modelo. Tente novamente.',
+        spokenSummary: spokenSummary || assistantMessage || 'Não recebi uma resposta do modelo.',
         mode: actions.length > 0 || parsed?.mode === 'task' ? 'task' : 'chat',
         actions,
         modelUsed: aiModel,

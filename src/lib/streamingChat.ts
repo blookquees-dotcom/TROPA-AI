@@ -27,16 +27,23 @@ export function extractReadySentences(buffer: string, flushAll = false): {
   let remaining = buffer;
 
   while (true) {
-    // Prefer natural sentence boundaries (. ! ? \n) or longer comma/semicolon clauses (> 48 chars)
+    // Prefer natural sentence boundaries (. ! ? \n) or short clauses so TTS starts speaking fast
     const match = remaining.match(/^([\s\S]*?(?:[.!?\n]+(?=\s|$)|[;:](?=\s)))/);
-    if (match && match[1].trim().length >= 8) {
+    if (match && match[1].trim().length >= 5) {
       sentences.push(match[1].trim());
       remaining = remaining.slice(match[1].length);
       continue;
     }
-    if (remaining.length >= 120) {
-      const softBreak = remaining.lastIndexOf(',', 110);
-      const cutAt = softBreak > 36 ? softBreak + 1 : remaining.lastIndexOf(' ', 110);
+    if (remaining.length >= 52) {
+      const softBreak = remaining.lastIndexOf(',', 84);
+      if (softBreak >= 22) {
+        sentences.push(remaining.slice(0, softBreak + 1).trim());
+        remaining = remaining.slice(softBreak + 1);
+        continue;
+      }
+    }
+    if (remaining.length >= 90) {
+      const cutAt = remaining.lastIndexOf(' ', 84);
       if (cutAt > 20) {
         sentences.push(remaining.slice(0, cutAt).trim());
         remaining = remaining.slice(cutAt);
@@ -138,7 +145,10 @@ export async function streamAgentChat(
     callbacks.onSentence?.(s);
   }
 
-  const finalReply = fullReply.trim() || 'Senhor, o que posso fazer por você?';
+  const finalReply = fullReply.trim();
+  if (!finalReply) {
+    throw new Error('A IA não retornou resposta. Verifique sua conexão ou troque o modelo em Configurações.');
+  }
   callbacks.onDone?.(finalReply);
   return finalReply;
 }

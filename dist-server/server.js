@@ -83539,7 +83539,7 @@ Usu\xE1rio: ${message}` : message,
           store: false
         });
         res.json({
-          reply: redactSecrets((interaction.output_text || "").trim() || "Senhor, o que posso fazer por voc\xEA?"),
+          reply: redactSecrets((interaction.output_text || "").trim()),
           provider: "google",
           modelUsed: aiModel
         });
@@ -83589,7 +83589,7 @@ Usu\xE1rio: ${message}` : message,
     const aiModel = check.model;
     const historyItems = Array.isArray(
       req.body?.history
-    ) ? req.body.history.slice(-8) : [];
+    ) ? req.body.history.slice(-16) : [];
     const language = req.body?.language === "en-US" ? "en-US" : "pt-BR";
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -83604,23 +83604,36 @@ Usu\xE1rio: ${message}` : message,
       }
     };
     const clientAbort = new AbortController();
-    req.on("close", () => clientAbort.abort());
-    const systemInstruction = language === "en-US" ? "You are TROPA, an ultra-responsive personal voice assistant on Windows 11. Reply naturally in 1-3 concise spoken sentences without markdown, asterisks, or bullet symbols." : "Voc\xEA \xE9 TROPA, assistente pessoal inteligente e r\xE1pido inspirado no Jarvis para Windows 11. Responda em portugu\xEAs do Brasil em 1 a 3 frases curtas e diretas, prontas para leitura imediata por voz, sem markdown, asteriscos ou listas.";
+    res.on("close", () => {
+      if (!res.writableEnded) clientAbort.abort();
+    });
+    const systemInstruction = language === "en-US" ? [
+      "You are TROPA, a fast, natural, attentive personal voice assistant in a live phone call.",
+      "Remember everything the user said earlier in the conversation history and answer directly with context.",
+      'NEVER repeat the greeting "How can I help you?" after the conversation has started.',
+      "Reply in 1 to 2 short, direct spoken sentences with no markdown, asterisks, or bullet points."
+    ].join(" ") : [
+      "Voc\xEA \xE9 TROPA, assistente pessoal de voz inteligente em uma liga\xE7\xE3o ao vivo.",
+      "Lembre-se de tudo que o usu\xE1rio j\xE1 disse no hist\xF3rico da conversa e responda diretamente ao assunto atual usando esse contexto.",
+      'NUNCA repita a sauda\xE7\xE3o "Senhor, o que posso fazer por voc\xEA?" depois que a conversa j\xE1 come\xE7ou.',
+      "Responda em portugu\xEAs do Brasil em 1 a 2 frases curtas, naturais e diretas para leitura r\xE1pida em voz alta, sem markdown, asteriscos ou listas."
+    ].join(" ");
     try {
       let fullReply = "";
       if (aiProvider === "google") {
         const ai = getGeminiClient();
-        const priorContext = historyItems.map(
-          (h2) => `${h2.role === "user" ? "Usu\xE1rio" : "TROPA"}: ${redactSecrets(String(h2.text || "").slice(0, 300))}`
+        const priorContext = historyItems.filter((h2) => h2 && typeof h2.text === "string" && h2.text.trim()).map(
+          (h2) => `${h2.role === "user" ? "Usu\xE1rio" : "TROPA"}: ${redactSecrets(h2.text.trim().slice(0, 800))}`
         ).join("\n");
         const targetModel = aiModel.startsWith("gemini") ? aiModel : DEFAULT_GEMINI_MODEL;
         const thinkingLevel = targetModel === "gemini-helium" || targetModel === "gemini-3.5-flash-lite" ? "minimal" : "low";
         const stream = await ai.interactions.create({
           model: targetModel,
-          input: priorContext ? `Contexto:
+          input: priorContext ? `Hist\xF3rico da conversa (use para lembrar o que o usu\xE1rio j\xE1 disse):
 ${priorContext}
 
-Usu\xE1rio: ${message}` : message,
+Nova fala do usu\xE1rio:
+${message}` : message,
           system_instruction: systemInstruction,
           generation_config: { thinking_level: thinkingLevel },
           stream: true,
@@ -83632,13 +83645,34 @@ Usu\xE1rio: ${message}` : message,
             const safeChunk = redactSecrets(event.delta.text);
             fullReply += safeChunk;
             writeEvent({ type: "delta", text: safeChunk });
+          } else if (event.event_type === "interaction.completed" && !fullReply && Array.isArray(event.interaction?.steps)) {
+            const fallbackParts = [];
+            for (const step of event.interaction.steps) {
+              if (step?.type === "model_output" && Array.isArray(step.content)) {
+                for (const part of step.content) {
+                  if (part?.type === "text" && typeof part.text === "string" && part.text.trim()) {
+                    fallbackParts.push(part.text);
+                  }
+                }
+              }
+            }
+            const joined = fallbackParts.join("").trim();
+            if (joined) {
+              const safeText = redactSecrets(joined);
+              fullReply = safeText;
+              writeEvent({ type: "delta", text: safeText });
+            }
+          } else if (event.event_type === "error") {
+            const errMsg = redactSecrets(String(event?.error?.message || "Erro no streaming de IA."));
+            writeEvent({ type: "error", code: "STREAM_ERROR", error: errMsg });
+            return;
           }
         }
       } else {
         const messages = [
-          ...historyItems.map((h2) => ({
+          ...historyItems.filter((h2) => h2 && typeof h2.text === "string" && h2.text.trim()).map((h2) => ({
             role: h2.role === "assistant" ? "assistant" : "user",
-            content: redactSecrets(String(h2.text || "").slice(0, 600))
+            content: redactSecrets(h2.text.trim().slice(0, 800))
           })),
           { role: "user", content: message }
         ];
@@ -83656,9 +83690,18 @@ Usu\xE1rio: ${message}` : message,
         );
       }
       if (!clientAbort.signal.aborted) {
+        const cleaned = redactSecrets(fullReply.trim());
+        if (!cleaned) {
+          writeEvent({
+            type: "error",
+            code: "EMPTY_REPLY",
+            error: `O modelo ${aiModel} n\xE3o retornou resposta. Tente novamente ou troque o modelo em Configura\xE7\xF5es.`
+          });
+          return;
+        }
         writeEvent({
           type: "done",
-          reply: redactSecrets(fullReply.trim() || "Senhor, o que posso fazer por voc\xEA?"),
+          reply: cleaned,
           provider: aiProvider,
           modelUsed: aiModel
         });
@@ -84214,8 +84257,8 @@ ${message || "Analise os arquivos anexados."}`
         String(parsed?.spokenSummary || assistantMessage.replace(/```[\s\S]*?```/g, " ").slice(0, 220)).trim()
       );
       res.json({
-        assistantMessage: assistantMessage || "Senhor, o que posso fazer por voc\xEA?",
-        spokenSummary,
+        assistantMessage: assistantMessage || spokenSummary || "N\xE3o recebi uma resposta do modelo. Tente novamente.",
+        spokenSummary: spokenSummary || assistantMessage || "N\xE3o recebi uma resposta do modelo.",
         mode: actions.length > 0 || parsed?.mode === "task" ? "task" : "chat",
         actions,
         modelUsed: aiModel,

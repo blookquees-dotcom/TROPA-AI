@@ -138,7 +138,8 @@ export function LiveCallFloatingPanel({
 
     const controller = new AbortController();
     abortRef.current = controller;
-    historyRef.current = [...historyRef.current.slice(-6), { role: 'user', text }];
+    const priorHistory = historyRef.current.slice(-14);
+    historyRef.current = [...priorHistory, { role: 'user', text }];
 
     try {
       const res = await fetch('/api/agent/chat', {
@@ -148,19 +149,25 @@ export function LiveCallFloatingPanel({
           message: text,
           aiProvider: settings.selectedAiProvider,
           aiModel: settings.selectedAiModel,
-          history: historyRef.current,
+          history: priorHistory,
           language: settings.language,
         }),
         signal: controller.signal,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error('Falha');
-      const reply = String(data.reply || 'Senhor, o que posso fazer por você?');
-      historyRef.current = [...historyRef.current.slice(-8), { role: 'assistant', text: reply }];
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(String(data?.error || 'Falha ao consultar a IA.'));
+      const reply = String(data.reply || '').trim();
+      if (!reply) throw new Error('A IA retornou uma resposta vazia.');
+      historyRef.current = [...historyRef.current.slice(-15), { role: 'assistant', text: reply }];
       await speakReply(reply);
-    } catch {
-      if (activeRef.current && !manualMuteRef.current) await beginListenRef.current();
-      else setPhase('idle');
+    } catch (err) {
+      if (activeRef.current && !manualMuteRef.current && !(err instanceof DOMException && err.name === 'AbortError')) {
+        await speakReply('Não consegui gerar a resposta agora. Verifique a chave de API e tente novamente.');
+      } else if (activeRef.current && !manualMuteRef.current) {
+        await beginListenRef.current();
+      } else {
+        setPhase('idle');
+      }
     }
   }, [settings.language, settings.selectedAiModel, settings.selectedAiProvider, speakReply]);
 

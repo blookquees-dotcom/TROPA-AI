@@ -29,7 +29,14 @@ import type {
   WorkspaceFileInfo,
   YouTubeSearchResult,
 } from '../types';
-import { startVoiceRecognition, type SpeechHandle } from '../lib/speech';
+import {
+  isElectronRuntime,
+  isSpeechRecognitionSupported,
+  shouldUseRecorderFallback,
+  startRecorderDictation,
+  startVoiceRecognition,
+  type SpeechHandle,
+} from '../lib/speech';
 import { universalVoice } from '../lib/universalVoice';
 import { FormattedMessage } from './FormattedMessage';
 
@@ -111,6 +118,7 @@ export function ChatView({
   const [uploading, setUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<
     Array<{ name: string; relativePath: string; size: number }>
   >([]);
@@ -124,8 +132,17 @@ export function ChatView({
   } | null>(null);
 
   const speechRef = useRef<SpeechHandle | null>(null);
+  const inputBaseRef = useRef<string>('');
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      speechRef.current?.cancel?.();
+      speechRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -357,7 +374,7 @@ export function ChatView({
       const assistantMsg: SimpleChatMessage = {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        text: result.assistantMessage || 'Senhor, o que posso fazer por você?',
+        text: result.assistantMessage || 'Concluído.',
         createdAt: new Date().toISOString(),
         steps: result.steps.length > 0 ? result.steps : undefined,
         artifacts: result.artifacts.length > 0 ? result.artifacts : undefined,
@@ -413,28 +430,79 @@ export function ChatView({
     void sendMessage(input);
   };
 
+  const mergeTranscript = (base: string, spoken: string) => {
+    const cleanBase = base.trim();
+    const cleanSpoken = spoken.trim();
+    if (!cleanSpoken) return cleanBase;
+    return cleanBase ? `${cleanBase} ${cleanSpoken}` : cleanSpoken;
+  };
+
+  const startFallbackRecorder = async () => {
+    const handle = await startRecorderDictation({
+      deviceId: settings.selectedMicDeviceId || undefined,
+      language: settings.language || 'pt-BR',
+      onStart: () => {
+        setFriendlyError(null);
+        setTranscribing(false);
+        setListening(true);
+      },
+      onTranscribing: () => {
+        setListening(false);
+        setTranscribing(true);
+      },
+      onTranscript: (text) => {
+        setInput(mergeTranscript(inputBaseRef.current, text));
+        textareaRef.current?.focus();
+      },
+      onEnd: () => {
+        setListening(false);
+        setTranscribing(false);
+        speechRef.current = null;
+      },
+      onError: (msg, opts) => {
+        setFriendlyError({ message: msg, needsSettings: opts?.needsSettings });
+        setListening(false);
+        setTranscribing(false);
+        speechRef.current = null;
+      },
+    });
+    if (handle) {
+      speechRef.current = handle;
+    }
+  };
+
   const handleToggleMic = () => {
+    if (transcribing) return;
     if (listening) {
       speechRef.current?.stop();
-      speechRef.current = null;
-      setListening(false);
       return;
     }
 
-    let finalSpoken = '';
+    setFriendlyError(null);
+    inputBaseRef.current = input;
+
+    // Electron lacks Google's proprietary Web Speech API endpoint, so go straight to MediaRecorder -> /api/voice/transcribe.
+    if (isElectronRuntime() || !isSpeechRecognitionSupported()) {
+      void startFallbackRecorder();
+      return;
+    }
+
     const handle = startVoiceRecognition({
-      onTranscript: (text, isFinal) => {
-        setInput(text);
-        if (isFinal) finalSpoken = text;
+      language: settings.language || 'pt-BR',
+      onTranscript: (text) => {
+        setInput(mergeTranscript(inputBaseRef.current, text));
       },
       onEnd: () => {
         setListening(false);
         speechRef.current = null;
-        if (finalSpoken.trim()) {
-          void sendMessage(finalSpoken);
-        }
+        textareaRef.current?.focus();
       },
-      onError: (msg) => {
+      onError: (msg, code) => {
+        speechRef.current = null;
+        if (shouldUseRecorderFallback(code)) {
+          void startFallbackRecorder();
+          return;
+        }
         setFriendlyError({ message: msg });
         setListening(false);
       },
@@ -966,19 +1034,39 @@ export function ChatView({
 
           <button
             type="button"
+            disabled={transcribing}
             onClick={handleToggleMic}
-            className={`p-2.5 rounded-xl transition-colors shrink-0 ${
+            className={`p-2.5 rounded-xl transition-colors shrink-0 disabled:opacity-60 ${
               listening
-                ? 'bg-red-600 text-white'
+                ? 'bg-red-600 text-white animate-pulse'
                 : 'text-zinc-400 hover:text-white hover:bg-zinc-800/80'
             }`}
-            aria-label={listening ? 'Parar gravação' : 'Falar'}
-            title={listening ? 'Parar gravação' : 'Falar'}
+            aria-label={
+              transcribing
+                ? 'Transcrevendo áudio...'
+                : listening
+                  ? 'Parar e transcrever'
+                  : 'Falar para virar texto'
+            }
+            title={
+              transcribing
+                ? 'Transcrevendo áudio...'
+                : listening
+                  ? 'Parar e transcrever'
+                  : 'Falar para virar texto'
+            }
           >
-            {listening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+            {transcribing ? (
+              <Loader2 className="w-5 h-5 animate-spin text-red-400" />
+            ) : listening ? (
+              <MicOff className="w-5 h-5" />
+            ) : (
+              <Mic className="w-5 h-5" />
+            )}
           </button>
 
           <textarea
+            ref={textareaRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -988,7 +1076,13 @@ export function ChatView({
               }
             }}
             rows={1}
-            placeholder="Converse ou peça uma tarefa (arquivos, ZIP, YouTube, código, apps)..."
+            placeholder={
+              listening
+                ? 'Gravando... clique no microfone para parar e transcrever.'
+                : transcribing
+                  ? 'Transcrevendo sua fala...'
+                  : 'Converse ou peça uma tarefa (arquivos, ZIP, YouTube, código, apps)...'
+            }
             className="flex-1 bg-transparent resize-none text-sm text-white placeholder:text-zinc-500 py-2.5 px-1 focus:outline-none max-h-36"
           />
 

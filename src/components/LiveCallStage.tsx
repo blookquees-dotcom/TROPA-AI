@@ -27,7 +27,46 @@ interface LiveCallStageProps {
     reason: string,
     detail?: string
   ) => Promise<PermissionResolution>;
-  onExecuteVoiceTask?: (instruction: string) => Promise<string | null>;
+  onExecuteVoiceTask?: (
+    instruction: string,
+    callHistory: Array<{ role: 'user' | 'assistant'; text: string }>
+  ) => Promise<string | null>;
+}
+
+const SHARED_CHAT_STORAGE_KEY = 'tropa_ai_chat_history_v2';
+
+function loadSharedHistory(): Array<{ role: 'user' | 'assistant'; text: string }> {
+  try {
+    const raw = window.localStorage.getItem(SHARED_CHAT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim())
+      .slice(-16)
+      .map((m) => ({ role: m.role as 'user' | 'assistant', text: String(m.text).trim() }));
+  } catch {
+    return [];
+  }
+}
+
+function appendSharedHistory(role: 'user' | 'assistant', text: string): void {
+  const clean = text.trim();
+  if (!clean) return;
+  try {
+    const raw = window.localStorage.getItem(SHARED_CHAT_STORAGE_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    const safeList = Array.isArray(list) ? list : [];
+    safeList.push({
+      id: `${role[0]}-live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role,
+      text: clean,
+      createdAt: new Date().toISOString(),
+    });
+    window.localStorage.setItem(SHARED_CHAT_STORAGE_KEY, JSON.stringify(safeList.slice(-60)));
+  } catch {
+    // Ignore quota errors
+  }
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -265,18 +304,21 @@ export function LiveCallStage({
       audioFrameRef.current = ZERO_FRAME;
 
       const s = settingsRef.current;
-      const nextHistory = [...historyRef.current.slice(-8), { role: 'user' as const, text: clean }];
+      const priorHistory = historyRef.current.slice(-16);
+      const nextHistory = [...priorHistory, { role: 'user' as const, text: clean }].slice(-16);
       historyRef.current = nextHistory;
+      appendSharedHistory('user', clean);
 
       if (onExecuteVoiceTask && looksLikeUnifiedActionIntent(clean)) {
         try {
-          const summary = await onExecuteVoiceTask(clean);
+          const summary = await onExecuteVoiceTask(clean, priorHistory);
           submittingRef.current = false;
           if (summary && activeCallRef.current) {
             historyRef.current = [
-              ...historyRef.current.slice(-10),
+              ...historyRef.current.slice(-15),
               { role: 'assistant', text: summary },
             ];
+            appendSharedHistory('assistant', summary);
             await speakStaticAndResume(summary);
             return;
           }
@@ -332,7 +374,7 @@ export function LiveCallStage({
             message: clean,
             aiProvider: s.selectedAiProvider,
             aiModel: s.selectedAiModel,
-            history: nextHistory,
+            history: priorHistory,
             language: s.language,
             signal: controller.signal,
           },
@@ -352,9 +394,10 @@ export function LiveCallStage({
         }
 
         historyRef.current = [
-          ...historyRef.current.slice(-10),
+          ...historyRef.current.slice(-15),
           { role: 'assistant', text: fullReply },
         ];
+        appendSharedHistory('assistant', fullReply);
         if (!enqueuedAny && fullReply.trim()) {
           isSpeakingRef.current = true;
           speechSession.enqueue(fullReply);
@@ -587,7 +630,7 @@ export function LiveCallStage({
         }
       },
       vad: {
-        endpointSilenceMs: 1050,
+        endpointSilenceMs: 620,
         onSpeechStart: () => {
           if (endpointDebounceRef.current !== null) {
             window.clearTimeout(endpointDebounceRef.current);
@@ -702,7 +745,7 @@ export function LiveCallStage({
         }
         endpointDebounceRef.current = window.setTimeout(() => {
           submitPendingTranscriptRef.current();
-        }, 780);
+        }, 450);
       }
     };
 
@@ -749,7 +792,7 @@ export function LiveCallStage({
         clearTimers();
         restartTimerRef.current = window.setTimeout(() => {
           startRecognitionLoop();
-        }, 160);
+        }, 80);
       }
     };
 
@@ -829,7 +872,6 @@ export function LiveCallStage({
     universalVoice.stop();
     stopMicCapture();
     audioFrameRef.current = ZERO_FRAME;
-    historyRef.current = [];
     setInCall(false);
     setPhase('idle');
     setMicState('muted_manual');
@@ -856,9 +898,12 @@ export function LiveCallStage({
     manualMuteRef.current = false;
     setInCall(true);
 
-    const greeting =
-      settingsRef.current.wakeWord.greetingText || 'Senhor, o que posso fazer por você?';
-    historyRef.current = [{ role: 'assistant', text: greeting }];
+    // Load shared persistent memory from Chat + previous Live Call turns
+    historyRef.current = loadSharedHistory();
+    const hasPriorContext = historyRef.current.length > 0;
+    const greeting = hasPriorContext
+      ? 'Estou ouvindo.'
+      : settingsRef.current.wakeWord.greetingText || 'Senhor, o que posso fazer por você?';
     await speakStaticAndResume(greeting);
   }, [onRequestPermission, speakStaticAndResume]);
 

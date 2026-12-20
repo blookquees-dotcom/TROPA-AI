@@ -653,14 +653,19 @@ export default function App() {
   );
 
   const executeVoiceTask = useCallback(
-    async (voiceInstruction: string): Promise<string | null> => {
+    async (
+      voiceInstruction: string,
+      callHistory?: Array<{ role: 'user' | 'assistant'; text: string }>
+    ): Promise<string | null> => {
+      const effectiveHistory =
+        Array.isArray(callHistory) && callHistory.length > 0 ? callHistory : history;
       const result = await handleRunUnifiedRequest({
         message: voiceInstruction,
         attachedPaths: [],
-        history,
+        history: effectiveHistory,
       });
       setHistory((prev) => [
-        ...prev.slice(-8),
+        ...prev.slice(-14),
         { role: 'user', text: voiceInstruction },
         { role: 'assistant', text: result.assistantMessage },
       ]);
