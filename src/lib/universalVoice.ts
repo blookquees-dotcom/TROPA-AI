@@ -54,6 +54,15 @@ class UniversalVoiceEngine {
   private decayTimer: number | null = null;
   private activeSessionCancel: (() => void) | null = null;
   private playing = false;
+  private playbackRate = 1;
+
+  setPlaybackRate(rate: number): void {
+    const safe = Number.isFinite(rate) ? Math.max(0.7, Math.min(1.5, rate)) : 1;
+    this.playbackRate = safe;
+    if (this.audioEl) {
+      this.audioEl.playbackRate = safe;
+    }
+  }
 
   isSpeaking(): boolean {
     return this.playing;
@@ -177,6 +186,7 @@ class UniversalVoiceEngine {
     }
 
     audio.src = objectUrl;
+    audio.playbackRate = this.playbackRate;
     try {
       await new Promise<void>((resolve, reject) => {
         audio.onplay = () => {
@@ -425,7 +435,7 @@ class UniversalVoiceEngine {
       const utterance = new SpeechSynthesisUtterance(clean);
       utterance.lang = selectedVoice?.lang || lang || 'pt-BR';
       if (selectedVoice) utterance.voice = selectedVoice;
-      utterance.rate = 1.03;
+      utterance.rate = Math.max(0.7, Math.min(1.6, this.playbackRate * 1.02));
 
       const emitDecay = (energy: number) => {
         if (!this.playing || isCancelled()) return;

@@ -1,6 +1,21 @@
-import type { AvatarPresetId, TropaPersistentSettings } from '../types';
+import type { AvatarPresetId, OrbColorPresetId, TropaPersistentSettings } from '../types';
 
 export const SETTINGS_STORAGE_KEY = 'tropa_ai_settings_v2';
+
+export const ORB_COLOR_PRESETS: Array<{
+  id: OrbColorPresetId;
+  label: string;
+  hex: string;
+}> = [
+  { id: 'red', label: 'Vermelho', hex: '#ef4444' },
+  { id: 'blue', label: 'Azul', hex: '#3b82f6' },
+  { id: 'purple', label: 'Roxo', hex: '#a855f7' },
+  { id: 'green', label: 'Verde', hex: '#22c55e' },
+  { id: 'cyan', label: 'Ciano', hex: '#06b6d4' },
+  { id: 'white', label: 'Branco', hex: '#f4f4f5' },
+  { id: 'amber', label: 'Âmbar', hex: '#f59e0b' },
+  { id: 'pink', label: 'Rosa', hex: '#ec4899' },
+];
 
 export const AVATAR_PRESETS: Array<{
   id: AvatarPresetId;
@@ -32,9 +47,12 @@ export const DEFAULT_TROPA_SETTINGS: TropaPersistentSettings = {
   selectedVoiceProvider: 'google',
   selectedVoiceId: 'Kore',
   selectedVoiceName: 'Kore',
+  voiceSpeed: 1,
   autoSpeakResponses: true,
   selectedAiProvider: 'google',
   selectedAiModel: 'gemini-helium',
+  liveCallAiProvider: 'google',
+  liveCallAiModel: 'gemini-3.5-flash-lite',
   selectedMicDeviceId: '',
   avatar: {
     presetId: 'futuristic',
@@ -43,6 +61,12 @@ export const DEFAULT_TROPA_SETTINGS: TropaPersistentSettings = {
     enableBlinking: true,
     enableLipSync: true,
     stayOnTop: true,
+  },
+  orb: {
+    presetId: 'red',
+    colorHex: '#ef4444',
+    glowIntensity: 1,
+    animationSpeed: 1,
   },
   wakeWord: {
     enabled: false,
@@ -64,7 +88,10 @@ export function loadTropaSettings(): TropaPersistentSettings {
     return {
       ...DEFAULT_TROPA_SETTINGS,
       ...parsed,
+      liveCallAiProvider: parsed?.liveCallAiProvider || parsed?.selectedAiProvider || DEFAULT_TROPA_SETTINGS.liveCallAiProvider,
+      liveCallAiModel: parsed?.liveCallAiModel || parsed?.selectedAiModel || DEFAULT_TROPA_SETTINGS.liveCallAiModel,
       avatar: { ...DEFAULT_TROPA_SETTINGS.avatar, ...(parsed?.avatar || {}) },
+      orb: { ...DEFAULT_TROPA_SETTINGS.orb, ...(parsed?.orb || {}) },
       wakeWord: { ...DEFAULT_TROPA_SETTINGS.wakeWord, ...(parsed?.wakeWord || {}) },
     };
   } catch {

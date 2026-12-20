@@ -14,6 +14,9 @@ export type ActionCategory =
   | 'processes'
   | 'vision'
   | 'blender_mcp'
+  | 'mcp'
+  | 'media'
+  | 'system_power'
   | 'gmail'
   | 'voice';
 
@@ -134,7 +137,7 @@ export type SettingsSection =
   | 'general';
 
 export type VoiceProviderId = 'elevenlabs' | 'cartesia' | 'google' | 'openai_tts';
-export type AiProviderId = 'google' | 'openai' | 'xai' | 'openrouter';
+export type AiProviderId = 'google' | 'openai' | 'groq' | 'xai' | 'openrouter';
 export type ProviderId = VoiceProviderId | AiProviderId;
 
 export interface ProviderStatusInfo {
@@ -227,15 +230,37 @@ export interface WakeWordSettings {
   greetingText: string;
 }
 
+export type OrbColorPresetId =
+  | 'red'
+  | 'blue'
+  | 'purple'
+  | 'green'
+  | 'cyan'
+  | 'white'
+  | 'amber'
+  | 'pink'
+  | 'custom';
+
+export interface OrbCustomSettings {
+  presetId: OrbColorPresetId;
+  colorHex: string;
+  glowIntensity: number;  // 0.4 .. 1.8
+  animationSpeed: number; // 0.4 .. 2.0
+}
+
 export interface TropaPersistentSettings {
   selectedVoiceProvider: VoiceProviderId;
   selectedVoiceId: string;
   selectedVoiceName: string;
+  voiceSpeed?: number;
   autoSpeakResponses: boolean;
   selectedAiProvider: AiProviderId;
   selectedAiModel: string;
+  liveCallAiProvider: AiProviderId;
+  liveCallAiModel: string;
   selectedMicDeviceId: string;
   avatar: AvatarSettings;
+  orb: OrbCustomSettings;
   wakeWord: WakeWordSettings;
   thinkingLevel: ThinkingDepth;
   autonomyMode: AutonomyMode;
@@ -292,6 +317,9 @@ export type UnifiedActionType =
   | 'edit_file'
   | 'read_file'
   | 'list_files'
+  | 'copy_file'
+  | 'move_file'
+  | 'rename_file'
   | 'delete_file'
   | 'create_zip'
   | 'extract_zip'
@@ -299,11 +327,18 @@ export type UnifiedActionType =
   | 'analyze_files'
   | 'youtube_search_play'
   | 'open_url'
+  | 'read_webpage'
   | 'web_search'
   | 'launch_app'
+  | 'close_app'
+  | 'media_control'
+  | 'system_power'
   | 'list_windows'
   | 'focus_window'
+  | 'list_tabs'
+  | 'switch_tab'
   | 'run_command'
+  | 'mcp_call_tool'
   | 'bridge_step';
 
 export interface UnifiedActionItem {
@@ -369,4 +404,56 @@ export interface DesktopCommandResult {
   stderr: string;
   error?: string;
   aborted?: boolean;
+}
+
+export interface BrowserTabInfo {
+  id: string;
+  title: string;
+  url: string;
+  active: boolean;
+  updatedAt: string;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description: string;
+  inputSchema?: Record<string, any>;
+  approved: boolean;
+}
+
+export interface McpConnectionSummary {
+  id: string;
+  name: string;
+  transport: 'stdio' | 'http';
+  command?: string;
+  args?: string[];
+  url?: string;
+  hasSecrets: boolean;
+  connected: boolean;
+  status: 'disconnected' | 'connected' | 'error';
+  lastError?: string;
+  lastTestedAt?: string;
+  tools: McpToolInfo[];
+  rawConfigPreview: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PrivateCallEntry {
+  id: string;
+  startedAt: string;
+  endedAt?: string;
+  summary: string;
+  messages: Array<{
+    role: 'user' | 'assistant';
+    text: string;
+    timestamp: string;
+  }>;
+}
+
+export interface PrivateCallStatus {
+  configured: boolean;
+  unlocked: boolean;
+  retentionDays: number;
+  count: number;
 }

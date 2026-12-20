@@ -218,7 +218,7 @@ export function looksLikePcActionIntent(text: string): boolean {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
-  return /\b(abra|abrir|feche|fechar|pesquise no|procure no|execute|powershell|blender|organize|mover arquivo|criar arquivo|crie uma pasta|configuracoes do windows|open |close |launch |search youtube|play video|create folder)\b/.test(
+  return /\b(abra|abrir|feche|fechar|pesquise no|procure no|execute|powershell|organize|mover arquivo|criar arquivo|crie uma pasta|configuracoes do windows|open |close |launch |search youtube|play video|create folder)\b/.test(
     norm
   );
 }

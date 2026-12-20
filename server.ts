@@ -25,6 +25,7 @@ import {
   verifyProvider,
 } from './server/providers.ts';
 import {
+  copyWorkspaceEntry,
   createFolder,
   createProjectScaffold,
   createZipArchive,
@@ -33,12 +34,38 @@ import {
   extractZipSafe,
   listWorkspaceFilesRecursive,
   moveWorkspaceEntry,
+  moveWorkspaceEntrySafe,
   readWorkspaceFileForContext,
+  renameWorkspaceEntry,
   resolveSafePath,
   saveUploadedFile,
   writeWorkspaceFile,
 } from './server/workspace.ts';
 import { searchYouTube } from './server/youtube.ts';
+import { readPublicWebPage } from './server/webReader.ts';
+import {
+  callAuthorizedMcpTool,
+  connectMcpConnection,
+  deleteMcpConnection,
+  disconnectAllMcp,
+  disconnectMcpConnection,
+  getAuthorizedMcpToolsForAgent,
+  listMcpConnections,
+  saveMcpConnection,
+  setMcpToolApproval,
+} from './server/mcpManager.ts';
+import {
+  clearAllPrivateHistory,
+  deletePrivateHistoryEntry,
+  getPrivateHistoryStatus,
+  listPrivateHistoryEntries,
+  lockPrivateHistory,
+  recordPrivateCallMessage,
+  saveFullPrivateCallEntry,
+  setupPrivateHistoryPasskey,
+  unlockPrivateHistory,
+  updatePrivateHistoryRetention,
+} from './server/privateHistory.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -52,12 +79,13 @@ const ALLOWED_PROVIDERS = new Set<ProviderId>([
   'google',
   'openai_tts',
   'openai',
+  'groq',
   'xai',
   'openrouter',
 ]);
 
 const ALLOWED_VOICE_PROVIDERS = new Set(['elevenlabs', 'cartesia', 'google', 'openai_tts']);
-const ALLOWED_AI_PROVIDERS = new Set(['google', 'openai', 'xai', 'openrouter']);
+const ALLOWED_AI_PROVIDERS = new Set(['google', 'openai', 'groq', 'xai', 'openrouter']);
 const ALLOWED_THINKING = new Set(['low', 'medium', 'high']);
 
 function getGeminiClient(): GoogleGenAI {
@@ -236,7 +264,7 @@ function formatProviderError(
 }
 
 function validateAiRequestConfig(
-  aiProvider: 'google' | 'openai' | 'xai' | 'openrouter',
+  aiProvider: 'google' | 'openai' | 'groq' | 'xai' | 'openrouter',
   aiModel: string
 ): { ok: true; model: string } | { ok: false; status: number; code: string; error: string } {
   const label = PROVIDER_DISPLAY_NAMES[aiProvider];
@@ -421,6 +449,9 @@ function sanitizeUnifiedAction(raw: any, index: number) {
     'edit_file',
     'read_file',
     'list_files',
+    'copy_file',
+    'move_file',
+    'rename_file',
     'delete_file',
     'create_zip',
     'extract_zip',
@@ -428,11 +459,18 @@ function sanitizeUnifiedAction(raw: any, index: number) {
     'analyze_files',
     'youtube_search_play',
     'open_url',
+    'read_webpage',
     'web_search',
     'launch_app',
+    'close_app',
+    'media_control',
+    'system_power',
     'list_windows',
     'focus_window',
+    'list_tabs',
+    'switch_tab',
     'run_command',
+    'mcp_call_tool',
     'bridge_step',
   ]);
   const type = allowedTypes.has(raw?.type) ? String(raw.type) : 'open_url';
@@ -452,8 +490,12 @@ function sanitizeUnifiedAction(raw: any, index: number) {
     raw?.riskLevel === 'high' || raw?.riskLevel === 'medium' ? raw.riskLevel : 'low';
   let requiresConfirmation = Boolean(raw?.requiresConfirmation);
 
-  // Enforce mandatory confirmation for permanent deletion or destructive/admin commands
+  // Enforce mandatory confirmation for permanent deletion, power actions, or destructive/admin commands
   if (type === 'delete_file' && params.permanent === true) {
+    riskLevel = 'high';
+    requiresConfirmation = true;
+  }
+  if (type === 'system_power' && (params.action === 'shutdown' || params.action === 'restart')) {
     riskLevel = 'high';
     requiresConfirmation = true;
   }
@@ -491,7 +533,7 @@ async function createApp() {
     res.json({
       ok: true,
       app: 'TROPA AI',
-      version: '4.1.0',
+      version: '4.2.0',
       model: DEFAULT_GEMINI_MODEL,
       hasGeminiKey: Boolean(getProviderKey('google') || process.env.GEMINI_API_KEY),
     });
@@ -568,7 +610,7 @@ async function createApp() {
     }
     try {
       const models = await fetchModelsForProvider(
-        provider as 'google' | 'openai' | 'xai' | 'openrouter'
+        provider as 'google' | 'openai' | 'groq' | 'xai' | 'openrouter'
       );
       res.json({ models });
     } catch (err: any) {
@@ -638,7 +680,7 @@ async function createApp() {
   // ---- Text Chat Route (organized responses + fenced code blocks) ----
   app.post('/api/agent/chat', async (req: Request, res: Response) => {
     const aiProvider = ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider)
-      ? (req.body.aiProvider as 'google' | 'openai' | 'xai' | 'openrouter')
+      ? (req.body.aiProvider as 'google' | 'openai' | 'groq' | 'xai' | 'openrouter')
       : 'google';
     const rawModel =
       typeof req.body?.aiModel === 'string' && req.body.aiModel.trim()
@@ -748,7 +790,7 @@ async function createApp() {
     }
 
     const aiProvider = ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider)
-      ? (req.body.aiProvider as 'google' | 'openai' | 'xai' | 'openrouter')
+      ? (req.body.aiProvider as 'google' | 'openai' | 'groq' | 'xai' | 'openrouter')
       : 'google';
     const rawModel =
       typeof req.body?.aiModel === 'string' && req.body.aiModel.trim()
@@ -932,7 +974,7 @@ async function createApp() {
       }
 
       const aiProvider = ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider)
-        ? (req.body.aiProvider as 'google' | 'openai' | 'xai' | 'openrouter')
+        ? (req.body.aiProvider as 'google' | 'openai' | 'groq' | 'xai' | 'openrouter')
         : 'google';
       const rawModel =
         typeof req.body?.aiModel === 'string' && req.body.aiModel.trim()
@@ -1315,7 +1357,7 @@ async function createApp() {
 
   app.post('/api/workspace/analyze', async (req: Request, res: Response) => {
     const aiProvider = ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider)
-      ? (req.body.aiProvider as 'google' | 'openai' | 'xai' | 'openrouter')
+      ? (req.body.aiProvider as 'google' | 'openai' | 'groq' | 'xai' | 'openrouter')
       : 'google';
     const rawModel =
       typeof req.body?.aiModel === 'string' && req.body.aiModel.trim()
@@ -1394,10 +1436,262 @@ async function createApp() {
     res.json({ ok: true, result });
   });
 
+  // ---- Workspace Copy / Move / Rename Routes (v4.2) ----
+  app.post('/api/workspace/copy', (req: Request, res: Response) => {
+    try {
+      const sourcePath = typeof req.body?.sourcePath === 'string' ? req.body.sourcePath : '';
+      const destinationPath = typeof req.body?.destinationPath === 'string' ? req.body.destinationPath : '';
+      const result = copyWorkspaceEntry({ sourcePath, destinationPath });
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Erro ao copiar item.' });
+    }
+  });
+
+  app.post('/api/workspace/move', (req: Request, res: Response) => {
+    try {
+      const sourcePath = typeof req.body?.sourcePath === 'string' ? req.body.sourcePath : '';
+      const destinationPath = typeof req.body?.destinationPath === 'string' ? req.body.destinationPath : '';
+      const result = moveWorkspaceEntrySafe({ sourcePath, destinationPath });
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Erro ao mover item.' });
+    }
+  });
+
+  app.post('/api/workspace/rename', (req: Request, res: Response) => {
+    try {
+      const sourcePath = typeof req.body?.sourcePath === 'string' ? req.body.sourcePath : '';
+      const newName = typeof req.body?.newName === 'string' ? req.body.newName : '';
+      const result = renameWorkspaceEntry({ sourcePath, newName });
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Erro ao renomear item.' });
+    }
+  });
+
+  // ---- Safe Public Web Page Reader (SSRF-protected) ----
+  app.post('/api/web/read', async (req: Request, res: Response) => {
+    const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!url) {
+      res.status(400).json({ error: 'Informe a URL da página para leitura.' });
+      return;
+    }
+    try {
+      const page = await readPublicWebPage(url);
+      res.json({ ok: true, ...page });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Não foi possível ler a página.') });
+    }
+  });
+
+  // ---- Encrypted Private Live Call History Routes (v4.2) ----
+  app.get('/api/live-history/status', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    res.json(getPrivateHistoryStatus(token));
+  });
+
+  app.post('/api/live-history/setup', (req: Request, res: Response) => {
+    try {
+      const passkey = typeof req.body?.passkey === 'string' ? req.body.passkey : '';
+      const retentionDays = Number(req.body?.retentionDays ?? 30);
+      const result = setupPrivateHistoryPasskey(passkey, retentionDays);
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Não foi possível configurar a chave.' });
+    }
+  });
+
+  app.post('/api/live-history/unlock', (req: Request, res: Response) => {
+    try {
+      const passkey = typeof req.body?.passkey === 'string' ? req.body.passkey : '';
+      const result = unlockPrivateHistory(passkey);
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      res.status(err?.status || 400).json({ error: err?.message || 'Falha ao desbloquear.' });
+    }
+  });
+
+  app.post('/api/live-history/lock', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    lockPrivateHistory(token);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/live-history/entries', (req: Request, res: Response) => {
+    try {
+      const token = extractBearerToken(req);
+      const entries = listPrivateHistoryEntries(token);
+      res.json({ ok: true, entries });
+    } catch (err: any) {
+      res.status(err?.status || 401).json({ error: err?.message || 'Histórico privado bloqueado.' });
+    }
+  });
+
+  app.post('/api/live-history/record', (req: Request, res: Response) => {
+    try {
+      if (Array.isArray(req.body?.messages)) {
+        const result = saveFullPrivateCallEntry({
+          id: String(req.body?.id || `call-${Date.now()}`),
+          startedAt: String(req.body?.startedAt || new Date().toISOString()),
+          endedAt: String(req.body?.endedAt || new Date().toISOString()),
+          summary: String(req.body?.summary || ''),
+          messages: req.body.messages,
+        });
+        res.json({ ok: true, ...result });
+        return;
+      }
+      const result = recordPrivateCallMessage({
+        callId: String(req.body?.callId || `call-${Date.now()}`),
+        startedAt: String(req.body?.startedAt || new Date().toISOString()),
+        role: req.body?.role === 'assistant' ? 'assistant' : 'user',
+        text: String(req.body?.text || ''),
+        endedAt: req.body?.endedAt ? String(req.body.endedAt) : undefined,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Erro ao registrar ligação privada.' });
+    }
+  });
+
+  app.post('/api/live-history/retention', (req: Request, res: Response) => {
+    try {
+      const token = extractBearerToken(req);
+      const retentionDays = updatePrivateHistoryRetention(token, Number(req.body?.retentionDays ?? 30));
+      res.json({ ok: true, retentionDays });
+    } catch (err: any) {
+      res.status(err?.status || 400).json({ error: err?.message || 'Erro ao atualizar retenção.' });
+    }
+  });
+
+  app.delete('/api/live-history/entry/:id', (req: Request, res: Response) => {
+    try {
+      if (req.body?.confirmedByUser !== true && req.query?.confirmed !== 'true') {
+        res.status(403).json({ error: 'Exclusão de registro privado exige confirmação.' });
+        return;
+      }
+      const token = extractBearerToken(req);
+      const deleted = deletePrivateHistoryEntry(token, String(req.params.id || ''));
+      res.json({ ok: true, deleted });
+    } catch (err: any) {
+      res.status(err?.status || 400).json({ error: err?.message || 'Erro ao excluir registro.' });
+    }
+  });
+
+  app.post('/api/live-history/clear', (req: Request, res: Response) => {
+    try {
+      if (req.body?.confirmedByUser !== true) {
+        res.status(403).json({ error: 'Limpar o histórico privado exige confirmação explícita.' });
+        return;
+      }
+      const token = extractBearerToken(req);
+      const removed = clearAllPrivateHistory(token);
+      res.json({ ok: true, removed });
+    } catch (err: any) {
+      res.status(err?.status || 400).json({ error: err?.message || 'Erro ao limpar histórico privado.' });
+    }
+  });
+
+  // ---- Universal MCP Connections Routes (v4.2) ----
+  app.get('/api/mcp/connections', (_req: Request, res: Response) => {
+    res.json({ ok: true, connections: listMcpConnections() });
+  });
+
+  app.post('/api/mcp/connections', (req: Request, res: Response) => {
+    try {
+      const name = typeof req.body?.name === 'string' ? req.body.name : '';
+      const configJson = typeof req.body?.configJson === 'string' ? req.body.configJson : '';
+      const connection = saveMcpConnection({ name, configJson });
+      res.json({ ok: true, connection, connections: listMcpConnections() });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Configuração MCP inválida.') });
+    }
+  });
+
+  app.put('/api/mcp/connections/:id', (req: Request, res: Response) => {
+    try {
+      const connection = saveMcpConnection({
+        id: String(req.params.id),
+        name: typeof req.body?.name === 'string' ? req.body.name : '',
+        configJson: typeof req.body?.configJson === 'string' ? req.body.configJson : '',
+      });
+      res.json({ ok: true, connection, connections: listMcpConnections() });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Falha ao atualizar conexão MCP.') });
+    }
+  });
+
+  app.delete('/api/mcp/connections/:id', (req: Request, res: Response) => {
+    const ok = deleteMcpConnection(String(req.params.id));
+    res.json({ ok, connections: listMcpConnections() });
+  });
+
+  app.post('/api/mcp/connections/:id/connect', async (req: Request, res: Response) => {
+    try {
+      const connection = await connectMcpConnection(String(req.params.id));
+      res.json({ ok: true, connection, connections: listMcpConnections() });
+    } catch (err: any) {
+      res.status(400).json({
+        error: redactSecrets(err?.message || 'Falha ao conectar ao servidor MCP.'),
+        connections: listMcpConnections(),
+      });
+    }
+  });
+
+  app.post('/api/mcp/connections/:id/test', async (req: Request, res: Response) => {
+    try {
+      const connection = await connectMcpConnection(String(req.params.id));
+      res.json({
+        ok: true,
+        message: `Conexão validada! ${connection.tools.length} ferramenta(s) descoberta(s).`,
+        connection,
+        connections: listMcpConnections(),
+      });
+    } catch (err: any) {
+      res.status(400).json({
+        error: redactSecrets(err?.message || 'Falha ao testar conexão MCP.'),
+        connections: listMcpConnections(),
+      });
+    }
+  });
+
+  app.post('/api/mcp/connections/:id/disconnect', (req: Request, res: Response) => {
+    const connection = disconnectMcpConnection(String(req.params.id));
+    res.json({ ok: true, connection, connections: listMcpConnections() });
+  });
+
+  app.post('/api/mcp/connections/:id/tools/:toolName/approval', (req: Request, res: Response) => {
+    try {
+      const connection = setMcpToolApproval(
+        String(req.params.id),
+        String(req.params.toolName),
+        Boolean(req.body?.approved)
+      );
+      res.json({ ok: true, connection, connections: listMcpConnections() });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Erro ao atualizar permissão MCP.' });
+    }
+  });
+
+  app.post('/api/mcp/connections/:id/call', async (req: Request, res: Response) => {
+    try {
+      const toolName = typeof req.body?.toolName === 'string' ? req.body.toolName : '';
+      const args = req.body?.args && typeof req.body.args === 'object' ? req.body.args : {};
+      const result = await callAuthorizedMcpTool({
+        connectionId: String(req.params.id),
+        toolName,
+        args,
+      });
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: any) {
+      res.status(400).json({ ok: false, error: redactSecrets(err?.message || 'Erro na chamada MCP.') });
+    }
+  });
+
   // ---- Unified Agent Orchestrator (shared by BOTH Chat AND Live Call!) ----
   app.post('/api/agent/execute-unified', async (req: Request, res: Response) => {
     const aiProvider = ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider)
-      ? (req.body.aiProvider as 'google' | 'openai' | 'xai' | 'openrouter')
+      ? (req.body.aiProvider as 'google' | 'openai' | 'groq' | 'xai' | 'openrouter')
       : 'google';
     const rawModel =
       typeof req.body?.aiModel === 'string' && req.body.aiModel.trim()
@@ -1454,14 +1748,31 @@ async function createApp() {
         }
       }
 
+      const mcpTools = getAuthorizedMcpToolsForAgent();
+      const mcpContextBlock =
+        mcpTools.length > 0
+          ? [
+              '- Ferramentas MCP AUTORIZADAS pelo usuário (chame usando mcp_call_tool):',
+              ...mcpTools.map(
+                (t) =>
+                  `  * connectionId="${t.connectionId}" (${t.connectionName}, ${t.connected ? 'CONECTADA' : 'desconectada'}), toolName="${t.toolName}": ${t.description || 'sem descrição'}`
+              ),
+            ].join('\n')
+          : '- Ferramentas MCP autorizadas: nenhuma no momento.';
+
       const systemInstruction = [
-        'Você é TROPA, um agente de desktop pessoal respeitoso, organizado e completo para Windows 11.',
+        'Você é TROPA 4.2, um agente de desktop pessoal respeitoso, inteligente e completo para Windows 11.',
         language === 'en-US'
           ? 'Respond in English clearly and respectfully.'
           : 'Responda sempre em português do Brasil com clareza, respeito e organização.',
         'Chat e Live Call compartilham EXATAMENTE o mesmo núcleo de ferramentas.',
+        'CORREÇÃO INTELIGENTE: Se o usuário parecer ter errado uma palavra por erro de digitação ou reconhecimento de voz (ex.: nome de música, artista, aplicativo ou comando com grafia errada), corrija automaticamente o termo ao pesquisar/executar e confirme de forma natural o que entendeu.',
         'Se o usuário fizer apenas uma pergunta/conversa comum, retorne mode="chat" e actions=[].',
-        'Se o usuário pedir qualquer ação (arquivos, pastas, ZIP, criar/editar código ou projeto, analisar anexos, YouTube/música, abrir site, pesquisar, abrir app Windows, listar/focar janelas, executar comando ou automação), retorne mode="task" e a lista ordenada de actions executáveis reais.',
+        'Se o usuário pedir qualquer ação (arquivos, pastas, copiar/mover/renomear, ZIP, projetos/scripts incluindo Roblox Studio Luau, YouTube/música, pausar/retomar/próxima/anterior/volume, abrir/fechar apps Windows, reutilizar/listar abas, ler página web, desligar/reiniciar com confirmação, comandos PowerShell ou ferramentas MCP autorizadas), retorne mode="task" e a lista ordenada de actions executáveis reais.',
+        '',
+        'REGRAS DE ABA E MÚSICA (OBRIGATÓRIO):',
+        '- Ao abrir/trocar um vídeo do YouTube, música ou página no mesmo site, use "newTab": false por padrão para REUTILIZAR a mesma aba aberta antes. Só use "newTab": true se o usuário pedir explicitamente para abrir uma nova aba.',
+        '- Para pausar, retomar, avançar, voltar ou ajustar volume de uma música JÁ em reprodução (Spotify, YouTube, navegador), use media_control — NÃO abra uma nova aba!',
         '',
         'FERRAMENTAS DISPONÍVEIS (use paramsJson como string JSON válida):',
         '- create_folder: {"path":"pasta/subpasta"}',
@@ -1469,31 +1780,42 @@ async function createApp() {
         '- edit_file: {"path":"pasta/arquivo.ext","content":"conteúdo completo atualizado"}',
         '- read_file: {"path":"caminho"}',
         '- list_files: {"path":""}',
+        '- copy_file: {"sourcePath":"origem","destinationPath":"destino"}',
+        '- move_file: {"sourcePath":"origem","destinationPath":"destino"}',
+        '- rename_file: {"sourcePath":"caminho/antigo","newName":"novo_nome.ext"}',
         '- delete_file: {"path":"caminho","permanent":false} (SEMPRE permanent:false por padrão para lixeira recuperável; se usuário pedir exclusão permanente, permanent:true e requiresConfirmation:true)',
         '- create_zip: {"sourcePaths":["projects/meu-app"],"outputName":"meu-app.zip"}',
         '- extract_zip: {"zipPath":"uploads/arquivo.zip","destinationFolder":"extracted/nome"}',
-        '- create_project: {"projectName":"nome-do-projeto","files":[{"path":"index.html","content":"..."}],"zipOutput":true} (cria todos os arquivos no workspace e gera ZIP para download)',
+        '- create_project: {"projectName":"nome-do-projeto","files":[{"path":"index.html","content":"..."}],"zipOutput":true} (suporta projetos web, Node, Python, e jogos/scripts Luau para Roblox Studio)',
         '- analyze_files: {"paths":["uploads/doc.pdf"],"prompt":"..."}',
-        '- youtube_search_play: {"query":"nome da musica","artist":"nome do artista","version":"original/ao vivo/etc"} (busca vídeo exato no YouTube, mostra opções e abre o melhor resultado)',
-        '- open_url: {"url":"https://..."} (somente http/https)',
-        '- web_search: {"query":"termo de pesquisa"}',
-        '- launch_app: {"app":"notepad|calc|explorer|vscode|chrome|edge|cmd|powershell|paint|spotify|blender|..."}',
+        '- youtube_search_play: {"query":"nome da musica ou video","artist":"artista","version":"original/ao vivo/etc","newTab":false} (busca qualquer música ou vídeo original no YouTube e reutiliza a mesma aba por padrão)',
+        '- open_url: {"url":"https://...","newTab":false} (somente http/https; reutiliza aba existente por padrão)',
+        '- read_webpage: {"url":"https://..."} (lê e resume conteúdo de uma página web pública)',
+        '- list_tabs: {} (lista abas gerenciadas abertas)',
+        '- switch_tab: {"tabId":"id"}',
+        '- web_search: {"query":"termo de pesquisa","newTab":false}',
+        '- launch_app: {"app":"notepad|calc|explorer|vscode|brackets|cursor|roblox studio|spotify|chrome|edge|firefox|brave|discord|cmd|powershell|paint|..."} (localiza apps instalados pelo nome no Windows)',
+        '- close_app: {"app":"notepad|vscode|brackets|roblox studio|spotify|chrome|edge|..."}',
+        '- media_control: {"action":"play_pause|play|pause|next|prev|stop|volume_up|volume_down|mute"}',
+        '- system_power: {"action":"shutdown|restart|lock|abort_power"} (SEMPRE requiresConfirmation=true e riskLevel="high" para shutdown/restart, avisando sobre trabalhos não salvos!)',
         '- list_windows: {}',
         '- focus_window: {"titleContains":"texto"}',
         '- run_command: {"command":"comando","cwd":"opcional"} (marque requiresConfirmation=true e riskLevel="high" para comandos destrutivos/admin)',
-        '- bridge_step: {"category":"apps|browser|powershell|files|mouse_keyboard|processes|blender_mcp","command":"..."} (somente quando Ponte .EXE conectada)',
+        '- mcp_call_tool: {"connectionId":"id","toolName":"nome","args":{}} (somente para ferramentas MCP autorizadas listadas abaixo)',
+        '- bridge_step: {"category":"apps|browser|powershell|files|mouse_keyboard|processes","command":"..."} (somente quando Ponte .EXE conectada)',
         '',
-        'REGRAS DE FORMATAÇÃO DE RESPOSTA:',
+        'REGRAS DE FORMATAÇÃO:',
         '- Em assistantMessage, separe explicações, etapas e código.',
-        '- Sempre que exibir código na mensagem, use blocos Markdown completos com linguagem explícita (ex.: ```python, ```typescript, ```powershell, ```html). Nunca misture código com parágrafos nem gere blocos vazios/duplicados.',
-        '- Em spokenSummary, escreva 1 ou 2 frases curtas e naturais sem Markdown (prontas para leitura por voz no Live Call).',
+        '- Sempre que exibir código na mensagem, use blocos Markdown completos com linguagem explícita (ex.: ```lua, ```python, ```typescript, ```powershell, ```html).',
+        '- Em spokenSummary, escreva 1 ou 2 frases curtas e naturais sem Markdown (prontas para leitura rápida em voz alta no Live Call).',
         '',
         'SEGURANÇA OBRIGATÓRIA:',
         '- Nunca execute arquivos enviados automaticamente.',
         '- Nunca contorne UAC, DRM, paywalls ou segurança do Windows.',
-        '- Sempre marque requiresConfirmation=true para exclusão permanente, mensagens/publicações externas, ações financeiras e comandos destrutivos.',
-        `- Ambiente atual: ${isDesktopApp ? 'App Desktop Windows (Electron IPC disponível)' : 'Navegador Web (workspace isolado disponível; apps/janelas Windows exigem o app instalado ou Ponte .EXE)'}.`,
+        '- Sempre marque requiresConfirmation=true para exclusão permanente, desligamento/reinicialização, ações externas sensíveis e comandos destrutivos.',
+        `- Ambiente atual: ${isDesktopApp ? 'App Desktop Windows (Electron IPC completo disponível)' : 'Navegador Web (workspace isolado e leitura web disponíveis; apps/mídia/energia/janelas exigem o app Windows instalado)'}.`,
         `- Ponte .EXE avançada: ${bridgeConnected ? 'CONECTADA' : 'DESCONECTADA'}.`,
+        mcpContextBlock,
         authorizedFolders.length
           ? `- Pastas autorizadas no Windows: ${authorizedFolders.join(', ')}`
           : '- Pastas autorizadas no Windows: nenhuma extra (usando workspace isolado).',
@@ -1801,9 +2123,24 @@ async function createApp() {
     res.status(500).json({ error: redactSecrets(err.message || 'Erro interno do servidor.') });
   });
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`TROPA AI server listening on http://localhost:${PORT}`);
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`TROPA AI 4.2 server listening on http://localhost:${PORT}`);
   });
+
+  let shuttingDown = false;
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try {
+      await disconnectAllMcp();
+    } catch {
+      // Ignore cleanup error
+    }
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
+  process.on('SIGTERM', () => void shutdown());
+  process.on('SIGINT', () => void shutdown());
 }
 
 createApp();

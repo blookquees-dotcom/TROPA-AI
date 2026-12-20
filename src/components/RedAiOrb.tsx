@@ -6,6 +6,44 @@ interface RedAiOrbProps {
   audioFrameRef: MutableRefObject<AudioFrame>;
   size?: 'stage' | 'floating' | 'compact';
   lowRamMode?: boolean;
+  colorHex?: string;
+  glowIntensity?: number;
+  animationSpeed?: number;
+}
+
+interface RGB {
+  r: number;
+  g: number;
+  b: number;
+}
+
+function parseHexToRgb(hex?: string): RGB {
+  const clean = String(hex || '#ef4444').replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (!/^[0-9a-f]{6}$/i.test(full)) return { r: 239, g: 68, b: 68 };
+  return {
+    r: parseInt(full.slice(0, 2), 16),
+    g: parseInt(full.slice(2, 4), 16),
+    b: parseInt(full.slice(4, 6), 16),
+  };
+}
+
+function mixRgb(a: RGB, b: RGB, t: number): RGB {
+  return {
+    r: Math.round(a.r + (b.r - a.r) * t),
+    g: Math.round(a.g + (b.g - a.g) * t),
+    b: Math.round(a.b + (b.b - a.b) * t),
+  };
+}
+
+function rgba(c: RGB, alpha: number): string {
+  return `rgba(${c.r}, ${c.g}, ${c.b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
 interface Particle {
@@ -14,7 +52,7 @@ interface Particle {
   radiusOffset: number;
   speed: number;
   size: number;
-  heat: number; // 0 = crimson, 0.5 = bright red/orange, 1 = incandescent gold-white
+  heat: number;
   phase: number;
   layer: number;
 }
@@ -30,10 +68,15 @@ export function RedAiOrb({
   audioFrameRef,
   size = 'stage',
   lowRamMode = false,
+  colorHex = '#ef4444',
+  glowIntensity = 1,
+  animationSpeed = 1,
 }: RedAiOrbProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<OrbState>(state);
+  const visualRef = useRef({ colorHex, glowIntensity, animationSpeed });
   stateRef.current = state;
+  visualRef.current = { colorHex, glowIntensity, animationSpeed };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -51,7 +94,7 @@ export function RedAiOrb({
     const cy = cssSize / 2;
     const baseRadius = cssSize * 0.255;
 
-    // Seed glowing plasma particles inspired by the molten crimson energy core reference
+    // Seed glowing plasma particles
     const particleCount =
       size === 'compact' ? 90 : size === 'floating' ? 170 : lowRamMode ? 190 : 320;
     const particles: Particle[] = [];
@@ -79,11 +122,25 @@ export function RedAiOrb({
     let lastTs = performance.now();
     let rafId = 0;
 
+    const WHITE: RGB = { r: 255, g: 252, b: 240 };
+    const BLACK: RGB = { r: 10, g: 8, b: 12 };
+
     const render = (now: number) => {
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
       const orbState = stateRef.current;
       const raw = audioFrameRef.current;
+      const vis = visualRef.current;
+
+      const baseColor = parseHexToRgb(vis.colorHex);
+      const deepColor = mixRgb(baseColor, BLACK, 0.55);
+      const midColor = mixRgb(baseColor, BLACK, 0.25);
+      const brightColor = mixRgb(baseColor, WHITE, 0.42);
+      const hotColor = mixRgb(baseColor, WHITE, 0.78);
+      const mutedColor = mixRgb(baseColor, BLACK, 0.52);
+
+      const glowMul = Math.max(0.4, Math.min(1.8, Number(vis.glowIntensity) || 1));
+      const speedMul = Math.max(0.4, Math.min(2.0, Number(vis.animationSpeed) || 1));
 
       // Faster attack, smooth organic decay
       const attack = raw.level > smoothLevel ? 0.38 : 0.14;
@@ -93,7 +150,7 @@ export function RedAiOrb({
       smoothTreble += (raw.treble - smoothTreble) * (raw.treble > smoothTreble ? 0.38 : 0.18);
 
       const targetSpeed =
-        orbState === 'speaking'
+        (orbState === 'speaking'
           ? 2.1 + smoothLevel * 2.6
           : orbState === 'listening'
             ? 1.25 + smoothLevel * 2.1
@@ -101,11 +158,11 @@ export function RedAiOrb({
               ? 2.6
               : orbState === 'muted'
                 ? 0.25
-                : 0.65;
+                : 0.65) * speedMul;
       time += dt * targetSpeed;
 
       const targetBrightness =
-        orbState === 'muted'
+        (orbState === 'muted'
           ? 0.28
           : orbState === 'speaking'
             ? 0.92 + smoothLevel * 0.48
@@ -113,7 +170,7 @@ export function RedAiOrb({
               ? 0.76 + smoothLevel * 0.52
               : orbState === 'thinking'
                 ? 0.85
-                : 0.62;
+                : 0.62) * glowMul;
       smoothBrightness += (targetBrightness - smoothBrightness) * 0.14;
 
       // Clear frame to transparent (sits on pure black background)
@@ -130,17 +187,17 @@ export function RedAiOrb({
           : 0;
       const coreRadius = baseRadius + breath + audioExpand;
 
-      // 1. Deep void atmospheric crimson glow (background aura)
+      // 1. Deep void atmospheric glow (background aura)
       const auraRadius = coreRadius * (1.92 + smoothLevel * 0.35);
       const aura = ctx.createRadialGradient(cx, cy, coreRadius * 0.2, cx, cy, auraRadius);
       if (orbState === 'muted') {
-        aura.addColorStop(0, `rgba(120, 18, 22, ${0.28 * smoothBrightness})`);
-        aura.addColorStop(0.5, `rgba(65, 8, 12, 0.12)`);
+        aura.addColorStop(0, rgba(mutedColor, 0.28 * smoothBrightness));
+        aura.addColorStop(0.5, rgba(deepColor, 0.12));
         aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
       } else {
-        aura.addColorStop(0, `rgba(255, 58, 28, ${0.42 * smoothBrightness})`);
-        aura.addColorStop(0.32, `rgba(220, 22, 22, ${0.32 * smoothBrightness})`);
-        aura.addColorStop(0.65, `rgba(110, 8, 14, ${0.14 * smoothBrightness})`);
+        aura.addColorStop(0, rgba(brightColor, 0.42 * smoothBrightness));
+        aura.addColorStop(0.32, rgba(baseColor, 0.32 * smoothBrightness));
+        aura.addColorStop(0.65, rgba(deepColor, 0.16 * smoothBrightness));
         aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
       }
       ctx.fillStyle = aura;
@@ -162,11 +219,12 @@ export function RedAiOrb({
               ? 0.2 + smoothLevel * 0.35
               : orbState === 'thinking'
                 ? 0.24
-                : 0.1);
+                : 0.1) *
+          Math.min(1.4, glowMul);
         ctx.strokeStyle =
           orbState === 'muted'
-            ? `rgba(127, 29, 29, 0.15)`
-            : `rgba(239, 68, 68, ${Math.min(0.65, alpha)})`;
+            ? rgba(mutedColor, 0.18)
+            : rgba(baseColor, Math.min(0.68, alpha));
         ctx.lineWidth = 1.1 + smoothTreble * 1.4;
         ctx.beginPath();
         const segs = 72;
@@ -191,7 +249,7 @@ export function RedAiOrb({
       }
       ctx.restore();
 
-      // 3. Organic molten plasma energy shell (additive blend matching reference image)
+      // 3. Organic molten plasma energy shell (additive blend)
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
 
@@ -236,31 +294,33 @@ export function RedAiOrb({
         ctx.fill();
       };
 
-      const energyAlpha = orbState === 'muted' ? 0.35 : Math.min(1, 0.72 + smoothLevel * 0.45);
-      // Outer crimson plasma lobes
+      const energyAlpha =
+        (orbState === 'muted' ? 0.35 : Math.min(1, 0.72 + smoothLevel * 0.45)) *
+        Math.min(1.25, glowMul);
+      // Outer plasma lobes
       drawPlasmaLobe(
         0,
         coreRadius * (0.12 + smoothMid * 0.12),
         0.96,
         1.7,
-        `rgba(255, 38, 22, ${0.62 * energyAlpha})`,
-        `rgba(185, 16, 28, ${0.38 * energyAlpha})`
+        rgba(baseColor, 0.62 * energyAlpha),
+        rgba(midColor, 0.38 * energyAlpha)
       );
       drawPlasmaLobe(
         1,
         coreRadius * (0.14 + smoothBass * 0.14),
         0.88,
         2.1,
-        `rgba(255, 82, 20, ${0.55 * energyAlpha})`,
-        `rgba(195, 22, 18, ${0.34 * energyAlpha})`
+        rgba(mixRgb(baseColor, brightColor, 0.45), 0.55 * energyAlpha),
+        rgba(midColor, 0.34 * energyAlpha)
       );
       drawPlasmaLobe(
         2,
         coreRadius * (0.11 + smoothTreble * 0.12),
         0.84,
         2.6,
-        `rgba(255, 128, 30, ${0.42 * energyAlpha})`,
-        `rgba(210, 26, 26, ${0.26 * energyAlpha})`
+        rgba(brightColor, 0.42 * energyAlpha),
+        rgba(baseColor, 0.26 * energyAlpha)
       );
 
       // 4. Sweeping internal energy filaments / ribbons
@@ -284,15 +344,15 @@ export function RedAiOrb({
         }
         ctx.strokeStyle =
           orbState === 'muted'
-            ? `rgba(127, 29, 29, 0.18)`
+            ? rgba(mutedColor, 0.18)
             : f % 2 === 0
-              ? `rgba(255, 150, 48, ${0.26 + smoothLevel * 0.44})`
-              : `rgba(255, 52, 42, ${0.32 + smoothLevel * 0.4})`;
+              ? rgba(brightColor, (0.26 + smoothLevel * 0.44) * Math.min(1.25, glowMul))
+              : rgba(baseColor, (0.32 + smoothLevel * 0.4) * Math.min(1.25, glowMul));
         ctx.lineWidth = 1.2 + smoothMid * 2.4;
         ctx.stroke();
       }
 
-      // 5. Incandescent molten hotspots (gold-white core flares like the reference)
+      // 5. Incandescent core hotspots
       if (orbState !== 'muted') {
         const hotCount = 2;
         for (let h = 0; h < hotCount; h++) {
@@ -301,9 +361,9 @@ export function RedAiOrb({
           const hy = cy + Math.sin(ha * 1.2) * coreRadius * (0.22 + smoothBass * 0.12);
           const hr = coreRadius * (0.32 + smoothLevel * 0.24);
           const hotGrad = ctx.createRadialGradient(hx, hy, 1, hx, hy, hr);
-          hotGrad.addColorStop(0, `rgba(255, 250, 210, ${Math.min(0.95, 0.42 + smoothLevel * 0.58)})`);
-          hotGrad.addColorStop(0.32, `rgba(255, 172, 46, ${Math.min(0.85, 0.36 + smoothLevel * 0.45)})`);
-          hotGrad.addColorStop(0.7, `rgba(239, 44, 24, ${0.2 + smoothLevel * 0.24})`);
+          hotGrad.addColorStop(0, rgba(hotColor, Math.min(0.95, (0.42 + smoothLevel * 0.58) * glowMul)));
+          hotGrad.addColorStop(0.32, rgba(brightColor, Math.min(0.85, (0.36 + smoothLevel * 0.45) * glowMul)));
+          hotGrad.addColorStop(0.7, rgba(baseColor, (0.2 + smoothLevel * 0.24) * Math.min(1.2, glowMul)));
           hotGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
           ctx.fillStyle = hotGrad;
           ctx.beginPath();
@@ -312,7 +372,7 @@ export function RedAiOrb({
         }
       }
 
-      // 6. Luminous particle plasma corona (gives the incandescent ember texture from the reference)
+      // 6. Luminous particle plasma corona
       for (let i = 0; i < particles.length; i++) {
         const pt = particles[i];
         const rotAngle = pt.angle + time * pt.speed * 0.55;
@@ -337,19 +397,20 @@ export function RedAiOrb({
             : Math.min(
                 0.95,
                 (0.24 + pt.heat * 0.42 + smoothTreble * 0.42 + smoothLevel * 0.28) *
-                  (pt.layer === 2 ? 0.68 : 1)
+                  (pt.layer === 2 ? 0.68 : 1) *
+                  Math.min(1.25, glowMul)
               );
 
         const pSize = pt.size * (0.85 + smoothLevel * 0.65) * (size === 'compact' ? 0.72 : 1);
 
         if (orbState === 'muted') {
-          ctx.fillStyle = `rgba(153, 27, 27, ${pAlpha})`;
+          ctx.fillStyle = rgba(mutedColor, pAlpha);
         } else if (pt.heat > 0.84) {
-          ctx.fillStyle = `rgba(255, 244, 184, ${pAlpha})`;
+          ctx.fillStyle = rgba(hotColor, pAlpha);
         } else if (pt.heat > 0.55) {
-          ctx.fillStyle = `rgba(255, 132, 34, ${pAlpha})`;
+          ctx.fillStyle = rgba(brightColor, pAlpha);
         } else {
-          ctx.fillStyle = `rgba(244, 34, 34, ${pAlpha})`;
+          ctx.fillStyle = rgba(baseColor, pAlpha);
         }
 
         ctx.beginPath();
@@ -370,8 +431,8 @@ export function RedAiOrb({
       rimGrad.addColorStop(
         0.72,
         orbState === 'muted'
-          ? 'rgba(127, 29, 29, 0.25)'
-          : `rgba(239, 68, 68, ${0.32 + smoothLevel * 0.38})`
+          ? rgba(mutedColor, 0.25)
+          : rgba(baseColor, Math.min(0.85, (0.32 + smoothLevel * 0.38) * glowMul))
       );
       rimGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = rimGrad;

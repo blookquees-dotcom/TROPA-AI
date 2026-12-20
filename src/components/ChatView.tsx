@@ -262,15 +262,17 @@ export function ChatView({
     }
   };
 
-  const handleOpenExternal = async (url: string) => {
+  const handleOpenExternal = async (url: string, options?: { newTab?: boolean; tabKey?: string }) => {
+    const isYouTube = /youtube\.com|youtu\.be/i.test(url);
+    const tabKey = options?.tabKey || (isYouTube ? 'youtube' : undefined);
     const desktop = (window as any).tropaDesktop;
     if (desktop?.openExternalUrl) {
-      await desktop.openExternalUrl(url);
+      await desktop.openExternalUrl(url, { newTab: options?.newTab ?? false, tabKey });
       return;
     }
     const a = document.createElement('a');
     a.href = url;
-    a.target = '_blank';
+    a.target = options?.newTab ? '_blank' : isYouTube ? 'tropa_youtube' : 'tropa_web';
     a.rel = 'noopener noreferrer';
     a.click();
   };

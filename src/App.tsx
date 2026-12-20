@@ -95,8 +95,13 @@ export default function App() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   // Persistent settings (no API keys stored here)
-  const [settings, setSettings] = useState<TropaPersistentSettings>(loadTropaSettings);
+  const [settings, setSettings] = useState<TropaPersistentSettings>(() => {
+    const initial = loadTropaSettings();
+    universalVoice.setPlaybackRate(initial.voiceSpeed ?? 1);
+    return initial;
+  });
   const handleUpdateSettings = useCallback((next: TropaPersistentSettings) => {
+    universalVoice.setPlaybackRate(next.voiceSpeed ?? 1);
     setSettings(next);
     saveTropaSettings(next);
   }, []);

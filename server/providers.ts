@@ -20,7 +20,7 @@ export interface ServerVoiceOption {
 export interface ServerModelOption {
   id: string;
   name: string;
-  provider: 'google' | 'openai' | 'xai' | 'openrouter';
+  provider: 'google' | 'openai' | 'groq' | 'xai' | 'openrouter';
   description: string;
   isFree?: boolean;
 }
@@ -28,6 +28,7 @@ export interface ServerModelOption {
 export const PROVIDER_DISPLAY_NAMES: Record<ProviderId, string> = {
   google: 'Google AI (Gemini)',
   openai: 'OpenAI',
+  groq: 'Groq (Ultra-rápido)',
   xai: 'xAI (Grok)',
   openrouter: 'OpenRouter',
   elevenlabs: 'ElevenLabs',
@@ -35,21 +36,23 @@ export const PROVIDER_DISPLAY_NAMES: Record<ProviderId, string> = {
   openai_tts: 'OpenAI TTS',
 };
 
-export const DEFAULT_MODEL_BY_PROVIDER: Record<'google' | 'openai' | 'xai' | 'openrouter', string> = {
+export const DEFAULT_MODEL_BY_PROVIDER: Record<'google' | 'openai' | 'groq' | 'xai' | 'openrouter', string> = {
   google: 'gemini-helium',
   openai: 'gpt-4o-mini',
+  groq: 'llama-3.3-70b-versatile',
   xai: 'grok-2-latest',
   openrouter: 'meta-llama/llama-3.1-8b-instruct:free',
 };
 
 export function isModelCompatibleWithProvider(
-  provider: 'google' | 'openai' | 'xai' | 'openrouter',
+  provider: 'google' | 'openai' | 'groq' | 'xai' | 'openrouter',
   model: string
 ): boolean {
   const clean = (model || '').trim().toLowerCase();
   if (!clean) return false;
   if (provider === 'google') return clean.startsWith('gemini');
   if (provider === 'openai') return !clean.startsWith('gemini') && !clean.startsWith('grok');
+  if (provider === 'groq') return !clean.startsWith('gemini-helium') && !clean.startsWith('gpt-');
   if (provider === 'xai') return clean.includes('grok') || (!clean.startsWith('gemini') && !clean.startsWith('gpt-'));
   // OpenRouter supports provider/model slugs and many aliases
   return !clean.startsWith('gemini-helium');
@@ -226,6 +229,26 @@ export async function verifyProvider(provider: ProviderId): Promise<{ ok: boolea
       return { ok: true, message: `Conectado à OpenAI. ${count} modelos acessíveis nesta conta.` };
     }
 
+    if (provider === 'groq') {
+      const res = await fetch('https://api.groq.com/openai/v1/models', {
+        headers: { Authorization: `Bearer ${key}` },
+      });
+      if (!res.ok) {
+        const msg =
+          res.status === 401
+            ? 'Chave Groq inválida ou expirada.'
+            : res.status === 429
+              ? 'Limite de requisições da Groq atingido (429).'
+              : `Groq HTTP ${res.status}`;
+        setProviderStatus(provider, 'error', msg);
+        return { ok: false, message: msg };
+      }
+      const data: any = await res.json();
+      const count = Array.isArray(data?.data) ? data.data.length : 0;
+      setProviderStatus(provider, 'connected');
+      return { ok: true, message: `Conectado à Groq. ${count} modelos disponíveis na conta.` };
+    }
+
     if (provider === 'xai') {
       const res = await fetch('https://api.x.ai/v1/models', {
         headers: { Authorization: `Bearer ${key}` },
@@ -333,9 +356,50 @@ export async function fetchVoicesForProvider(
 }
 
 export async function fetchModelsForProvider(
-  provider: 'google' | 'openai' | 'xai' | 'openrouter'
+  provider: 'google' | 'openai' | 'groq' | 'xai' | 'openrouter'
 ): Promise<ServerModelOption[]> {
   if (provider === 'google') {
+    const key = getProviderKey('google');
+    if (key && hasCustomProviderKey('google')) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`
+        );
+        if (res.ok) {
+          const data: any = await res.json();
+          const raw: any[] = Array.isArray(data?.models) ? data.models : [];
+          const liveModels: ServerModelOption[] = raw
+            .filter((m) => {
+              const name = String(m?.name || '');
+              const methods = Array.isArray(m?.supportedGenerationMethods)
+                ? m.supportedGenerationMethods
+                : [];
+              return (
+                /^models\/gemini/i.test(name) &&
+                !/(embedding|imagen|veo|tts|audio|live|aqa)/i.test(name) &&
+                methods.includes('generateContent')
+              );
+            })
+            .slice(0, 25)
+            .map((m) => {
+              const id = String(m.name).replace(/^models\//, '');
+              return {
+                id,
+                name: String(m.displayName || id),
+                provider: 'google' as const,
+                description: String(m.description || 'Modelo retornado pela API Google AI Studio.').slice(0, 140),
+              };
+            });
+          const seen = new Set(liveModels.map((m) => m.id));
+          return [
+            ...BUILTIN_GEMINI_MODELS.filter((b) => !seen.has(b.id)),
+            ...liveModels,
+          ];
+        }
+      } catch {
+        // Fallback cleanly to built-in Gemini catalog if live fetch fails
+      }
+    }
     return BUILTIN_GEMINI_MODELS;
   }
 
@@ -360,6 +424,33 @@ export async function fetchModelsForProvider(
         name: String(m.id),
         provider: 'openai',
         description: 'Modelo retornado diretamente pela API OpenAI da sua conta.',
+      }));
+  }
+
+  if (provider === 'groq') {
+    const res = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    if (!res.ok) {
+      throw new Error(
+        res.status === 401
+          ? 'Chave Groq inválida.'
+          : res.status === 429
+            ? 'Limite de taxa da Groq atingido (429).'
+            : `Groq HTTP ${res.status} ao listar modelos.`
+      );
+    }
+    const data: any = await res.json();
+    const raw: any[] = Array.isArray(data?.data) ? data.data : [];
+    return raw
+      .filter((m) => m?.active !== false)
+      .filter((m) => !/(whisper|guard|tts|playai)/i.test(String(m.id || '')))
+      .slice(0, 40)
+      .map((m) => ({
+        id: String(m.id),
+        name: String(m.id),
+        provider: 'groq',
+        description: 'Modelo de baixíssima latência retornado diretamente pela API Groq.',
       }));
   }
 
@@ -541,7 +632,7 @@ export async function synthesizeSpeechBuffer(params: {
 }
 
 export async function callExternalChatCompletion(params: {
-  provider: 'openai' | 'xai' | 'openrouter';
+  provider: 'openai' | 'groq' | 'xai' | 'openrouter';
   model: string;
   systemInstruction: string;
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -554,6 +645,7 @@ export async function callExternalChatCompletion(params: {
 
   const endpointMap = {
     openai: 'https://api.openai.com/v1/chat/completions',
+    groq: 'https://api.groq.com/openai/v1/chat/completions',
     xai: 'https://api.x.ai/v1/chat/completions',
     openrouter: 'https://openrouter.ai/api/v1/chat/completions',
   };
@@ -593,7 +685,7 @@ export async function callExternalChatCompletion(params: {
 
 export async function streamExternalChatCompletion(
   params: {
-    provider: 'openai' | 'xai' | 'openrouter';
+    provider: 'openai' | 'groq' | 'xai' | 'openrouter';
     model: string;
     systemInstruction: string;
     messages: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -608,6 +700,7 @@ export async function streamExternalChatCompletion(
 
   const endpointMap = {
     openai: 'https://api.openai.com/v1/chat/completions',
+    groq: 'https://api.groq.com/openai/v1/chat/completions',
     xai: 'https://api.x.ai/v1/chat/completions',
     openrouter: 'https://openrouter.ai/api/v1/chat/completions',
   };
@@ -676,10 +769,37 @@ export async function transcribeAudioBuffer(params: {
   buffer: Buffer;
   mimeType: string;
   language?: string;
-}): Promise<{ text: string; provider: 'google' | 'openai' }> {
+}): Promise<{ text: string; provider: 'google' | 'groq' | 'openai' }> {
+  const groqKey = getProviderKey('groq');
   const googleKey = getProviderKey('google');
   const openaiKey = getProviderKey('openai');
   const lang = params.language === 'en-US' ? 'en' : 'pt';
+
+  // Prefer Groq Whisper Turbo when configured for ultra-low voice latency
+  if (groqKey) {
+    const ext = params.mimeType.includes('wav')
+      ? 'wav'
+      : params.mimeType.includes('mp4')
+        ? 'm4a'
+        : params.mimeType.includes('ogg')
+          ? 'ogg'
+          : 'webm';
+    const form = new FormData();
+    const fileBytes = new Uint8Array(params.buffer);
+    form.append('file', new Blob([fileBytes], { type: params.mimeType }), `speech.${ext}`);
+    form.append('model', 'whisper-large-v3-turbo');
+    form.append('language', lang);
+
+    const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${groqKey}` },
+      body: form,
+    });
+    if (res.ok) {
+      const data: any = await res.json();
+      return { text: String(data?.text || '').trim(), provider: 'groq' };
+    }
+  }
 
   if (googleKey) {
     const client = new GoogleGenAI({
@@ -736,7 +856,7 @@ export async function transcribeAudioBuffer(params: {
   }
 
   const err: any = new Error(
-    'Para transcrição de voz no aplicativo Windows, configure uma chave Google AI (Gemini) ou OpenAI em Configurações → Provedor de IA.'
+    'Para transcrição de voz no aplicativo Windows, configure uma chave Groq, Google AI (Gemini) ou OpenAI em Configurações → Provedor de IA.'
   );
   err.code = 'STT_KEY_MISSING';
   err.status = 401;

@@ -41,4 +41,4 @@ nsis:
   shortcutName: TROPA AI
   runAfterFinish: true
   deleteAppDataOnUninstall: false
-  uninstallDisplayName: TROPA AI 4.0
+  uninstallDisplayName: TROPA AI 4.2

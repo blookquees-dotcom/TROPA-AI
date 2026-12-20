@@ -8,6 +8,7 @@ export type ProviderId =
   | 'google'
   | 'openai_tts'
   | 'openai'
+  | 'groq'
   | 'xai'
   | 'openrouter';
 
@@ -238,6 +239,7 @@ export function getAllProviderMetas(): Record<ProviderId, ProviderMeta> {
     'google',
     'openai_tts',
     'openai',
+    'groq',
     'xai',
     'openrouter',
   ];

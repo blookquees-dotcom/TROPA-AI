@@ -649,3 +649,97 @@ export async function createProjectScaffold(params: {
     backupCount,
   };
 }
+
+function createBackupIfExists(abs: string): string | null {
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return null;
+  const backupDir = path.join(getWorkspaceRoot(), '.backups');
+  fs.mkdirSync(backupDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const relKey = toRelativePosix(abs).replace(/[/\\]/g, '__');
+  const bakAbs = path.join(backupDir, `${stamp}_${relKey}.bak`);
+  fs.copyFileSync(abs, bakAbs);
+  return toRelativePosix(bakAbs);
+}
+
+/**
+ * Safely copies a file or directory inside the isolated workspace.
+ * Creates a backup if overwriting an existing file.
+ */
+export function copyWorkspaceEntry(params: {
+  sourcePath: string;
+  destinationPath: string;
+}): { artifact: GeneratedArtifact; backupPath: string | null } {
+  const srcAbs = resolveSafePath(params.sourcePath);
+  if (!fs.existsSync(srcAbs)) {
+    throw new Error(`Origem não encontrada: ${params.sourcePath}`);
+  }
+  const destAbs = resolveSafePath(params.destinationPath);
+  let backupPath: string | null = null;
+  if (fs.existsSync(destAbs) && fs.statSync(destAbs).isFile()) {
+    backupPath = createBackupIfExists(destAbs);
+  }
+  fs.mkdirSync(path.dirname(destAbs), { recursive: true });
+  fs.cpSync(srcAbs, destAbs, { recursive: true, force: true });
+  const isDir = fs.statSync(destAbs).isDirectory();
+  return {
+    artifact: makeArtifact(destAbs, isDir ? 'project' : 'file'),
+    backupPath,
+  };
+}
+
+/**
+ * Safely moves or renames a file or directory inside the isolated workspace with overwrite backup.
+ */
+export function moveWorkspaceEntrySafe(params: {
+  sourcePath: string;
+  destinationPath: string;
+}): { from: string; to: string; artifact: GeneratedArtifact; backupPath: string | null } {
+  const srcAbs = resolveSafePath(params.sourcePath);
+  if (!fs.existsSync(srcAbs)) {
+    throw new Error(`Origem não encontrada: ${params.sourcePath}`);
+  }
+  const destAbs = resolveSafePath(params.destinationPath);
+  if (srcAbs === destAbs) {
+    const isDir = fs.statSync(destAbs).isDirectory();
+    return {
+      from: toRelativePosix(srcAbs),
+      to: toRelativePosix(destAbs),
+      artifact: makeArtifact(destAbs, isDir ? 'project' : 'file'),
+      backupPath: null,
+    };
+  }
+  let backupPath: string | null = null;
+  if (fs.existsSync(destAbs) && fs.statSync(destAbs).isFile()) {
+    backupPath = createBackupIfExists(destAbs);
+  }
+  fs.mkdirSync(path.dirname(destAbs), { recursive: true });
+  fs.renameSync(srcAbs, destAbs);
+  const isDir = fs.statSync(destAbs).isDirectory();
+  return {
+    from: toRelativePosix(srcAbs),
+    to: toRelativePosix(destAbs),
+    artifact: makeArtifact(destAbs, isDir ? 'project' : 'file'),
+    backupPath,
+  };
+}
+
+export function renameWorkspaceEntry(params: {
+  sourcePath: string;
+  newName: string;
+}): { from: string; to: string; artifact: GeneratedArtifact; backupPath: string | null } {
+  const srcAbs = resolveSafePath(params.sourcePath);
+  if (!fs.existsSync(srcAbs)) {
+    throw new Error(`Item não encontrado: ${params.sourcePath}`);
+  }
+  const cleanName = sanitizeSegment(path.basename(params.newName || ''));
+  if (!cleanName) {
+    throw new Error('Informe um novo nome válido.');
+  }
+  const parentRel = toRelativePosix(path.dirname(srcAbs));
+  const destRel = parentRel && parentRel !== '.' ? `${parentRel}/${cleanName}` : cleanName;
+  return moveWorkspaceEntrySafe({
+    sourcePath: toRelativePosix(srcAbs),
+    destinationPath: destRel,
+  });
+}
+

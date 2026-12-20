@@ -96,17 +96,165 @@ const WIN_APP_ALIASES = {
   powershell: { cmd: 'powershell.exe', args: [] },
   terminal: { cmd: 'wt.exe', args: [] },
   vscode: { cmd: 'code', args: [] },
+  'vs code': { cmd: 'code', args: [] },
   'visual studio code': { cmd: 'code', args: [] },
+  brackets: { cmd: 'Brackets.exe', args: [] },
+  cursor: { cmd: 'cursor', args: [] },
+  'roblox studio': { cmd: 'explorer.exe', args: ['roblox-studio:'] },
+  robloxstudio: { cmd: 'explorer.exe', args: ['roblox-studio:'] },
+  roblox: { cmd: 'explorer.exe', args: ['roblox:'] },
   edge: { cmd: 'msedge.exe', args: [] },
   chrome: { cmd: 'chrome.exe', args: [] },
   'google chrome': { cmd: 'chrome.exe', args: [] },
+  firefox: { cmd: 'firefox.exe', args: [] },
+  brave: { cmd: 'brave.exe', args: [] },
   taskmgr: { cmd: 'taskmgr.exe', args: [] },
   'gerenciador de tarefas': { cmd: 'taskmgr.exe', args: [] },
   spotify: { cmd: 'explorer.exe', args: ['spotify:'] },
+  discord: { cmd: 'explorer.exe', args: ['discord:'] },
   configuracoes: { cmd: 'explorer.exe', args: ['ms-settings:'] },
   settings: { cmd: 'explorer.exe', args: ['ms-settings:'] },
-  blender: { cmd: 'blender.exe', args: [] },
 };
+
+// Tracked reusable browser windows so music/YouTube/site changes reuse the same tab unless newTab=true
+const managedTabs = new Map(); // id -> { id, key, win, title, url, updatedAt }
+let lastActiveTabId = null;
+
+function classifyTabKey(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host.includes('youtube.com') || host === 'youtu.be' || host.includes('music.youtube')) {
+      return 'youtube';
+    }
+    if (host.includes('spotify.com')) return 'spotify';
+    return host;
+  } catch {
+    return 'web';
+  }
+}
+
+function getManagedTabList() {
+  const out = [];
+  for (const [id, entry] of managedTabs.entries()) {
+    if (!entry.win || entry.win.isDestroyed()) {
+      managedTabs.delete(id);
+      continue;
+    }
+    out.push({
+      id,
+      title: entry.win.getTitle() || entry.title || entry.url,
+      url: entry.win.webContents.getURL() || entry.url,
+      active: id === lastActiveTabId,
+      updatedAt: entry.updatedAt,
+    });
+  }
+  return out;
+}
+
+function openOrReuseManagedTab(rawUrl, options = {}) {
+  const parsed = new URL(String(rawUrl || ''));
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { ok: false, error: 'Apenas URLs HTTP/HTTPS são permitidas.' };
+  }
+  if (parsed.pathname.startsWith('/__/auth/handler')) {
+    return { ok: false, error: 'URL de autenticação bloqueada.' };
+  }
+  const safeUrl = parsed.toString();
+  const newTab = Boolean(options.newTab);
+  const key = options.tabKey || classifyTabKey(safeUrl);
+
+  // Clean up destroyed entries
+  for (const [id, entry] of managedTabs.entries()) {
+    if (!entry.win || entry.win.isDestroyed()) managedTabs.delete(id);
+  }
+
+  let targetEntry = null;
+  if (!newTab) {
+    // 1. Prefer existing tab for the same site/category (e.g., YouTube -> YouTube)
+    for (const entry of managedTabs.values()) {
+      if (entry.key === key && !entry.win.isDestroyed()) {
+        targetEntry = entry;
+        break;
+      }
+    }
+    // 2. Otherwise reuse requested tabId or last active managed tab if explicit
+    if (!targetEntry && options.tabId && managedTabs.has(options.tabId)) {
+      const candidate = managedTabs.get(options.tabId);
+      if (candidate?.win && !candidate.win.isDestroyed()) targetEntry = candidate;
+    }
+  }
+
+  if (targetEntry) {
+    targetEntry.url = safeUrl;
+    targetEntry.key = key;
+    targetEntry.updatedAt = new Date().toISOString();
+    lastActiveTabId = targetEntry.id;
+    targetEntry.win.loadURL(safeUrl).catch(() => {});
+    if (targetEntry.win.isMinimized()) targetEntry.win.restore();
+    targetEntry.win.show();
+    targetEntry.win.focus();
+    return { ok: true, reused: true, tabId: targetEntry.id, url: safeUrl, tabs: getManagedTabList() };
+  }
+
+  const tabId = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const win = new BrowserWindow({
+    width: 1180,
+    height: 760,
+    backgroundColor: '#000000',
+    title: 'TROPA Navegador',
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  const entry = {
+    id: tabId,
+    key,
+    win,
+    title: safeUrl,
+    url: safeUrl,
+    updatedAt: new Date().toISOString(),
+  };
+  managedTabs.set(tabId, entry);
+  lastActiveTabId = tabId;
+
+  win.on('focus', () => {
+    lastActiveTabId = tabId;
+  });
+  win.on('page-title-updated', (_ev, title) => {
+    entry.title = title;
+    entry.updatedAt = new Date().toISOString();
+  });
+  win.webContents.on('did-navigate', (_ev, navUrl) => {
+    entry.url = navUrl;
+    entry.key = classifyTabKey(navUrl);
+    entry.updatedAt = new Date().toISOString();
+  });
+  // Keep links inside the SAME window instead of spawning duplicate browser tabs
+  win.webContents.setWindowOpenHandler(({ url: childUrl }) => {
+    try {
+      const cp = new URL(childUrl);
+      if (cp.protocol === 'https:' || cp.protocol === 'http:') {
+        win.loadURL(cp.toString()).catch(() => {});
+      }
+    } catch {
+      // Ignore invalid URLs
+    }
+    return { action: 'deny' };
+  });
+  win.on('closed', () => {
+    managedTabs.delete(tabId);
+    if (lastActiveTabId === tabId) {
+      const remaining = Array.from(managedTabs.keys());
+      lastActiveTabId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
+    }
+  });
+  win.loadURL(safeUrl).catch(() => {});
+  return { ok: true, reused: false, tabId, url: safeUrl, tabs: getManagedTabList() };
+}
 
 function readPermissions() {
   try {
@@ -204,6 +352,8 @@ function startLocalBackend() {
   if (!fs.existsSync(distServer)) return;
 
   const vaultFile = path.join(app.getPath('userData'), 'provider-vault.enc');
+  const privateHistoryFile = path.join(app.getPath('userData'), 'private-call-history.enc');
+  const mcpFile = path.join(app.getPath('userData'), 'mcp-connections.json');
   const workspaceDir = WORKSPACE_DIR();
   fs.mkdirSync(workspaceDir, { recursive: true });
   backendProcess = spawn(process.execPath, [distServer], {
@@ -214,6 +364,8 @@ function startLocalBackend() {
       NODE_ENV: 'production',
       PORT: '3000',
       TROPA_VAULT_FILE: vaultFile,
+      TROPA_PRIVATE_HISTORY_FILE: privateHistoryFile,
+      TROPA_MCP_FILE: mcpFile,
       TROPA_WORKSPACE_DIR: workspaceDir,
     },
     stdio: 'ignore',
@@ -231,7 +383,7 @@ async function createWindow(startMinimized) {
     minHeight: 620,
     show: !startMinimized,
     backgroundColor: '#000000',
-    title: 'TROPA AI 4.1',
+    title: 'TROPA AI 4.2',
     icon,
     autoHideMenuBar: true,
     webPreferences: {
@@ -552,19 +704,62 @@ if (!gotLock) {
       }
     });
 
-    ipcMain.handle('tropa:open-external-url', async (_event, rawUrl) => {
+    ipcMain.handle('tropa:open-external-url', async (_event, rawUrl, options) => {
       try {
-        const parsed = new URL(String(rawUrl || ''));
-        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-          return { ok: false, error: 'Apenas URLs HTTP/HTTPS são permitidas.' };
+        if (options && options.external === true) {
+          const parsed = new URL(String(rawUrl || ''));
+          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+            return { ok: false, error: 'Apenas URLs HTTP/HTTPS são permitidas.' };
+          }
+          if (parsed.pathname.startsWith('/__/auth/handler')) {
+            return { ok: false, error: 'URL de autenticação bloqueada.' };
+          }
+          await shell.openExternal(parsed.toString());
+          return { ok: true, reused: false, url: parsed.toString() };
         }
-        if (parsed.pathname.startsWith('/__/auth/handler')) {
-          return { ok: false, error: 'URL de autenticação bloqueada.' };
-        }
-        await shell.openExternal(parsed.toString());
-        return { ok: true, url: parsed.toString() };
+        return openOrReuseManagedTab(rawUrl, options || {});
       } catch {
         return { ok: false, error: 'URL inválida.' };
+      }
+    });
+
+    ipcMain.handle('tropa:list-tabs', () => ({ ok: true, tabs: getManagedTabList() }));
+
+    ipcMain.handle('tropa:switch-tab', (_event, tabId) => {
+      const entry = managedTabs.get(String(tabId || ''));
+      if (!entry || !entry.win || entry.win.isDestroyed()) {
+        return { ok: false, error: 'Aba não encontrada.' };
+      }
+      lastActiveTabId = entry.id;
+      if (entry.win.isMinimized()) entry.win.restore();
+      entry.win.show();
+      entry.win.focus();
+      return { ok: true, tabId: entry.id, title: entry.win.getTitle(), url: entry.win.webContents.getURL() };
+    });
+
+    ipcMain.handle('tropa:close-tab', (_event, tabId) => {
+      const entry = managedTabs.get(String(tabId || ''));
+      if (!entry || !entry.win || entry.win.isDestroyed()) {
+        return { ok: false, error: 'Aba não encontrada.' };
+      }
+      entry.win.close();
+      return { ok: true, tabs: getManagedTabList() };
+    });
+
+    ipcMain.handle('tropa:read-active-tab', async (_event, tabId) => {
+      const targetId = tabId ? String(tabId) : lastActiveTabId;
+      const entry = targetId ? managedTabs.get(targetId) : null;
+      if (!entry || !entry.win || entry.win.isDestroyed()) {
+        return { ok: false, error: 'Nenhuma aba gerenciada aberta no momento.' };
+      }
+      try {
+        const result = await entry.win.webContents.executeJavaScript(
+          '({ title: document.title || "", url: location.href, text: (document.body?.innerText || "").slice(0, 8000) })',
+          true
+        );
+        return { ok: true, ...result };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Não foi possível ler o conteúdo da aba.' };
       }
     });
 
@@ -592,46 +787,240 @@ if (!gotLock) {
     });
 
     ipcMain.handle('tropa:launch-app', (_event, appName) => {
-      const key = String(appName || '').trim().toLowerCase();
-      if (!key) return { ok: false, error: 'Informe o nome do aplicativo.' };
-      if (process.platform !== 'win32') {
-        return {
-          ok: false,
-          unsupported: true,
-          error: `Abertura nativa do app "${appName}" disponível somente no Windows 11.`,
-        };
-      }
-      const mapped = WIN_APP_ALIASES[key];
-      if (!mapped) {
-        // Strict allowlist check for safe .exe names without path traversal or shell metacharacters
-        if (!/^[a-zA-Z0-9 _.-]{2,40}$/.test(key)) {
-          return { ok: false, error: `Aplicativo não reconhecido ou bloqueado: ${appName}` };
+      return new Promise((resolve) => {
+        const rawName = String(appName || '').trim();
+        const key = rawName.toLowerCase();
+        if (!key) {
+          resolve({ ok: false, error: 'Informe o nome do aplicativo.' });
+          return;
         }
-        try {
-          const child = spawn('explorer.exe', [`shell:AppsFolder`], {
+        if (process.platform !== 'win32') {
+          resolve({
+            ok: false,
+            unsupported: true,
+            error: `Abertura nativa do app "${rawName}" disponível somente no Windows 11.`,
+          });
+          return;
+        }
+        const mapped = WIN_APP_ALIASES[key];
+        if (mapped) {
+          try {
+            const child = spawn(mapped.cmd, mapped.args, {
+              detached: true,
+              stdio: 'ignore',
+              windowsHide: false,
+            });
+            child.on('error', () => {});
+            child.unref();
+            resolve({ ok: true, app: key, command: mapped.cmd });
+            return;
+          } catch (err) {
+            resolve({ ok: false, error: err?.message || `Falha ao abrir ${rawName}.` });
+            return;
+          }
+        }
+        // Smart Windows discovery via Get-StartApps (never interpolates user text directly into PowerShell syntax)
+        if (!/^[a-zA-Z0-9 ._-]{2,50}$/.test(rawName)) {
+          resolve({ ok: false, error: `Nome de aplicativo inválido: ${rawName}` });
+          return;
+        }
+        const psScript = [
+          '$needle = $env:TROPA_APP_NAME',
+          '$match = Get-StartApps | Where-Object { $_.Name -like "*$needle*" } | Select-Object -First 1',
+          'if ($match) { Start-Process ("shell:AppsFolder\\" + $match.AppID); Write-Output ("FOUND:" + $match.Name); exit 0 }',
+          'exit 1',
+        ].join('; ');
+        execFile(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', psScript],
+          { windowsHide: true, timeout: 9000, env: { ...process.env, TROPA_APP_NAME: rawName } },
+          (err, stdout) => {
+            const out = String(stdout || '').trim();
+            if (!err && out.startsWith('FOUND:')) {
+              resolve({ ok: true, app: out.slice(6), discovered: true });
+              return;
+            }
+            resolve({
+              ok: false,
+              error: `Aplicativo "${rawName}" não foi encontrado nos apps instalados do Windows.`,
+            });
+          }
+        );
+      });
+    });
+
+    ipcMain.handle('tropa:close-app', (_event, appName) => {
+      return new Promise((resolve) => {
+        const raw = String(appName || '').trim().toLowerCase();
+        if (!raw) {
+          resolve({ ok: false, error: 'Informe o nome do aplicativo para fechar.' });
+          return;
+        }
+        if (process.platform !== 'win32') {
+          resolve({ ok: false, unsupported: true, error: 'Fechar aplicativos disponível somente no Windows 11.' });
+          return;
+        }
+        const exeMap = {
+          notepad: 'notepad.exe',
+          'bloco de notas': 'notepad.exe',
+          calc: 'CalculatorApp.exe',
+          calculadora: 'CalculatorApp.exe',
+          vscode: 'Code.exe',
+          'vs code': 'Code.exe',
+          'visual studio code': 'Code.exe',
+          brackets: 'Brackets.exe',
+          cursor: 'Cursor.exe',
+          'roblox studio': 'RobloxStudioBeta.exe',
+          robloxstudio: 'RobloxStudioBeta.exe',
+          spotify: 'Spotify.exe',
+          chrome: 'chrome.exe',
+          'google chrome': 'chrome.exe',
+          edge: 'msedge.exe',
+          discord: 'Discord.exe',
+          paint: 'mspaint.exe',
+        };
+        const target = exeMap[raw] || (raw.endsWith('.exe') ? raw : `${raw}.exe`);
+        if (!/^[a-zA-Z0-9_.-]{2,50}\.exe$/i.test(target)) {
+          resolve({ ok: false, error: `Nome de processo inválido: ${appName}` });
+          return;
+        }
+        // Never allow killing critical OS processes
+        const blocked = new Set(['explorer.exe', 'winlogon.exe', 'csrss.exe', 'svchost.exe', 'services.exe', 'lsass.exe', 'dwm.exe', 'system.exe']);
+        if (blocked.has(target.toLowerCase())) {
+          resolve({ ok: false, error: `Por segurança, não posso encerrar "${target}".` });
+          return;
+        }
+        execFile('taskkill.exe', ['/IM', target], { windowsHide: true, timeout: 6000 }, (err, stdout, stderr) => {
+          if (err) {
+            resolve({ ok: false, error: stderr?.trim() || `Não foi possível fechar ${raw} (verifique se está aberto).` });
+            return;
+          }
+          resolve({ ok: true, process: target, output: String(stdout || '').trim() });
+        });
+      });
+    });
+
+    ipcMain.handle('tropa:media-control', (_event, action) => {
+      return new Promise((resolve) => {
+        const keyMap = {
+          play_pause: 179, // VK_MEDIA_PLAY_PAUSE
+          play: 179,
+          pause: 179,
+          next: 176,       // VK_MEDIA_NEXT_TRACK
+          prev: 177,       // VK_MEDIA_PREV_TRACK
+          previous: 177,
+          stop: 178,       // VK_MEDIA_STOP
+          volume_mute: 173,
+          mute: 173,
+          volume_down: 174,
+          volume_up: 175,
+        };
+        const code = keyMap[String(action || '').trim().toLowerCase()];
+        if (!code) {
+          resolve({ ok: false, error: `Ação de mídia inválida: ${action}` });
+          return;
+        }
+        if (process.platform !== 'win32') {
+          resolve({
+            ok: false,
+            unsupported: true,
+            error: 'Controle de mídia do sistema disponível somente no Windows 11.',
+          });
+          return;
+        }
+        const repeat = action === 'volume_up' || action === 'volume_down' ? 4 : 1;
+        const psScript = `$ws = New-Object -ComObject WScript.Shell; 1..${repeat} | ForEach-Object { $ws.SendKeys([char]${code}); Start-Sleep -Milliseconds 30 }`;
+        execFile(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', psScript],
+          { windowsHide: true, timeout: 6000 },
+          (err) => {
+            if (err) {
+              resolve({ ok: false, error: err.message });
+              return;
+            }
+            resolve({ ok: true, action });
+          }
+        );
+      });
+    });
+
+    ipcMain.handle('tropa:media-status', () => {
+      return new Promise((resolve) => {
+        if (process.platform !== 'win32') {
+          resolve({ ok: false, unsupported: true, playingApp: null, tabs: getManagedTabList() });
+          return;
+        }
+        const psScript =
+          'Get-Process | Where-Object { $_.ProcessName -match "Spotify|chrome|msedge|vlc|wmplayer" -and $_.MainWindowTitle -ne "" } | Select-Object ProcessName,MainWindowTitle | ConvertTo-Json -Compress';
+        execFile(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', psScript],
+          { windowsHide: true, timeout: 5000 },
+          (err, stdout) => {
+            if (err || !stdout?.trim()) {
+              resolve({ ok: true, players: [], tabs: getManagedTabList() });
+              return;
+            }
+            try {
+              const parsed = JSON.parse(stdout.trim());
+              const arr = Array.isArray(parsed) ? parsed : [parsed];
+              resolve({
+                ok: true,
+                players: arr.map((p) => ({
+                  processName: String(p.ProcessName || ''),
+                  title: String(p.MainWindowTitle || ''),
+                })),
+                tabs: getManagedTabList(),
+              });
+            } catch {
+              resolve({ ok: true, players: [], tabs: getManagedTabList() });
+            }
+          }
+        );
+      });
+    });
+
+    ipcMain.handle('tropa:system-power', (_event, payload) => {
+      const action = String(payload?.action || '').toLowerCase();
+      if (payload?.confirmedByUser !== true) {
+        return { ok: false, error: 'Ação de energia exige confirmação explícita do usuário.' };
+      }
+      if (process.platform !== 'win32') {
+        return { ok: false, unsupported: true, error: 'Controle de energia disponível somente no Windows 11.' };
+      }
+      try {
+        if (action === 'shutdown') {
+          spawn('shutdown.exe', ['/s', '/t', '10', '/c', 'TROPA AI: desligando em 10 segundos.'], {
             detached: true,
             stdio: 'ignore',
             windowsHide: true,
-          });
-          child.unref();
-          return {
-            ok: false,
-            error: `Aplicativo "${appName}" não está na lista direta. Abri a pasta de aplicativos do Windows para você escolher.`,
-          };
-        } catch (err) {
-          return { ok: false, error: err?.message || 'Falha ao iniciar aplicativo.' };
+          }).unref();
+          return { ok: true, action, message: 'Desligamento agendado em 10 segundos (salve seus arquivos).' };
         }
-      }
-      try {
-        const child = spawn(mapped.cmd, mapped.args, {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: false,
-        });
-        child.unref();
-        return { ok: true, app: key, command: mapped.cmd };
+        if (action === 'restart') {
+          spawn('shutdown.exe', ['/r', '/t', '10', '/c', 'TROPA AI: reiniciando em 10 segundos.'], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+          }).unref();
+          return { ok: true, action, message: 'Reinicialização agendada em 10 segundos.' };
+        }
+        if (action === 'abort_power') {
+          spawn('shutdown.exe', ['/a'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+          return { ok: true, action, message: 'Desligamento/reinicialização cancelado.' };
+        }
+        if (action === 'lock') {
+          spawn('rundll32.exe', ['user32.dll,LockWorkStation'], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+          }).unref();
+          return { ok: true, action, message: 'Sessão do Windows bloqueada.' };
+        }
+        return { ok: false, error: `Ação de energia desconhecida: ${action}` };
       } catch (err) {
-        return { ok: false, error: err?.message || `Falha ao abrir ${appName}.` };
+        return { ok: false, error: err?.message || 'Falha ao executar comando de energia.' };
       }
     });
 

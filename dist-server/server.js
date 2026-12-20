@@ -50,10 +50,10 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 // node_modules/dotenv/lib/main.js
 var require_main = __commonJS({
   "node_modules/dotenv/lib/main.js"(exports, module) {
-    var fs6 = __require("fs");
-    var path5 = __require("path");
-    var os2 = __require("os");
-    var crypto3 = __require("crypto");
+    var fs8 = __require("fs");
+    var path7 = __require("path");
+    var os4 = __require("os");
+    var crypto5 = __require("crypto");
     var TIPS = [
       "\u25C8 encrypted .env [www.dotenvx.com]",
       "\u25C8 secrets for agents [www.dotenvx.com]",
@@ -182,7 +182,7 @@ var require_main = __commonJS({
       if (options && options.path && options.path.length > 0) {
         if (Array.isArray(options.path)) {
           for (const filepath of options.path) {
-            if (fs6.existsSync(filepath)) {
+            if (fs8.existsSync(filepath)) {
               possibleVaultPath = filepath.endsWith(".vault") ? filepath : `${filepath}.vault`;
             }
           }
@@ -190,15 +190,15 @@ var require_main = __commonJS({
           possibleVaultPath = options.path.endsWith(".vault") ? options.path : `${options.path}.vault`;
         }
       } else {
-        possibleVaultPath = path5.resolve(process.cwd(), ".env.vault");
+        possibleVaultPath = path7.resolve(process.cwd(), ".env.vault");
       }
-      if (fs6.existsSync(possibleVaultPath)) {
+      if (fs8.existsSync(possibleVaultPath)) {
         return possibleVaultPath;
       }
       return null;
     }
     function _resolveHome(envPath) {
-      return envPath[0] === "~" ? path5.join(os2.homedir(), envPath.slice(1)) : envPath;
+      return envPath[0] === "~" ? path7.join(os4.homedir(), envPath.slice(1)) : envPath;
     }
     function _configVault(options) {
       const debug = parseBoolean(process.env.DOTENV_CONFIG_DEBUG || options && options.debug);
@@ -215,7 +215,7 @@ var require_main = __commonJS({
       return { parsed };
     }
     function configDotenv(options) {
-      const dotenvPath = path5.resolve(process.cwd(), ".env");
+      const dotenvPath = path7.resolve(process.cwd(), ".env");
       let encoding = "utf8";
       let processEnv = process.env;
       if (options && options.processEnv != null) {
@@ -243,13 +243,13 @@ var require_main = __commonJS({
       }
       let lastError;
       const parsedAll = {};
-      for (const path6 of optionPaths) {
+      for (const path8 of optionPaths) {
         try {
-          const parsed = DotenvModule.parse(fs6.readFileSync(path6, { encoding }));
+          const parsed = DotenvModule.parse(fs8.readFileSync(path8, { encoding }));
           DotenvModule.populate(parsedAll, parsed, options);
         } catch (e2) {
           if (debug) {
-            _debug(`failed to load ${path6} ${e2.message}`);
+            _debug(`failed to load ${path8} ${e2.message}`);
           }
           lastError = e2;
         }
@@ -262,7 +262,7 @@ var require_main = __commonJS({
         const shortPaths = [];
         for (const filePath of optionPaths) {
           try {
-            const relative = path5.relative(process.cwd(), filePath);
+            const relative = path7.relative(process.cwd(), filePath);
             shortPaths.push(relative);
           } catch (e2) {
             if (debug) {
@@ -297,7 +297,7 @@ var require_main = __commonJS({
       const authTag = ciphertext.subarray(-16);
       ciphertext = ciphertext.subarray(12, -16);
       try {
-        const aesgcm = crypto3.createDecipheriv("aes-256-gcm", key, nonce);
+        const aesgcm = crypto5.createDecipheriv("aes-256-gcm", key, nonce);
         aesgcm.setAuthTag(authTag);
         return `${aesgcm.update(ciphertext)}${aesgcm.final()}`;
       } catch (error) {
@@ -1672,14 +1672,14 @@ var require_node = __commonJS({
           }
           break;
         case "FILE":
-          var fs6 = __require("fs");
-          stream2 = new fs6.SyncWriteStream(fd2, { autoClose: false });
+          var fs8 = __require("fs");
+          stream2 = new fs8.SyncWriteStream(fd2, { autoClose: false });
           stream2._type = "fs";
           break;
         case "PIPE":
         case "TCP":
-          var net = __require("net");
-          stream2 = new net.Socket({
+          var net2 = __require("net");
+          stream2 = new net2.Socket({
             fd: fd2,
             readable: false,
             writable: true
@@ -14475,11 +14475,11 @@ var require_mime_types = __commonJS({
       }
       return exts[0];
     }
-    function lookup(path5) {
-      if (!path5 || typeof path5 !== "string") {
+    function lookup(path7) {
+      if (!path7 || typeof path7 !== "string") {
         return false;
       }
-      var extension3 = extname("x." + path5).toLowerCase().substr(1);
+      var extension3 = extname("x." + path7).toLowerCase().substr(1);
       if (!extension3) {
         return false;
       }
@@ -18880,7 +18880,7 @@ var require_path_to_regexp = __commonJS({
   "node_modules/path-to-regexp/index.js"(exports, module) {
     module.exports = pathToRegexp;
     var MATCHING_GROUP_REGEXP = /\\.|\((?:\?<(.*?)>)?(?!\?)/g;
-    function pathToRegexp(path5, keys, options) {
+    function pathToRegexp(path7, keys, options) {
       options = options || {};
       keys = keys || [];
       var strict = options.strict;
@@ -18894,8 +18894,8 @@ var require_path_to_regexp = __commonJS({
       var pos = 0;
       var backtrack = "";
       var m2;
-      if (path5 instanceof RegExp) {
-        while (m2 = MATCHING_GROUP_REGEXP.exec(path5.source)) {
+      if (path7 instanceof RegExp) {
+        while (m2 = MATCHING_GROUP_REGEXP.exec(path7.source)) {
           if (m2[0][0] === "\\") continue;
           keys.push({
             name: m2[1] || name++,
@@ -18903,18 +18903,18 @@ var require_path_to_regexp = __commonJS({
             offset: m2.index
           });
         }
-        return path5;
+        return path7;
       }
-      if (Array.isArray(path5)) {
-        path5 = path5.map(function(value) {
+      if (Array.isArray(path7)) {
+        path7 = path7.map(function(value) {
           return pathToRegexp(value, keys, options).source;
         });
-        return new RegExp(path5.join("|"), flags);
+        return new RegExp(path7.join("|"), flags);
       }
-      if (typeof path5 !== "string") {
+      if (typeof path7 !== "string") {
         throw new TypeError("path must be a string, array of strings, or regular expression");
       }
-      path5 = path5.replace(
+      path7 = path7.replace(
         /\\.|(\/)?(\.)?:(\w+)(\(.*?\))?(\*)?(\?)?|[.*]|\/\(/g,
         function(match2, slash, format, key, capture, star, optional, offset) {
           if (match2[0] === "\\") {
@@ -18931,7 +18931,7 @@ var require_path_to_regexp = __commonJS({
           if (slash || format) {
             backtrack = "";
           } else {
-            backtrack += path5.slice(pos, offset);
+            backtrack += path7.slice(pos, offset);
           }
           pos = offset + match2.length;
           if (match2 === "*") {
@@ -18961,7 +18961,7 @@ var require_path_to_regexp = __commonJS({
           return result;
         }
       );
-      while (m2 = MATCHING_GROUP_REGEXP.exec(path5)) {
+      while (m2 = MATCHING_GROUP_REGEXP.exec(path7)) {
         if (m2[0][0] === "\\") continue;
         if (keysOffset + i2 === keys.length || keys[keysOffset + i2].offset > m2.index) {
           keys.splice(keysOffset + i2, 0, {
@@ -18973,13 +18973,13 @@ var require_path_to_regexp = __commonJS({
         }
         i2++;
       }
-      path5 += strict ? "" : path5[path5.length - 1] === "/" ? "?" : "/?";
+      path7 += strict ? "" : path7[path7.length - 1] === "/" ? "?" : "/?";
       if (end) {
-        path5 += "$";
-      } else if (path5[path5.length - 1] !== "/") {
-        path5 += lookahead ? "(?=/|$)" : "(?:/|$)";
+        path7 += "$";
+      } else if (path7[path7.length - 1] !== "/") {
+        path7 += lookahead ? "(?=/|$)" : "(?:/|$)";
       }
-      return new RegExp("^" + path5, flags);
+      return new RegExp("^" + path7, flags);
     }
   }
 });
@@ -18992,19 +18992,19 @@ var require_layer = __commonJS({
     var debug = require_src()("express:router:layer");
     var hasOwnProperty = Object.prototype.hasOwnProperty;
     module.exports = Layer;
-    function Layer(path5, options, fn) {
+    function Layer(path7, options, fn) {
       if (!(this instanceof Layer)) {
-        return new Layer(path5, options, fn);
+        return new Layer(path7, options, fn);
       }
-      debug("new %o", path5);
+      debug("new %o", path7);
       var opts = options || {};
       this.handle = fn;
       this.name = fn.name || "<anonymous>";
       this.params = void 0;
       this.path = void 0;
-      this.regexp = pathRegexp(path5, this.keys = [], opts);
-      this.regexp.fast_star = path5 === "*";
-      this.regexp.fast_slash = path5 === "/" && opts.end === false;
+      this.regexp = pathRegexp(path7, this.keys = [], opts);
+      this.regexp.fast_star = path7 === "*";
+      this.regexp.fast_slash = path7 === "/" && opts.end === false;
     }
     Layer.prototype.handle_error = function handle_error(error, req, res, next) {
       var fn = this.handle;
@@ -19028,20 +19028,20 @@ var require_layer = __commonJS({
         next(err);
       }
     };
-    Layer.prototype.match = function match2(path5) {
+    Layer.prototype.match = function match2(path7) {
       var match3;
-      if (path5 != null) {
+      if (path7 != null) {
         if (this.regexp.fast_slash) {
           this.params = {};
           this.path = "";
           return true;
         }
         if (this.regexp.fast_star) {
-          this.params = { "0": decode_param(path5) };
-          this.path = path5;
+          this.params = { "0": decode_param(path7) };
+          this.path = path7;
           return true;
         }
-        match3 = this.regexp.exec(path5);
+        match3 = this.regexp.exec(path7);
       }
       if (!match3) {
         this.params = void 0;
@@ -19134,10 +19134,10 @@ var require_route = __commonJS({
     var slice = Array.prototype.slice;
     var toString = Object.prototype.toString;
     module.exports = Route;
-    function Route(path5) {
-      this.path = path5;
+    function Route(path7) {
+      this.path = path7;
       this.stack = [];
-      debug("new %o", path5);
+      debug("new %o", path7);
       this.methods = {};
     }
     Route.prototype._handles_method = function _handles_method(method) {
@@ -19349,8 +19349,8 @@ var require_router = __commonJS({
         if (++sync > 100) {
           return setImmediate(next, err);
         }
-        var path5 = getPathname(req);
-        if (path5 == null) {
+        var path7 = getPathname(req);
+        if (path7 == null) {
           return done(layerError);
         }
         var layer;
@@ -19358,7 +19358,7 @@ var require_router = __commonJS({
         var route;
         while (match2 !== true && idx < stack.length) {
           layer = stack[idx++];
-          match2 = matchLayer(layer, path5);
+          match2 = matchLayer(layer, path7);
           route = layer.route;
           if (typeof match2 !== "boolean") {
             layerError = layerError || match2;
@@ -19396,18 +19396,18 @@ var require_router = __commonJS({
           } else if (route) {
             layer.handle_request(req, res, next);
           } else {
-            trim_prefix(layer, layerError, layerPath, path5);
+            trim_prefix(layer, layerError, layerPath, path7);
           }
           sync = 0;
         });
       }
-      function trim_prefix(layer, layerError, layerPath, path5) {
+      function trim_prefix(layer, layerError, layerPath, path7) {
         if (layerPath.length !== 0) {
-          if (layerPath !== path5.slice(0, layerPath.length)) {
+          if (layerPath !== path7.slice(0, layerPath.length)) {
             next(layerError);
             return;
           }
-          var c = path5[layerPath.length];
+          var c = path7[layerPath.length];
           if (c && c !== "/" && c !== ".") return next(layerError);
           debug("trim prefix (%s) from url %s", layerPath, req.url);
           removed = layerPath;
@@ -19485,7 +19485,7 @@ var require_router = __commonJS({
     };
     proto.use = function use(fn) {
       var offset = 0;
-      var path5 = "/";
+      var path7 = "/";
       if (typeof fn !== "function") {
         var arg = fn;
         while (Array.isArray(arg) && arg.length !== 0) {
@@ -19493,7 +19493,7 @@ var require_router = __commonJS({
         }
         if (typeof arg !== "function") {
           offset = 1;
-          path5 = fn;
+          path7 = fn;
         }
       }
       var callbacks = flatten(slice.call(arguments, offset));
@@ -19505,8 +19505,8 @@ var require_router = __commonJS({
         if (typeof fn !== "function") {
           throw new TypeError("Router.use() requires a middleware function but got a " + gettype(fn));
         }
-        debug("use %o %s", path5, fn.name || "<anonymous>");
-        var layer = new Layer(path5, {
+        debug("use %o %s", path7, fn.name || "<anonymous>");
+        var layer = new Layer(path7, {
           sensitive: this.caseSensitive,
           strict: false,
           end: false
@@ -19516,9 +19516,9 @@ var require_router = __commonJS({
       }
       return this;
     };
-    proto.route = function route(path5) {
-      var route2 = new Route(path5);
-      var layer = new Layer(path5, {
+    proto.route = function route(path7) {
+      var route2 = new Route(path7);
+      var layer = new Layer(path7, {
         sensitive: this.caseSensitive,
         strict: this.strict,
         end: true
@@ -19528,8 +19528,8 @@ var require_router = __commonJS({
       return route2;
     };
     methods.concat("all").forEach(function(method) {
-      proto[method] = function(path5) {
-        var route = this.route(path5);
+      proto[method] = function(path7) {
+        var route = this.route(path7);
         route[method].apply(route, slice.call(arguments, 1));
         return this;
       };
@@ -19565,9 +19565,9 @@ var require_router = __commonJS({
       }
       return toString.call(obj).replace(objectRegExp, "$1");
     }
-    function matchLayer(layer, path5) {
+    function matchLayer(layer, path7) {
       try {
-        return layer.match(path5);
+        return layer.match(path7);
       } catch (err) {
         return err;
       }
@@ -19685,13 +19685,13 @@ var require_view = __commonJS({
   "node_modules/express/lib/view.js"(exports, module) {
     "use strict";
     var debug = require_src()("express:view");
-    var path5 = __require("path");
-    var fs6 = __require("fs");
-    var dirname = path5.dirname;
-    var basename3 = path5.basename;
-    var extname = path5.extname;
-    var join = path5.join;
-    var resolve = path5.resolve;
+    var path7 = __require("path");
+    var fs8 = __require("fs");
+    var dirname = path7.dirname;
+    var basename3 = path7.basename;
+    var extname = path7.extname;
+    var join = path7.join;
+    var resolve = path7.resolve;
     module.exports = View;
     function View(name, options) {
       var opts = options || {};
@@ -19720,17 +19720,17 @@ var require_view = __commonJS({
       this.path = this.lookup(fileName);
     }
     View.prototype.lookup = function lookup(name) {
-      var path6;
+      var path8;
       var roots = [].concat(this.root);
       debug('lookup "%s"', name);
-      for (var i2 = 0; i2 < roots.length && !path6; i2++) {
+      for (var i2 = 0; i2 < roots.length && !path8; i2++) {
         var root = roots[i2];
         var loc = resolve(root, name);
         var dir = dirname(loc);
         var file = basename3(loc);
-        path6 = this.resolve(dir, file);
+        path8 = this.resolve(dir, file);
       }
-      return path6;
+      return path8;
     };
     View.prototype.render = function render(options, callback) {
       debug('render "%s"', this.path);
@@ -19738,21 +19738,21 @@ var require_view = __commonJS({
     };
     View.prototype.resolve = function resolve2(dir, file) {
       var ext = this.ext;
-      var path6 = join(dir, file);
-      var stat3 = tryStat(path6);
+      var path8 = join(dir, file);
+      var stat3 = tryStat(path8);
       if (stat3 && stat3.isFile()) {
-        return path6;
+        return path8;
       }
-      path6 = join(dir, basename3(file, ext), "index" + ext);
-      stat3 = tryStat(path6);
+      path8 = join(dir, basename3(file, ext), "index" + ext);
+      stat3 = tryStat(path8);
       if (stat3 && stat3.isFile()) {
-        return path6;
+        return path8;
       }
     };
-    function tryStat(path6) {
-      debug('stat "%s"', path6);
+    function tryStat(path8) {
+      debug('stat "%s"', path8);
       try {
-        return fs6.statSync(path6);
+        return fs8.statSync(path8);
       } catch (e2) {
         return void 0;
       }
@@ -19986,14 +19986,14 @@ var require_etag = __commonJS({
   "node_modules/etag/index.js"(exports, module) {
     "use strict";
     module.exports = etag;
-    var crypto3 = __require("crypto");
+    var crypto5 = __require("crypto");
     var Stats = __require("fs").Stats;
     var toString = Object.prototype.toString;
     function entitytag(entity) {
       if (entity.length === 0) {
         return '"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk"';
       }
-      var hash = crypto3.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
+      var hash = crypto5.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
       var len = typeof entity === "string" ? Buffer.byteLength(entity, "utf8") : entity.length;
       return '"' + len.toString(16) + "-" + hash + '"';
     }
@@ -20106,8 +20106,8 @@ var require_types = __commonJS({
 // node_modules/mime/mime.js
 var require_mime = __commonJS({
   "node_modules/mime/mime.js"(exports, module) {
-    var path5 = __require("path");
-    var fs6 = __require("fs");
+    var path7 = __require("path");
+    var fs8 = __require("fs");
     function Mime() {
       this.types = /* @__PURE__ */ Object.create(null);
       this.extensions = /* @__PURE__ */ Object.create(null);
@@ -20128,7 +20128,7 @@ var require_mime = __commonJS({
     };
     Mime.prototype.load = function(file) {
       this._loading = file;
-      var map = {}, content = fs6.readFileSync(file, "ascii"), lines = content.split(/[\r\n]+/);
+      var map = {}, content = fs8.readFileSync(file, "ascii"), lines = content.split(/[\r\n]+/);
       lines.forEach(function(line) {
         var fields = line.replace(/\s*#.*|^\s*|\s*$/g, "").split(/\s+/);
         map[fields.shift()] = fields;
@@ -20136,8 +20136,8 @@ var require_mime = __commonJS({
       this.define(map);
       this._loading = null;
     };
-    Mime.prototype.lookup = function(path6, fallback) {
-      var ext = path6.replace(/^.*[\.\/\\]/, "").toLowerCase();
+    Mime.prototype.lookup = function(path8, fallback) {
+      var ext = path8.replace(/^.*[\.\/\\]/, "").toLowerCase();
       return this.types[ext] || fallback || this.default_type;
     };
     Mime.prototype.extension = function(mimeType) {
@@ -20366,33 +20366,33 @@ var require_send = __commonJS({
     var escapeHtml = require_escape_html();
     var etag = require_etag();
     var fresh = require_fresh();
-    var fs6 = __require("fs");
+    var fs8 = __require("fs");
     var mime = require_mime();
     var ms = require_ms2();
     var onFinished = require_on_finished();
     var parseRange = require_range_parser();
-    var path5 = __require("path");
+    var path7 = __require("path");
     var statuses = require_statuses();
     var Stream4 = __require("stream");
     var util = __require("util");
-    var extname = path5.extname;
-    var join = path5.join;
-    var normalize2 = path5.normalize;
-    var resolve = path5.resolve;
-    var sep = path5.sep;
+    var extname = path7.extname;
+    var join = path7.join;
+    var normalize2 = path7.normalize;
+    var resolve = path7.resolve;
+    var sep = path7.sep;
     var BYTES_RANGE_REGEXP = /^ *bytes=/;
     var MAX_MAXAGE = 60 * 60 * 24 * 365 * 1e3;
     var UP_PATH_REGEXP = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
     module.exports = send;
     module.exports.mime = mime;
-    function send(req, path6, options) {
-      return new SendStream(req, path6, options);
+    function send(req, path8, options) {
+      return new SendStream(req, path8, options);
     }
-    function SendStream(req, path6, options) {
+    function SendStream(req, path8, options) {
       Stream4.call(this);
       var opts = options || {};
       this.options = opts;
-      this.path = path6;
+      this.path = path8;
       this.req = req;
       this._acceptRanges = opts.acceptRanges !== void 0 ? Boolean(opts.acceptRanges) : true;
       this._cacheControl = opts.cacheControl !== void 0 ? Boolean(opts.cacheControl) : true;
@@ -20438,8 +20438,8 @@ var require_send = __commonJS({
       this._index = index2;
       return this;
     }, "send.index: pass index as option");
-    SendStream.prototype.root = function root(path6) {
-      this._root = resolve(String(path6));
+    SendStream.prototype.root = function root(path8) {
+      this._root = resolve(String(path8));
       debug("root %s", this._root);
       return this;
     };
@@ -20552,10 +20552,10 @@ var require_send = __commonJS({
       var lastModified = this.res.getHeader("Last-Modified");
       return parseHttpDate(lastModified) <= parseHttpDate(ifRange);
     };
-    SendStream.prototype.redirect = function redirect(path6) {
+    SendStream.prototype.redirect = function redirect(path8) {
       var res = this.res;
       if (hasListeners(this, "directory")) {
-        this.emit("directory", res, path6);
+        this.emit("directory", res, path8);
         return;
       }
       if (this.hasTrailingSlash()) {
@@ -20575,42 +20575,42 @@ var require_send = __commonJS({
     SendStream.prototype.pipe = function pipe(res) {
       var root = this._root;
       this.res = res;
-      var path6 = decode(this.path);
-      if (path6 === -1) {
+      var path8 = decode(this.path);
+      if (path8 === -1) {
         this.error(400);
         return res;
       }
-      if (~path6.indexOf("\0")) {
+      if (~path8.indexOf("\0")) {
         this.error(400);
         return res;
       }
       var parts;
       if (root !== null) {
-        if (path6) {
-          path6 = normalize2("." + sep + path6);
+        if (path8) {
+          path8 = normalize2("." + sep + path8);
         }
-        if (UP_PATH_REGEXP.test(path6)) {
-          debug('malicious path "%s"', path6);
+        if (UP_PATH_REGEXP.test(path8)) {
+          debug('malicious path "%s"', path8);
           this.error(403);
           return res;
         }
-        parts = path6.split(sep);
-        path6 = normalize2(join(root, path6));
+        parts = path8.split(sep);
+        path8 = normalize2(join(root, path8));
       } else {
-        if (UP_PATH_REGEXP.test(path6)) {
-          debug('malicious path "%s"', path6);
+        if (UP_PATH_REGEXP.test(path8)) {
+          debug('malicious path "%s"', path8);
           this.error(403);
           return res;
         }
-        parts = normalize2(path6).split(sep);
-        path6 = resolve(path6);
+        parts = normalize2(path8).split(sep);
+        path8 = resolve(path8);
       }
       if (containsDotFile(parts)) {
         var access = this._dotfiles;
         if (access === void 0) {
           access = parts[parts.length - 1][0] === "." ? this._hidden ? "allow" : "ignore" : "allow";
         }
-        debug('%s dotfile "%s"', access, path6);
+        debug('%s dotfile "%s"', access, path8);
         switch (access) {
           case "allow":
             break;
@@ -20624,13 +20624,13 @@ var require_send = __commonJS({
         }
       }
       if (this._index.length && this.hasTrailingSlash()) {
-        this.sendIndex(path6);
+        this.sendIndex(path8);
         return res;
       }
-      this.sendFile(path6);
+      this.sendFile(path8);
       return res;
     };
-    SendStream.prototype.send = function send2(path6, stat3) {
+    SendStream.prototype.send = function send2(path8, stat3) {
       var len = stat3.size;
       var options = this.options;
       var opts = {};
@@ -20642,9 +20642,9 @@ var require_send = __commonJS({
         this.headersAlreadySent();
         return;
       }
-      debug('pipe "%s"', path6);
-      this.setHeader(path6, stat3);
-      this.type(path6);
+      debug('pipe "%s"', path8);
+      this.setHeader(path8, stat3);
+      this.type(path8);
       if (this.isConditionalGET()) {
         if (this.isPreconditionFailure()) {
           this.error(412);
@@ -20693,28 +20693,28 @@ var require_send = __commonJS({
         res.end();
         return;
       }
-      this.stream(path6, opts);
+      this.stream(path8, opts);
     };
-    SendStream.prototype.sendFile = function sendFile(path6) {
+    SendStream.prototype.sendFile = function sendFile(path8) {
       var i2 = 0;
       var self2 = this;
-      debug('stat "%s"', path6);
-      fs6.stat(path6, function onstat(err, stat3) {
-        if (err && err.code === "ENOENT" && !extname(path6) && path6[path6.length - 1] !== sep) {
+      debug('stat "%s"', path8);
+      fs8.stat(path8, function onstat(err, stat3) {
+        if (err && err.code === "ENOENT" && !extname(path8) && path8[path8.length - 1] !== sep) {
           return next(err);
         }
         if (err) return self2.onStatError(err);
-        if (stat3.isDirectory()) return self2.redirect(path6);
-        self2.emit("file", path6, stat3);
-        self2.send(path6, stat3);
+        if (stat3.isDirectory()) return self2.redirect(path8);
+        self2.emit("file", path8, stat3);
+        self2.send(path8, stat3);
       });
       function next(err) {
         if (self2._extensions.length <= i2) {
           return err ? self2.onStatError(err) : self2.error(404);
         }
-        var p = path6 + "." + self2._extensions[i2++];
+        var p = path8 + "." + self2._extensions[i2++];
         debug('stat "%s"', p);
-        fs6.stat(p, function(err2, stat3) {
+        fs8.stat(p, function(err2, stat3) {
           if (err2) return next(err2);
           if (stat3.isDirectory()) return next();
           self2.emit("file", p, stat3);
@@ -20722,7 +20722,7 @@ var require_send = __commonJS({
         });
       }
     };
-    SendStream.prototype.sendIndex = function sendIndex(path6) {
+    SendStream.prototype.sendIndex = function sendIndex(path8) {
       var i2 = -1;
       var self2 = this;
       function next(err) {
@@ -20730,9 +20730,9 @@ var require_send = __commonJS({
           if (err) return self2.onStatError(err);
           return self2.error(404);
         }
-        var p = join(path6, self2._index[i2]);
+        var p = join(path8, self2._index[i2]);
         debug('stat "%s"', p);
-        fs6.stat(p, function(err2, stat3) {
+        fs8.stat(p, function(err2, stat3) {
           if (err2) return next(err2);
           if (stat3.isDirectory()) return next();
           self2.emit("file", p, stat3);
@@ -20741,10 +20741,10 @@ var require_send = __commonJS({
       }
       next();
     };
-    SendStream.prototype.stream = function stream(path6, options) {
+    SendStream.prototype.stream = function stream(path8, options) {
       var self2 = this;
       var res = this.res;
-      var stream2 = fs6.createReadStream(path6, options);
+      var stream2 = fs8.createReadStream(path8, options);
       this.emit("stream", stream2);
       stream2.pipe(res);
       function cleanup() {
@@ -20759,10 +20759,10 @@ var require_send = __commonJS({
         self2.emit("end");
       });
     };
-    SendStream.prototype.type = function type(path6) {
+    SendStream.prototype.type = function type(path8) {
       var res = this.res;
       if (res.getHeader("Content-Type")) return;
-      var type2 = mime.lookup(path6);
+      var type2 = mime.lookup(path8);
       if (!type2) {
         debug("no content-type");
         return;
@@ -20771,9 +20771,9 @@ var require_send = __commonJS({
       debug("content-type %s", type2);
       res.setHeader("Content-Type", type2 + (charset ? "; charset=" + charset : ""));
     };
-    SendStream.prototype.setHeader = function setHeader(path6, stat3) {
+    SendStream.prototype.setHeader = function setHeader(path8, stat3) {
       var res = this.res;
-      this.emit("headers", res, path6, stat3);
+      this.emit("headers", res, path8, stat3);
       if (this._acceptRanges && !res.getHeader("Accept-Ranges")) {
         debug("accept ranges");
         res.setHeader("Accept-Ranges", "bytes");
@@ -20832,9 +20832,9 @@ var require_send = __commonJS({
       }
       return err instanceof Error ? createError(status, err, { expose: false }) : createError(status, err);
     }
-    function decode(path6) {
+    function decode(path8) {
       try {
-        return decodeURIComponent(path6);
+        return decodeURIComponent(path8);
       } catch (err) {
         return -1;
       }
@@ -21759,10 +21759,10 @@ var require_utils2 = __commonJS({
     var querystring = __require("querystring");
     exports.etag = createETagGenerator({ weak: false });
     exports.wetag = createETagGenerator({ weak: true });
-    exports.isAbsolute = function(path5) {
-      if ("/" === path5[0]) return true;
-      if (":" === path5[1] && ("\\" === path5[2] || "/" === path5[2])) return true;
-      if ("\\\\" === path5.substring(0, 2)) return true;
+    exports.isAbsolute = function(path7) {
+      if ("/" === path7[0]) return true;
+      if (":" === path7[1] && ("\\" === path7[2] || "/" === path7[2])) return true;
+      if ("\\\\" === path7.substring(0, 2)) return true;
     };
     exports.flatten = deprecate3.function(
       flatten,
@@ -21974,7 +21974,7 @@ var require_application = __commonJS({
     };
     app.use = function use(fn) {
       var offset = 0;
-      var path5 = "/";
+      var path7 = "/";
       if (typeof fn !== "function") {
         var arg = fn;
         while (Array.isArray(arg) && arg.length !== 0) {
@@ -21982,7 +21982,7 @@ var require_application = __commonJS({
         }
         if (typeof arg !== "function") {
           offset = 1;
-          path5 = fn;
+          path7 = fn;
         }
       }
       var fns = flatten(slice.call(arguments, offset));
@@ -21993,12 +21993,12 @@ var require_application = __commonJS({
       var router = this._router;
       fns.forEach(function(fn2) {
         if (!fn2 || !fn2.handle || !fn2.set) {
-          return router.use(path5, fn2);
+          return router.use(path7, fn2);
         }
-        debug(".use app under %s", path5);
-        fn2.mountpath = path5;
+        debug(".use app under %s", path7);
+        fn2.mountpath = path7;
         fn2.parent = this;
-        router.use(path5, function mounted_app(req, res, next) {
+        router.use(path7, function mounted_app(req, res, next) {
           var orig = req.app;
           fn2.handle(req, res, function(err) {
             setPrototypeOf(req, orig.request);
@@ -22010,9 +22010,9 @@ var require_application = __commonJS({
       }, this);
       return this;
     };
-    app.route = function route(path5) {
+    app.route = function route(path7) {
       this.lazyrouter();
-      return this._router.route(path5);
+      return this._router.route(path7);
     };
     app.engine = function engine(ext, fn) {
       if (typeof fn !== "function") {
@@ -22063,7 +22063,7 @@ var require_application = __commonJS({
       }
       return this;
     };
-    app.path = function path5() {
+    app.path = function path7() {
       return this.parent ? this.parent.path() + this.mountpath : "";
     };
     app.enabled = function enabled(setting) {
@@ -22079,19 +22079,19 @@ var require_application = __commonJS({
       return this.set(setting, false);
     };
     methods.forEach(function(method) {
-      app[method] = function(path5) {
+      app[method] = function(path7) {
         if (method === "get" && arguments.length === 1) {
-          return this.set(path5);
+          return this.set(path7);
         }
         this.lazyrouter();
-        var route = this._router.route(path5);
+        var route = this._router.route(path7);
         route[method].apply(route, slice.call(arguments, 1));
         return this;
       };
     });
-    app.all = function all(path5) {
+    app.all = function all(path7) {
       this.lazyrouter();
-      var route = this._router.route(path5);
+      var route = this._router.route(path7);
       var args = slice.call(arguments, 1);
       for (var i2 = 0; i2 < methods.length; i2++) {
         route[methods[i2]].apply(route, args);
@@ -22859,7 +22859,7 @@ var require_request = __commonJS({
       var subdomains2 = !isIP2(hostname) ? hostname.split(".").reverse() : [hostname];
       return subdomains2.slice(offset);
     });
-    defineGetter(req, "path", function path5() {
+    defineGetter(req, "path", function path7() {
       return parse(this).pathname;
     });
     defineGetter(req, "hostname", function hostname() {
@@ -22911,11 +22911,11 @@ var require_request = __commonJS({
 // node_modules/cookie-signature/index.js
 var require_cookie_signature = __commonJS({
   "node_modules/cookie-signature/index.js"(exports) {
-    var crypto3 = __require("crypto");
+    var crypto5 = __require("crypto");
     exports.sign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Cookie value must be provided as a string.");
       if (null == secret) throw new TypeError("Secret key must be provided.");
-      return val + "." + crypto3.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
+      return val + "." + crypto5.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
     };
     exports.unsign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Signed cookie string must be provided.");
@@ -22924,7 +22924,7 @@ var require_cookie_signature = __commonJS({
       return sha1(mac) == sha1(val) ? str : false;
     };
     function sha1(str) {
-      return crypto3.createHash("sha1").update(str).digest("hex");
+      return crypto5.createHash("sha1").update(str).digest("hex");
     }
   }
 });
@@ -23181,7 +23181,7 @@ var require_response = __commonJS({
     var http3 = __require("http");
     var isAbsolute = require_utils2().isAbsolute;
     var onFinished = require_on_finished();
-    var path5 = __require("path");
+    var path7 = __require("path");
     var statuses = require_statuses();
     var merge = require_utils_merge();
     var sign = require_cookie_signature().sign;
@@ -23190,9 +23190,9 @@ var require_response = __commonJS({
     var setCharset = require_utils2().setCharset;
     var cookie = require_cookie();
     var send = require_send();
-    var extname = path5.extname;
+    var extname = path7.extname;
     var mime = send.mime;
-    var resolve = path5.resolve;
+    var resolve = path7.resolve;
     var vary = require_vary();
     var res = Object.create(http3.ServerResponse.prototype);
     module.exports = res;
@@ -23369,26 +23369,26 @@ var require_response = __commonJS({
       this.type("txt");
       return this.send(body);
     };
-    res.sendFile = function sendFile(path6, options, callback) {
+    res.sendFile = function sendFile(path8, options, callback) {
       var done = callback;
       var req = this.req;
       var res2 = this;
       var next = req.next;
       var opts = options || {};
-      if (!path6) {
+      if (!path8) {
         throw new TypeError("path argument is required to res.sendFile");
       }
-      if (typeof path6 !== "string") {
+      if (typeof path8 !== "string") {
         throw new TypeError("path must be a string to res.sendFile");
       }
       if (typeof options === "function") {
         done = options;
         opts = {};
       }
-      if (!opts.root && !isAbsolute(path6)) {
+      if (!opts.root && !isAbsolute(path8)) {
         throw new TypeError("path must be absolute or specify root to res.sendFile");
       }
-      var pathname = encodeURI(path6);
+      var pathname = encodeURI(path8);
       var file = send(req, pathname, opts);
       sendfile(res2, file, opts, function(err) {
         if (done) return done(err);
@@ -23398,7 +23398,7 @@ var require_response = __commonJS({
         }
       });
     };
-    res.sendfile = function(path6, options, callback) {
+    res.sendfile = function(path8, options, callback) {
       var done = callback;
       var req = this.req;
       var res2 = this;
@@ -23408,7 +23408,7 @@ var require_response = __commonJS({
         done = options;
         opts = {};
       }
-      var file = send(req, path6, opts);
+      var file = send(req, path8, opts);
       sendfile(res2, file, opts, function(err) {
         if (done) return done(err);
         if (err && err.code === "EISDIR") return next();
@@ -23421,7 +23421,7 @@ var require_response = __commonJS({
       res.sendfile,
       "res.sendfile: Use res.sendFile instead"
     );
-    res.download = function download(path6, filename, options, callback) {
+    res.download = function download(path8, filename, options, callback) {
       var done = callback;
       var name = filename;
       var opts = options || null;
@@ -23438,7 +23438,7 @@ var require_response = __commonJS({
         opts = filename;
       }
       var headers = {
-        "Content-Disposition": contentDisposition(name || path6)
+        "Content-Disposition": contentDisposition(name || path8)
       };
       if (opts && opts.headers) {
         var keys = Object.keys(opts.headers);
@@ -23451,7 +23451,7 @@ var require_response = __commonJS({
       }
       opts = Object.create(opts);
       opts.headers = headers;
-      var fullPath = !opts.root ? resolve(path6) : path6;
+      var fullPath = !opts.root ? resolve(path8) : path8;
       return this.sendFile(fullPath, opts, done);
     };
     res.contentType = res.type = function contentType(type) {
@@ -23752,11 +23752,11 @@ var require_serve_static = __commonJS({
         }
         var forwardError = !fallthrough;
         var originalUrl = parseUrl.original(req);
-        var path5 = parseUrl(req).pathname;
-        if (path5 === "/" && originalUrl.pathname.substr(-1) !== "/") {
-          path5 = "";
+        var path7 = parseUrl(req).pathname;
+        if (path7 === "/" && originalUrl.pathname.substr(-1) !== "/") {
+          path7 = "";
         }
-        var stream = send(req, path5, opts);
+        var stream = send(req, path7, opts);
         stream.on("directory", onDirectory);
         if (setHeaders) {
           stream.on("headers", setHeaders);
@@ -25523,7 +25523,7 @@ var require_dist = __commonJS({
     };
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.Agent = void 0;
-    var net = __importStar(__require("net"));
+    var net2 = __importStar(__require("net"));
     var http3 = __importStar(__require("http"));
     var https_1 = __require("https");
     __exportStar(require_helpers(), exports);
@@ -25563,7 +25563,7 @@ var require_dist = __commonJS({
         if (!this.sockets[name]) {
           this.sockets[name] = [];
         }
-        const fakeSocket = new net.Socket({ writable: false });
+        const fakeSocket = new net2.Socket({ writable: false });
         this.sockets[name].push(fakeSocket);
         this.totalSocketCount++;
         return fakeSocket;
@@ -25775,7 +25775,7 @@ var require_dist2 = __commonJS({
     };
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.HttpsProxyAgent = void 0;
-    var net = __importStar(__require("net"));
+    var net2 = __importStar(__require("net"));
     var tls = __importStar(__require("tls"));
     var assert_1 = __importDefault(__require("assert"));
     var debug_1 = __importDefault(require_src2());
@@ -25784,7 +25784,7 @@ var require_dist2 = __commonJS({
     var parse_proxy_response_1 = require_parse_proxy_response();
     var debug = (0, debug_1.default)("https-proxy-agent");
     var setServernameFromNonIpHost = (options) => {
-      if (options.servername === void 0 && options.host && !net.isIP(options.host)) {
+      if (options.servername === void 0 && options.host && !net2.isIP(options.host)) {
         return {
           ...options,
           servername: options.host
@@ -25824,10 +25824,10 @@ var require_dist2 = __commonJS({
           socket = tls.connect(setServernameFromNonIpHost(this.connectOpts));
         } else {
           debug("Creating `net.Socket`: %o", this.connectOpts);
-          socket = net.connect(this.connectOpts);
+          socket = net2.connect(this.connectOpts);
         }
         const headers = typeof this.proxyHeaders === "function" ? this.proxyHeaders() : { ...this.proxyHeaders };
-        const host = net.isIPv6(opts.host) ? `[${opts.host}]` : opts.host;
+        const host = net2.isIPv6(opts.host) ? `[${opts.host}]` : opts.host;
         let payload = `CONNECT ${host}:${opts.port} HTTP/1.1\r
 `;
         if (proxy.username || proxy.password) {
@@ -25860,7 +25860,7 @@ var require_dist2 = __commonJS({
           return socket;
         }
         socket.destroy();
-        const fakeSocket = new net.Socket({ writable: false });
+        const fakeSocket = new net2.Socket({ writable: false });
         fakeSocket.readable = true;
         req.once("socket", (s2) => {
           debug("Replaying proxy buffer for failed request");
@@ -30693,22 +30693,22 @@ var init_from = __esm({
     init_file();
     init_fetch_blob();
     ({ stat } = fs);
-    blobFromSync = (path5, type) => fromBlob(statSync(path5), path5, type);
-    blobFrom = (path5, type) => stat(path5).then((stat3) => fromBlob(stat3, path5, type));
-    fileFrom = (path5, type) => stat(path5).then((stat3) => fromFile(stat3, path5, type));
-    fileFromSync = (path5, type) => fromFile(statSync(path5), path5, type);
-    fromBlob = (stat3, path5, type = "") => new fetch_blob_default([new BlobDataItem({
-      path: path5,
+    blobFromSync = (path7, type) => fromBlob(statSync(path7), path7, type);
+    blobFrom = (path7, type) => stat(path7).then((stat3) => fromBlob(stat3, path7, type));
+    fileFrom = (path7, type) => stat(path7).then((stat3) => fromFile(stat3, path7, type));
+    fileFromSync = (path7, type) => fromFile(statSync(path7), path7, type);
+    fromBlob = (stat3, path7, type = "") => new fetch_blob_default([new BlobDataItem({
+      path: path7,
       size: stat3.size,
       lastModified: stat3.mtimeMs,
       start: 0
     })], { type });
-    fromFile = (stat3, path5, type = "") => new file_default([new BlobDataItem({
-      path: path5,
+    fromFile = (stat3, path7, type = "") => new file_default([new BlobDataItem({
+      path: path7,
       size: stat3.size,
       lastModified: stat3.mtimeMs,
       start: 0
-    })], basename(path5), { type, lastModified: stat3.mtimeMs });
+    })], basename(path7), { type, lastModified: stat3.mtimeMs });
     BlobDataItem = class _BlobDataItem {
       #path;
       #start;
@@ -35553,22 +35553,22 @@ var require_crypto2 = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.NodeCrypto = void 0;
-    var crypto3 = __require("crypto");
+    var crypto5 = __require("crypto");
     var NodeCrypto = class {
       async sha256DigestBase64(str) {
-        return crypto3.createHash("sha256").update(str).digest("base64");
+        return crypto5.createHash("sha256").update(str).digest("base64");
       }
       randomBytesBase64(count) {
-        return crypto3.randomBytes(count).toString("base64");
+        return crypto5.randomBytes(count).toString("base64");
       }
       async verify(pubkey, data, signature) {
-        const verifier = crypto3.createVerify("RSA-SHA256");
+        const verifier = crypto5.createVerify("RSA-SHA256");
         verifier.update(data);
         verifier.end();
         return verifier.verify(pubkey, signature, "base64");
       }
       async sign(privateKey, data) {
-        const signer = crypto3.createSign("RSA-SHA256");
+        const signer = crypto5.createSign("RSA-SHA256");
         signer.update(data);
         signer.end();
         return signer.sign(privateKey, "base64");
@@ -35586,7 +35586,7 @@ var require_crypto2 = __commonJS({
        *   string in hexadecimal encoding.
        */
       async sha256DigestHex(str) {
-        return crypto3.createHash("sha256").update(str).digest("hex");
+        return crypto5.createHash("sha256").update(str).digest("hex");
       }
       /**
        * Computes the HMAC hash of a message using the provided crypto key and the
@@ -35598,7 +35598,7 @@ var require_crypto2 = __commonJS({
        */
       async signWithHmacSha256(key, msg) {
         const cryptoKey = typeof key === "string" ? key : toBuffer(key);
-        return toArrayBuffer(crypto3.createHmac("sha256", cryptoKey).update(msg).digest());
+        return toArrayBuffer(crypto5.createHmac("sha256", cryptoKey).update(msg).digest());
       }
     };
     exports.NodeCrypto = NodeCrypto;
@@ -35829,9 +35829,9 @@ var require_util2 = __commonJS({
     exports.removeUndefinedValuesInObject = removeUndefinedValuesInObject;
     exports.isValidFile = isValidFile;
     exports.getWellKnownCertificateConfigFileLocation = getWellKnownCertificateConfigFileLocation;
-    var fs6 = __require("fs");
-    var os2 = __require("os");
-    var path5 = __require("path");
+    var fs8 = __require("fs");
+    var os4 = __require("os");
+    var path7 = __require("path");
     var WELL_KNOWN_CERTIFICATE_CONFIG_FILE = "certificate_config.json";
     var CLOUDSDK_CONFIG_DIRECTORY = "gcloud";
     function snakeToCamel(str) {
@@ -35917,18 +35917,18 @@ var require_util2 = __commonJS({
     }
     async function isValidFile(filePath) {
       try {
-        const stats = await fs6.promises.lstat(filePath);
+        const stats = await fs8.promises.lstat(filePath);
         return stats.isFile();
       } catch (e2) {
         return false;
       }
     }
     function getWellKnownCertificateConfigFileLocation() {
-      const configDir = process.env.CLOUDSDK_CONFIG || (_isWindows() ? path5.join(process.env.APPDATA || "", CLOUDSDK_CONFIG_DIRECTORY) : path5.join(process.env.HOME || "", ".config", CLOUDSDK_CONFIG_DIRECTORY));
-      return path5.join(configDir, WELL_KNOWN_CERTIFICATE_CONFIG_FILE);
+      const configDir = process.env.CLOUDSDK_CONFIG || (_isWindows() ? path7.join(process.env.APPDATA || "", CLOUDSDK_CONFIG_DIRECTORY) : path7.join(process.env.HOME || "", ".config", CLOUDSDK_CONFIG_DIRECTORY));
+      return path7.join(configDir, WELL_KNOWN_CERTIFICATE_CONFIG_FILE);
     }
     function _isWindows() {
-      return os2.platform().startsWith("win");
+      return os4.platform().startsWith("win");
     }
   }
 });
@@ -36453,10 +36453,10 @@ var require_oauth2client = __commonJS({
        * https://github.com/googleapis/google-auth-library-nodejs/blob/main/samples/oauth2-codeVerifier.js
        */
       async generateCodeVerifierAsync() {
-        const crypto3 = (0, crypto_1.createCrypto)();
-        const randomString = crypto3.randomBytesBase64(96);
+        const crypto5 = (0, crypto_1.createCrypto)();
+        const randomString = crypto5.randomBytesBase64(96);
         const codeVerifier = randomString.replace(/\+/g, "~").replace(/=/g, "_").replace(/\//g, "-");
-        const unencodedCodeChallenge = await crypto3.sha256DigestBase64(codeVerifier);
+        const unencodedCodeChallenge = await crypto5.sha256DigestBase64(codeVerifier);
         const codeChallenge = unencodedCodeChallenge.split("=")[0].replace(/\+/g, "-").replace(/\//g, "_");
         return { codeVerifier, codeChallenge };
       }
@@ -36897,7 +36897,7 @@ var require_oauth2client = __commonJS({
        * @return Returns a promise resolving to LoginTicket on verification.
        */
       async verifySignedJwtWithCertsAsync(jwt, certs, requiredAudience, issuers, maxExpiry) {
-        const crypto3 = (0, crypto_1.createCrypto)();
+        const crypto5 = (0, crypto_1.createCrypto)();
         if (!maxExpiry) {
           maxExpiry = _OAuth2Client.DEFAULT_MAX_TOKEN_LIFETIME_SECS_;
         }
@@ -36910,7 +36910,7 @@ var require_oauth2client = __commonJS({
         let envelope;
         let payload;
         try {
-          envelope = JSON.parse(crypto3.decodeBase64StringUtf8(segments[0]));
+          envelope = JSON.parse(crypto5.decodeBase64StringUtf8(segments[0]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token envelope: ${segments[0]}': ${err.message}`;
@@ -36921,7 +36921,7 @@ var require_oauth2client = __commonJS({
           throw new Error("Can't parse token envelope: " + segments[0]);
         }
         try {
-          payload = JSON.parse(crypto3.decodeBase64StringUtf8(segments[1]));
+          payload = JSON.parse(crypto5.decodeBase64StringUtf8(segments[1]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token payload '${segments[0]}`;
@@ -36938,7 +36938,7 @@ var require_oauth2client = __commonJS({
         if (envelope.alg === "ES256") {
           signature = formatEcdsa.joseToDer(signature, "ES256").toString("base64");
         }
-        const verified = await crypto3.verify(cert, signed, signature);
+        const verified = await crypto5.verify(cert, signed, signature);
         if (!verified) {
           throw new Error("Invalid token signature: " + jwt);
         }
@@ -37313,14 +37313,14 @@ var require_buffer_equal_constant_time = __commonJS({
 var require_jwa = __commonJS({
   "node_modules/jwa/index.js"(exports, module) {
     var Buffer4 = require_safe_buffer().Buffer;
-    var crypto3 = __require("crypto");
+    var crypto5 = __require("crypto");
     var formatEcdsa = require_ecdsa_sig_formatter();
     var util = __require("util");
     var MSG_INVALID_ALGORITHM = '"%s" is not a valid algorithm.\n  Supported algorithms are:\n  "HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512" and "none".';
     var MSG_INVALID_SECRET = "secret must be a string or buffer";
     var MSG_INVALID_VERIFIER_KEY = "key must be a string or a buffer";
     var MSG_INVALID_SIGNER_KEY = "key must be a string, a buffer or an object";
-    var supportsKeyObjects = typeof crypto3.createPublicKey === "function";
+    var supportsKeyObjects = typeof crypto5.createPublicKey === "function";
     if (supportsKeyObjects) {
       MSG_INVALID_VERIFIER_KEY += " or a KeyObject";
       MSG_INVALID_SECRET += "or a KeyObject";
@@ -37410,17 +37410,17 @@ var require_jwa = __commonJS({
       return function sign(thing, secret) {
         checkIsSecretKey(secret);
         thing = normalizeInput(thing);
-        var hmac = crypto3.createHmac("sha" + bits, secret);
+        var hmac = crypto5.createHmac("sha" + bits, secret);
         var sig = (hmac.update(thing), hmac.digest("base64"));
         return fromBase64(sig);
       };
     }
     var bufferEqual;
-    var timingSafeEqual = "timingSafeEqual" in crypto3 ? function timingSafeEqual2(a, b) {
+    var timingSafeEqual = "timingSafeEqual" in crypto5 ? function timingSafeEqual2(a, b) {
       if (a.byteLength !== b.byteLength) {
         return false;
       }
-      return crypto3.timingSafeEqual(a, b);
+      return crypto5.timingSafeEqual(a, b);
     } : function timingSafeEqual2(a, b) {
       if (!bufferEqual) {
         bufferEqual = require_buffer_equal_constant_time();
@@ -37437,7 +37437,7 @@ var require_jwa = __commonJS({
       return function sign(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto3.createSign("RSA-SHA" + bits);
+        var signer = crypto5.createSign("RSA-SHA" + bits);
         var sig = (signer.update(thing), signer.sign(privateKey, "base64"));
         return fromBase64(sig);
       };
@@ -37447,7 +37447,7 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto3.createVerify("RSA-SHA" + bits);
+        var verifier = crypto5.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify(publicKey, signature, "base64");
       };
@@ -37456,11 +37456,11 @@ var require_jwa = __commonJS({
       return function sign(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto3.createSign("RSA-SHA" + bits);
+        var signer = crypto5.createSign("RSA-SHA" + bits);
         var sig = (signer.update(thing), signer.sign({
           key: privateKey,
-          padding: crypto3.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto3.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto5.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto5.constants.RSA_PSS_SALTLEN_DIGEST
         }, "base64"));
         return fromBase64(sig);
       };
@@ -37470,12 +37470,12 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto3.createVerify("RSA-SHA" + bits);
+        var verifier = crypto5.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify({
           key: publicKey,
-          padding: crypto3.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto3.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto5.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto5.constants.RSA_PSS_SALTLEN_DIGEST
         }, signature, "base64");
       };
     }
@@ -37871,11 +37871,11 @@ var require_getCredentials = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.getCredentials = getCredentials;
-    var path5 = __require("path");
-    var fs6 = __require("fs");
+    var path7 = __require("path");
+    var fs8 = __require("fs");
     var util_1 = __require("util");
     var errorWithCode_1 = require_errorWithCode();
-    var readFile = fs6.readFile ? (0, util_1.promisify)(fs6.readFile) : async () => {
+    var readFile = fs8.readFile ? (0, util_1.promisify)(fs8.readFile) : async () => {
       throw new errorWithCode_1.ErrorWithCode("use key rather than keyFile.", "MISSING_CREDENTIALS");
     };
     var ExtensionFiles;
@@ -37943,7 +37943,7 @@ var require_getCredentials = __commonJS({
        * @returns An instance of a class that implements ICredentialsProvider.
        */
       static create(keyFilePath) {
-        const keyFileExtension = path5.extname(keyFilePath);
+        const keyFileExtension = path7.extname(keyFilePath);
         switch (keyFileExtension) {
           case ExtensionFiles.JSON:
             return new JsonCredentialsProvider(keyFilePath);
@@ -39552,12 +39552,12 @@ var require_filesubjecttokensupplier = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.FileSubjectTokenSupplier = void 0;
     var util_1 = __require("util");
-    var fs6 = __require("fs");
-    var readFile = (0, util_1.promisify)(fs6.readFile ?? (() => {
+    var fs8 = __require("fs");
+    var readFile = (0, util_1.promisify)(fs8.readFile ?? (() => {
     }));
-    var realpath = (0, util_1.promisify)(fs6.realpath ?? (() => {
+    var realpath = (0, util_1.promisify)(fs8.realpath ?? (() => {
     }));
-    var lstat = (0, util_1.promisify)(fs6.lstat ?? (() => {
+    var lstat = (0, util_1.promisify)(fs8.lstat ?? (() => {
     }));
     var FileSubjectTokenSupplier = class {
       filePath;
@@ -39675,7 +39675,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.CertificateSubjectTokenSupplier = exports.InvalidConfigurationError = exports.CertificateSourceUnavailableError = exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE = void 0;
     var util_1 = require_util2();
-    var fs6 = __require("fs");
+    var fs8 = __require("fs");
     var crypto_1 = __require("crypto");
     var https2 = __require("https");
     exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE = "GOOGLE_API_CERTIFICATE_CONFIG";
@@ -39769,7 +39769,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
         const configPath = this.certificateConfigPath;
         let fileContents;
         try {
-          fileContents = await fs6.promises.readFile(configPath, "utf8");
+          fileContents = await fs8.promises.readFile(configPath, "utf8");
         } catch (err) {
           throw new CertificateSourceUnavailableError(`Failed to read certificate config file at: ${configPath}`);
         }
@@ -39794,14 +39794,14 @@ var require_certificatesubjecttokensupplier = __commonJS({
       async #getKeyAndCert(certPath, keyPath) {
         let cert, key;
         try {
-          cert = await fs6.promises.readFile(certPath);
+          cert = await fs8.promises.readFile(certPath);
           new crypto_1.X509Certificate(cert);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           throw new CertificateSourceUnavailableError(`Failed to read certificate file at ${certPath}: ${message}`);
         }
         try {
-          key = await fs6.promises.readFile(keyPath);
+          key = await fs8.promises.readFile(keyPath);
           (0, crypto_1.createPrivateKey)(key);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -39820,7 +39820,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
           return JSON.stringify([leafCert.raw.toString("base64")]);
         }
         try {
-          const chainPems = await fs6.promises.readFile(this.trustChainPath, "utf8");
+          const chainPems = await fs8.promises.readFile(this.trustChainPath, "utf8");
           const pemBlocks = chainPems.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g) ?? [];
           const chainCerts = pemBlocks.map((pem, index) => {
             try {
@@ -40051,14 +40051,14 @@ var require_awsrequestsigner = __commonJS({
       }
     };
     exports.AwsRequestSigner = AwsRequestSigner;
-    async function sign(crypto3, key, msg) {
-      return await crypto3.signWithHmacSha256(key, msg);
+    async function sign(crypto5, key, msg) {
+      return await crypto5.signWithHmacSha256(key, msg);
     }
-    async function getSigningKey(crypto3, key, dateStamp, region, serviceName) {
-      const kDate = await sign(crypto3, `AWS4${key}`, dateStamp);
-      const kRegion = await sign(crypto3, kDate, region);
-      const kService = await sign(crypto3, kRegion, serviceName);
-      const kSigning = await sign(crypto3, kService, "aws4_request");
+    async function getSigningKey(crypto5, key, dateStamp, region, serviceName) {
+      const kDate = await sign(crypto5, `AWS4${key}`, dateStamp);
+      const kRegion = await sign(crypto5, kDate, region);
+      const kService = await sign(crypto5, kRegion, serviceName);
+      const kSigning = await sign(crypto5, kService, "aws4_request");
       return kSigning;
     }
     async function generateAuthenticationHeaderMap(options) {
@@ -40522,7 +40522,7 @@ var require_pluggable_auth_handler = __commonJS({
     exports.PluggableAuthHandler = exports.ExecutableError = void 0;
     var executable_response_1 = require_executable_response();
     var childProcess = __require("child_process");
-    var fs6 = __require("fs");
+    var fs8 = __require("fs");
     var ExecutableError = class extends Error {
       /**
        * The exit code returned by the executable.
@@ -40607,14 +40607,14 @@ var require_pluggable_auth_handler = __commonJS({
         }
         let filePath;
         try {
-          filePath = await fs6.promises.realpath(this.outputFile);
+          filePath = await fs8.promises.realpath(this.outputFile);
         } catch {
           return void 0;
         }
-        if (!(await fs6.promises.lstat(filePath)).isFile()) {
+        if (!(await fs8.promises.lstat(filePath)).isFile()) {
           return void 0;
         }
-        const responseString = await fs6.promises.readFile(filePath, {
+        const responseString = await fs8.promises.readFile(filePath, {
           encoding: "utf8"
         });
         if (responseString === "") {
@@ -41024,8 +41024,8 @@ var require_gdchclient = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GdchClient = exports.GDCH_SERVICE_ACCOUNT_TYPE = void 0;
-    var crypto3 = __require("crypto");
-    var fs6 = __require("fs");
+    var crypto5 = __require("crypto");
+    var fs8 = __require("fs");
     var https2 = __require("https");
     var oauth2client_1 = require_oauth2client();
     var DEFAULT_LIFETIME_IN_SECONDS = 3600;
@@ -41215,7 +41215,7 @@ var require_gdchclient = __commonJS({
         const encodedHeader = this.base64UrlEncode(JSON.stringify(header));
         const encodedPayload = this.base64UrlEncode(JSON.stringify(payload));
         const signingInput = `${encodedHeader}.${encodedPayload}`;
-        const signature = crypto3.sign("sha256", Buffer.from(signingInput), {
+        const signature = crypto5.sign("sha256", Buffer.from(signingInput), {
           key: this.privateKey,
           dsaEncoding: "ieee-p1363"
         });
@@ -41248,7 +41248,7 @@ var require_gdchclient = __commonJS({
         const currentPath = this.caCertPath;
         this.caAgentPromise = (async () => {
           try {
-            const ca = await fs6.promises.readFile(currentPath);
+            const ca = await fs8.promises.readFile(currentPath);
             return new https2.Agent({ ca });
           } catch (err) {
             if (this.cachedCaCertPath === currentPath) {
@@ -41308,11 +41308,11 @@ var require_googleauth = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GoogleAuth = exports.GoogleAuthExceptionMessages = void 0;
     var child_process_1 = __require("child_process");
-    var fs6 = __require("fs");
+    var fs8 = __require("fs");
     var gaxios_1 = require_src3();
     var gcpMetadata = require_src5();
-    var os2 = __require("os");
-    var path5 = __require("path");
+    var os4 = __require("os");
+    var path7 = __require("path");
     var crypto_1 = require_crypto3();
     var computeclient_1 = require_computeclient();
     var idtokenclient_1 = require_idtokenclient();
@@ -41597,20 +41597,20 @@ var require_googleauth = __commonJS({
         if (!configDir) {
           if (this._isWindows()) {
             if (process.env["APPDATA"]) {
-              configDir = path5.join(process.env["APPDATA"], "gcloud");
+              configDir = path7.join(process.env["APPDATA"], "gcloud");
             }
           } else {
             const home = process.env["HOME"];
             if (home) {
-              configDir = path5.join(home, ".config", "gcloud");
+              configDir = path7.join(home, ".config", "gcloud");
             }
           }
         }
         if (!configDir) {
           return null;
         }
-        const location = path5.join(configDir, "application_default_credentials.json");
-        if (!fs6.existsSync(location)) {
+        const location = path7.join(configDir, "application_default_credentials.json");
+        if (!fs8.existsSync(location)) {
           return null;
         }
         const client = await this._getApplicationCredentialsFromFilePath(location, options);
@@ -41627,8 +41627,8 @@ var require_googleauth = __commonJS({
           throw new Error("The file path is invalid.");
         }
         try {
-          filePath = fs6.realpathSync(filePath);
-          if (!fs6.lstatSync(filePath).isFile()) {
+          filePath = fs8.realpathSync(filePath);
+          if (!fs8.lstatSync(filePath).isFile()) {
             throw new Error();
           }
         } catch (err) {
@@ -41637,7 +41637,7 @@ var require_googleauth = __commonJS({
           }
           throw err;
         }
-        const readStream = fs6.createReadStream(filePath);
+        const readStream = fs8.createReadStream(filePath);
         return this.fromStream(readStream, options);
       }
       /**
@@ -41820,7 +41820,7 @@ var require_googleauth = __commonJS({
        * @api private
        */
       _isWindows() {
-        const sys = os2.platform();
+        const sys = os4.platform();
         if (sys && sys.length >= 3) {
           if (sys.substring(0, 3).toLowerCase() === "win") {
             return true;
@@ -41964,8 +41964,8 @@ var require_googleauth = __commonJS({
         if (this.jsonContent) {
           return this._cacheClientFromJSON(this.jsonContent, this.clientOptions);
         } else if (this.keyFilename) {
-          const filePath = path5.resolve(this.keyFilename);
-          const stream = fs6.createReadStream(filePath);
+          const filePath = path7.resolve(this.keyFilename);
+          const stream = fs8.createReadStream(filePath);
           return await this.fromStreamAsync(stream, this.clientOptions);
         } else if (this.apiKey) {
           const client = await this.fromAPIKey(this.apiKey, this.clientOptions);
@@ -42078,24 +42078,24 @@ var require_googleauth = __commonJS({
           const signed = await client.sign(data);
           return signed.signedBlob;
         }
-        const crypto3 = (0, crypto_1.createCrypto)();
+        const crypto5 = (0, crypto_1.createCrypto)();
         if (client instanceof jwtclient_1.JWT && client.key) {
-          const sign = await crypto3.sign(client.key, data);
+          const sign = await crypto5.sign(client.key, data);
           return sign;
         }
         const creds = await this.getCredentials();
         if (!creds.client_email) {
           throw new Error("Cannot sign data without `client_email`.");
         }
-        return this.signBlob(crypto3, creds.client_email, data, endpoint);
+        return this.signBlob(crypto5, creds.client_email, data, endpoint);
       }
-      async signBlob(crypto3, emailOrUniqueId, data, endpoint) {
+      async signBlob(crypto5, emailOrUniqueId, data, endpoint) {
         const url = new URL(endpoint + `${emailOrUniqueId}:signBlob`);
         const res = await this.request({
           method: "POST",
           url: url.href,
           data: {
-            payload: crypto3.encodeBase64StringUtf8(data)
+            payload: crypto5.encodeBase64StringUtf8(data)
           },
           retry: true,
           retryConfig: {
@@ -44837,7 +44837,7 @@ var require_websocket = __commonJS({
     var EventEmitter = __require("events");
     var https2 = __require("https");
     var http3 = __require("http");
-    var net = __require("net");
+    var net2 = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
     var { randomBytes, createHash } = __require("crypto");
@@ -45622,12 +45622,12 @@ var require_websocket = __commonJS({
     }
     function netConnect(options) {
       options.path = options.socketPath;
-      return net.connect(options);
+      return net2.connect(options);
     }
     function tlsConnect(options) {
       options.path = void 0;
       if (!options.servername && options.servername !== "") {
-        options.servername = net.isIP(options.host) ? "" : options.host;
+        options.servername = net2.isIP(options.host) ? "" : options.host;
       }
       return tls.connect(options);
     }
@@ -49212,8 +49212,8 @@ var require_utils3 = __commonJS({
       var result = transform[inputType][outputType](input);
       return result;
     };
-    exports.resolve = function(path5) {
-      var parts = path5.split("/");
+    exports.resolve = function(path7) {
+      var parts = path7.split("/");
       var result = [];
       for (var index = 0; index < parts.length; index++) {
         var part = parts[index];
@@ -55074,18 +55074,18 @@ var require_object = __commonJS({
       var object = new ZipObject(name, zipObjectContent, o);
       this.files[name] = object;
     };
-    var parentFolder = function(path5) {
-      if (path5.slice(-1) === "/") {
-        path5 = path5.substring(0, path5.length - 1);
+    var parentFolder = function(path7) {
+      if (path7.slice(-1) === "/") {
+        path7 = path7.substring(0, path7.length - 1);
       }
-      var lastSlash = path5.lastIndexOf("/");
-      return lastSlash > 0 ? path5.substring(0, lastSlash) : "";
+      var lastSlash = path7.lastIndexOf("/");
+      return lastSlash > 0 ? path7.substring(0, lastSlash) : "";
     };
-    var forceTrailingSlash = function(path5) {
-      if (path5.slice(-1) !== "/") {
-        path5 += "/";
+    var forceTrailingSlash = function(path7) {
+      if (path7.slice(-1) !== "/") {
+        path7 += "/";
       }
-      return path5;
+      return path7;
     };
     var folderAdd = function(name, createFolders) {
       createFolders = typeof createFolders !== "undefined" ? createFolders : defaults.createFolders;
@@ -56097,8 +56097,8 @@ var require_lib5 = __commonJS({
 
 // server.ts
 var import_express = __toESM(require_express2(), 1);
-import path4 from "path";
-import fs5 from "fs";
+import path6 from "path";
+import fs7 from "fs";
 import { fileURLToPath } from "url";
 
 // node_modules/@google/genai/dist/node/index.mjs
@@ -59803,7 +59803,7 @@ var Batches = class extends BaseModule {
       params
     );
     const urlParams = body["_url"];
-    const path5 = formatMap("{model}:batchGenerateContent", urlParams);
+    const path7 = formatMap("{model}:batchGenerateContent", urlParams);
     const batch = body["batch"];
     const inputConfig = batch["inputConfig"];
     const requestsWrapper = inputConfig["requests"];
@@ -59824,7 +59824,7 @@ var Batches = class extends BaseModule {
     delete body["config"];
     delete body["_url"];
     delete body["_query"];
-    return { path: path5, body };
+    return { path: path7, body };
   }
   // Helper function to get the first GCS URI
   getGcsUri(src) {
@@ -59880,16 +59880,16 @@ var Batches = class extends BaseModule {
   async createInternal(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = createBatchJobParametersToVertex(this.apiClient, params);
-      path5 = formatMap("batchPredictionJobs", body["_url"]);
+      path7 = formatMap("batchPredictionJobs", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -59904,12 +59904,12 @@ var Batches = class extends BaseModule {
       });
     } else {
       const body = createBatchJobParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{model}:batchGenerateContent", body["_url"]);
+      path7 = formatMap("{model}:batchGenerateContent", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -59934,18 +59934,18 @@ var Batches = class extends BaseModule {
   async createEmbeddingsInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = createEmbeddingsBatchJobParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{model}:asyncBatchEmbedContent", body["_url"]);
+      path7 = formatMap("{model}:asyncBatchEmbedContent", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -59974,16 +59974,16 @@ var Batches = class extends BaseModule {
   async get(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = getBatchJobParametersToVertex(this.apiClient, params);
-      path5 = formatMap("batchPredictionJobs/{name}", body["_url"]);
+      path7 = formatMap("batchPredictionJobs/{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -59998,12 +59998,12 @@ var Batches = class extends BaseModule {
       });
     } else {
       const body = getBatchJobParametersToMldev(this.apiClient, params);
-      path5 = formatMap("batches/{name}", body["_url"]);
+      path7 = formatMap("batches/{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -60031,16 +60031,16 @@ var Batches = class extends BaseModule {
    */
   async cancel(params) {
     var _a2, _b, _c, _d;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = cancelBatchJobParametersToVertex(this.apiClient, params);
-      path5 = formatMap("batchPredictionJobs/{name}:cancel", body["_url"]);
+      path7 = formatMap("batchPredictionJobs/{name}:cancel", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       await this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -60049,12 +60049,12 @@ var Batches = class extends BaseModule {
       });
     } else {
       const body = cancelBatchJobParametersToMldev(this.apiClient, params);
-      path5 = formatMap("batches/{name}:cancel", body["_url"]);
+      path7 = formatMap("batches/{name}:cancel", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       await this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -60066,16 +60066,16 @@ var Batches = class extends BaseModule {
   async listInternal(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = listBatchJobsParametersToVertex(params);
-      path5 = formatMap("batchPredictionJobs", body["_url"]);
+      path7 = formatMap("batchPredictionJobs", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -60098,12 +60098,12 @@ var Batches = class extends BaseModule {
       });
     } else {
       const body = listBatchJobsParametersToMldev(params);
-      path5 = formatMap("batches", body["_url"]);
+      path7 = formatMap("batches", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -60140,16 +60140,16 @@ var Batches = class extends BaseModule {
   async delete(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = deleteBatchJobParametersToVertex(this.apiClient, params);
-      path5 = formatMap("batchPredictionJobs/{name}", body["_url"]);
+      path7 = formatMap("batchPredictionJobs/{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "DELETE",
@@ -60170,12 +60170,12 @@ var Batches = class extends BaseModule {
       });
     } else {
       const body = deleteBatchJobParametersToMldev(this.apiClient, params);
-      path5 = formatMap("batches/{name}", body["_url"]);
+      path7 = formatMap("batches/{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "DELETE",
@@ -61110,16 +61110,16 @@ var Caches = class extends BaseModule {
   async create(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = createCachedContentParametersToVertex(this.apiClient, params);
-      path5 = formatMap("cachedContents", body["_url"]);
+      path7 = formatMap("cachedContents", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -61133,12 +61133,12 @@ var Caches = class extends BaseModule {
       });
     } else {
       const body = createCachedContentParametersToMldev(this.apiClient, params);
-      path5 = formatMap("cachedContents", body["_url"]);
+      path7 = formatMap("cachedContents", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -61166,16 +61166,16 @@ var Caches = class extends BaseModule {
   async get(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = getCachedContentParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -61189,12 +61189,12 @@ var Caches = class extends BaseModule {
       });
     } else {
       const body = getCachedContentParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -61222,16 +61222,16 @@ var Caches = class extends BaseModule {
   async delete(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = deleteCachedContentParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "DELETE",
@@ -61254,12 +61254,12 @@ var Caches = class extends BaseModule {
       });
     } else {
       const body = deleteCachedContentParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "DELETE",
@@ -61299,16 +61299,16 @@ var Caches = class extends BaseModule {
   async update(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = updateCachedContentParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "PATCH",
@@ -61322,12 +61322,12 @@ var Caches = class extends BaseModule {
       });
     } else {
       const body = updateCachedContentParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "PATCH",
@@ -61344,16 +61344,16 @@ var Caches = class extends BaseModule {
   async listInternal(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = listCachedContentsParametersToVertex(params);
-      path5 = formatMap("cachedContents", body["_url"]);
+      path7 = formatMap("cachedContents", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -61376,12 +61376,12 @@ var Caches = class extends BaseModule {
       });
     } else {
       const body = listCachedContentsParametersToMldev(params);
-      path5 = formatMap("cachedContents", body["_url"]);
+      path7 = formatMap("cachedContents", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -62006,18 +62006,18 @@ var Files$1 = class Files extends BaseModule {
   async listInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = listFilesParametersToMldev(params);
-      path5 = formatMap("files", body["_url"]);
+      path7 = formatMap("files", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -62043,18 +62043,18 @@ var Files$1 = class Files extends BaseModule {
   async createInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = createFileParametersToMldev(params);
-      path5 = formatMap("upload/v1beta/files", body["_url"]);
+      path7 = formatMap("upload/v1beta/files", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -62089,18 +62089,18 @@ var Files$1 = class Files extends BaseModule {
   async get(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = getFileParametersToMldev(params);
-      path5 = formatMap("files/{file}", body["_url"]);
+      path7 = formatMap("files/{file}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -62130,18 +62130,18 @@ var Files$1 = class Files extends BaseModule {
   async delete(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = deleteFileParametersToMldev(params);
-      path5 = formatMap("files/{file}", body["_url"]);
+      path7 = formatMap("files/{file}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "DELETE",
@@ -62167,18 +62167,18 @@ var Files$1 = class Files extends BaseModule {
   async registerFilesInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = internalRegisterFilesParametersToMldev(params);
-      path5 = formatMap("files:register", body["_url"]);
+      path7 = formatMap("files:register", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -67660,13 +67660,13 @@ var ApiClient = class {
       throw new Error("HTTP options are not correctly set.");
     }
   }
-  constructUrl(path5, httpOptions, prependProjectLocation) {
+  constructUrl(path7, httpOptions, prependProjectLocation) {
     const urlElement = [this.getRequestUrlInternal(httpOptions)];
     if (prependProjectLocation) {
       urlElement.push(this.getBaseResourcePath());
     }
-    if (path5 !== "") {
-      urlElement.push(path5);
+    if (path7 !== "") {
+      urlElement.push(path7);
     }
     const url = new URL(`${urlElement.join("/")}`);
     return url;
@@ -67944,8 +67944,8 @@ var ApiClient = class {
       file: fileToUpload
     };
     const fileName = this.getFileName(file);
-    const path5 = formatMap("upload/v1beta/files", body["_url"]);
-    const uploadUrl = await this.fetchUploadUrl(path5, fileToUpload.sizeBytes, fileToUpload.mimeType, fileName, body, config === null || config === void 0 ? void 0 : config.httpOptions);
+    const path7 = formatMap("upload/v1beta/files", body["_url"]);
+    const uploadUrl = await this.fetchUploadUrl(path7, fileToUpload.sizeBytes, fileToUpload.mimeType, fileName, body, config === null || config === void 0 ? void 0 : config.httpOptions);
     return uploader.upload(file, uploadUrl, this);
   }
   /**
@@ -67969,13 +67969,13 @@ var ApiClient = class {
     if (mimeType === void 0 || mimeType === "") {
       throw new Error("Can not determine mimeType. Please provide mimeType in the config.");
     }
-    const path5 = `upload/v1beta/${fileSearchStoreName}:uploadToFileSearchStore`;
+    const path7 = `upload/v1beta/${fileSearchStoreName}:uploadToFileSearchStore`;
     const fileName = this.getFileName(file);
     const body = {};
     if (config != null) {
       uploadToFileSearchStoreConfigToMldev(config, body);
     }
-    const uploadUrl = await this.fetchUploadUrl(path5, sizeBytes, mimeType, fileName, body, config === null || config === void 0 ? void 0 : config.httpOptions);
+    const uploadUrl = await this.fetchUploadUrl(path7, sizeBytes, mimeType, fileName, body, config === null || config === void 0 ? void 0 : config.httpOptions);
     return uploader.uploadToFileSearchStore(file, uploadUrl, this);
   }
   /**
@@ -67988,7 +67988,7 @@ var ApiClient = class {
     const downloader = this.clientOptions.downloader;
     await downloader.download(params, this);
   }
-  async fetchUploadUrl(path5, sizeBytes, mimeType, fileName, body, configHttpOptions) {
+  async fetchUploadUrl(path7, sizeBytes, mimeType, fileName, body, configHttpOptions) {
     var _a2;
     let httpOptions = {};
     if (configHttpOptions) {
@@ -68001,7 +68001,7 @@ var ApiClient = class {
       };
     }
     const httpResponse = await this.request({
-      path: path5,
+      path: path7,
       body: JSON.stringify(body),
       httpMethod: "POST",
       httpOptions
@@ -69744,16 +69744,16 @@ var Models = class _Models extends BaseModule {
   async generateContentInternal(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = generateContentParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{model}:generateContent", body["_url"]);
+      path7 = formatMap("{model}:generateContent", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -69776,12 +69776,12 @@ var Models = class _Models extends BaseModule {
       });
     } else {
       const body = generateContentParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{model}:generateContent", body["_url"]);
+      path7 = formatMap("{model}:generateContent", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -69807,17 +69807,17 @@ var Models = class _Models extends BaseModule {
   async generateContentStreamInternal(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = generateContentParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{model}:streamGenerateContent?alt=sse", body["_url"]);
+      path7 = formatMap("{model}:streamGenerateContent?alt=sse", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       const apiClient = this.apiClient;
       response = apiClient.requestStream({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -69853,13 +69853,13 @@ var Models = class _Models extends BaseModule {
       });
     } else {
       const body = generateContentParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{model}:streamGenerateContent?alt=sse", body["_url"]);
+      path7 = formatMap("{model}:streamGenerateContent?alt=sse", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       const apiClient = this.apiClient;
       response = apiClient.requestStream({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -69919,17 +69919,17 @@ var Models = class _Models extends BaseModule {
   async embedContentInternal(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = embedContentParametersPrivateToVertex(this.apiClient, params, params);
       const endpointUrl = tIsVertexEmbedContentModel(params.model) ? "{model}:embedContent" : "{model}:predict";
-      path5 = formatMap(endpointUrl, body["_url"]);
+      path7 = formatMap(endpointUrl, body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -69952,12 +69952,12 @@ var Models = class _Models extends BaseModule {
       });
     } else {
       const body = embedContentParametersPrivateToMldev(this.apiClient, params);
-      path5 = formatMap("{model}:batchEmbedContents", body["_url"]);
+      path7 = formatMap("{model}:batchEmbedContents", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -69986,16 +69986,16 @@ var Models = class _Models extends BaseModule {
   async generateImagesInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = generateImagesParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{model}:predict", body["_url"]);
+      path7 = formatMap("{model}:predict", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -70026,16 +70026,16 @@ var Models = class _Models extends BaseModule {
   async editImageInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = editImageParametersInternalToVertex(this.apiClient, params);
-      path5 = formatMap("{model}:predict", body["_url"]);
+      path7 = formatMap("{model}:predict", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -70066,16 +70066,16 @@ var Models = class _Models extends BaseModule {
   async upscaleImageInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = upscaleImageAPIParametersInternalToVertex(this.apiClient, params);
-      path5 = formatMap("{model}:predict", body["_url"]);
+      path7 = formatMap("{model}:predict", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -70127,16 +70127,16 @@ var Models = class _Models extends BaseModule {
   async recontextImage(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = recontextImageParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{model}:predict", body["_url"]);
+      path7 = formatMap("{model}:predict", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -70178,16 +70178,16 @@ var Models = class _Models extends BaseModule {
   async segmentImage(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = segmentImageParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{model}:predict", body["_url"]);
+      path7 = formatMap("{model}:predict", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -70217,16 +70217,16 @@ var Models = class _Models extends BaseModule {
   async get(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = getModelParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -70241,12 +70241,12 @@ var Models = class _Models extends BaseModule {
       });
     } else {
       const body = getModelParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -70264,16 +70264,16 @@ var Models = class _Models extends BaseModule {
   async listInternal(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = listModelsParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{models_url}", body["_url"]);
+      path7 = formatMap("{models_url}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -70296,12 +70296,12 @@ var Models = class _Models extends BaseModule {
       });
     } else {
       const body = listModelsParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{models_url}", body["_url"]);
+      path7 = formatMap("{models_url}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -70344,16 +70344,16 @@ var Models = class _Models extends BaseModule {
   async update(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = updateModelParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{model}", body["_url"]);
+      path7 = formatMap("{model}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "PATCH",
@@ -70368,12 +70368,12 @@ var Models = class _Models extends BaseModule {
       });
     } else {
       const body = updateModelParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "PATCH",
@@ -70402,16 +70402,16 @@ var Models = class _Models extends BaseModule {
   async delete(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = deleteModelParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "DELETE",
@@ -70434,12 +70434,12 @@ var Models = class _Models extends BaseModule {
       });
     } else {
       const body = deleteModelParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "DELETE",
@@ -70481,16 +70481,16 @@ var Models = class _Models extends BaseModule {
   async countTokens(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = countTokensParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{model}:countTokens", body["_url"]);
+      path7 = formatMap("{model}:countTokens", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -70513,12 +70513,12 @@ var Models = class _Models extends BaseModule {
       });
     } else {
       const body = countTokensParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{model}:countTokens", body["_url"]);
+      path7 = formatMap("{model}:countTokens", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -70562,16 +70562,16 @@ var Models = class _Models extends BaseModule {
   async computeTokens(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = computeTokensParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{model}:computeTokens", body["_url"]);
+      path7 = formatMap("{model}:computeTokens", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -70602,16 +70602,16 @@ var Models = class _Models extends BaseModule {
   async generateVideosInternal(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = generateVideosParametersToVertex(this.apiClient, params);
-      path5 = formatMap("{model}:predictLongRunning", body["_url"]);
+      path7 = formatMap("{model}:predictLongRunning", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -70628,12 +70628,12 @@ var Models = class _Models extends BaseModule {
       });
     } else {
       const body = generateVideosParametersToMldev(this.apiClient, params);
-      path5 = formatMap("{model}:predictLongRunning", body["_url"]);
+      path7 = formatMap("{model}:predictLongRunning", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -70738,16 +70738,16 @@ var Operations = class extends BaseModule {
   async getVideosOperationInternal(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = getOperationParametersToVertex(params);
-      path5 = formatMap("{operationName}", body["_url"]);
+      path7 = formatMap("{operationName}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -70759,12 +70759,12 @@ var Operations = class extends BaseModule {
       return response;
     } else {
       const body = getOperationParametersToMldev(params);
-      path5 = formatMap("{operationName}", body["_url"]);
+      path7 = formatMap("{operationName}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -70779,16 +70779,16 @@ var Operations = class extends BaseModule {
   async fetchPredictVideosOperationInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = fetchPredictOperationParametersToVertex(params);
-      path5 = formatMap("{resourceName}:fetchPredictOperation", body["_url"]);
+      path7 = formatMap("{resourceName}:fetchPredictOperation", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -71451,20 +71451,20 @@ var Tokens = class extends BaseModule {
   async create(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("The client.tokens.create method is only supported by the Gemini Developer API.");
     } else {
       const body = createAuthTokenParametersToMldev(this.apiClient, params);
-      path5 = formatMap("auth_tokens", body["_url"]);
+      path7 = formatMap("auth_tokens", body["_url"]);
       queryParams = body["_query"];
       delete body["config"];
       delete body["_url"];
       delete body["_query"];
       const transformedBody = convertBidiSetupToTokenSetup(body, params.config);
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(transformedBody),
         httpMethod: "POST",
@@ -71574,18 +71574,18 @@ var Documents = class extends BaseModule {
   async get(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = getDocumentParametersToMldev(params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -71606,18 +71606,18 @@ var Documents = class extends BaseModule {
    */
   async delete(params) {
     var _a2, _b;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = deleteDocumentParametersToMldev(params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       await this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "DELETE",
@@ -71629,18 +71629,18 @@ var Documents = class extends BaseModule {
   async listInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = listDocumentsParametersToMldev(params);
-      path5 = formatMap("{parent}/documents", body["_url"]);
+      path7 = formatMap("{parent}/documents", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -71757,18 +71757,18 @@ var FileSearchStores = class extends BaseModule {
   async create(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = createFileSearchStoreParametersToMldev(this.apiClient, params);
-      path5 = formatMap("fileSearchStores", body["_url"]);
+      path7 = formatMap("fileSearchStores", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -71791,18 +71791,18 @@ var FileSearchStores = class extends BaseModule {
   async get(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = getFileSearchStoreParametersToMldev(params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -71823,18 +71823,18 @@ var FileSearchStores = class extends BaseModule {
    */
   async delete(params) {
     var _a2, _b;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = deleteFileSearchStoreParametersToMldev(params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       await this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "DELETE",
@@ -71846,18 +71846,18 @@ var FileSearchStores = class extends BaseModule {
   async listInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = listFileSearchStoresParametersToMldev(params);
-      path5 = formatMap("fileSearchStores", body["_url"]);
+      path7 = formatMap("fileSearchStores", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -71877,18 +71877,18 @@ var FileSearchStores = class extends BaseModule {
   async uploadToFileSearchStoreInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = uploadToFileSearchStoreParametersToMldev(params);
-      path5 = formatMap("upload/v1beta/{file_search_store_name}:uploadToFileSearchStore", body["_url"]);
+      path7 = formatMap("upload/v1beta/{file_search_store_name}:uploadToFileSearchStore", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -71916,18 +71916,18 @@ var FileSearchStores = class extends BaseModule {
   async importFile(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = importFileParametersToMldev(params);
-      path5 = formatMap("{file_search_store_name}:importFile", body["_url"]);
+      path7 = formatMap("{file_search_store_name}:importFile", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -73915,16 +73915,16 @@ var ClientSDK = class {
   }
   _createRequest(context, conf, options) {
     var _a2, _b, _c, _d, _e;
-    const { method, path: path5, query, headers: opHeaders, security } = conf;
+    const { method, path: path7, query, headers: opHeaders, security } = conf;
     const base = (_a2 = conf.baseURL) !== null && _a2 !== void 0 ? _a2 : this._baseURL;
     if (!base) {
       return ERR(new InvalidRequestError("No base URL provided for operation"));
     }
     const baseURL = new URL(base);
     let reqURL;
-    if (path5) {
+    if (path7) {
       baseURL.pathname = baseURL.pathname.replace(/\/+$/, "") + "/";
-      reqURL = new URL(path5, baseURL);
+      reqURL = new URL(path7, baseURL);
       if (!reqURL.search && baseURL.search) {
         reqURL.search = baseURL.search;
       }
@@ -74544,7 +74544,7 @@ async function $do$A(client, body, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/agents")(pathParams);
+  const path7 = pathToFunc("/{api_version}/agents")(pathParams);
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -74575,7 +74575,7 @@ async function $do$A(client, body, api_version, options) {
     security: requestSecurity,
     method: "POST",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body: body$,
     userAgent: client._options.user_agent,
@@ -74619,7 +74619,7 @@ async function $do$z(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/agents/{agentsId}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/agents/{agentsId}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -74649,7 +74649,7 @@ async function $do$z(client, id, api_version, options) {
     security: requestSecurity,
     method: "DELETE",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -74693,7 +74693,7 @@ async function $do$y(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/agents/{agentsId}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/agents/{agentsId}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -74723,7 +74723,7 @@ async function $do$y(client, id, api_version, options) {
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -74765,7 +74765,7 @@ async function $do$x(client, api_version, page_size, page_token, parent, options
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload === null || payload === void 0 ? void 0 : payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/agents")(pathParams);
+  const path7 = pathToFunc("/{api_version}/agents")(pathParams);
   const query = encodeFormQuery({
     "page_size": payload === null || payload === void 0 ? void 0 : payload.page_size,
     "page_token": payload === null || payload === void 0 ? void 0 : payload.page_token,
@@ -74800,7 +74800,7 @@ async function $do$x(client, api_version, page_size, page_token, parent, options
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     query,
     body,
@@ -74868,7 +74868,7 @@ async function $do$w(client, body, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/credentials")(pathParams);
+  const path7 = pathToFunc("/{api_version}/credentials")(pathParams);
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -74899,7 +74899,7 @@ async function $do$w(client, body, api_version, options) {
     security: requestSecurity,
     method: "POST",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body: body$,
     userAgent: client._options.user_agent,
@@ -74943,7 +74943,7 @@ async function $do$v(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/credentials/{id}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/credentials/{id}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -74973,7 +74973,7 @@ async function $do$v(client, id, api_version, options) {
     security: requestSecurity,
     method: "DELETE",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -75017,7 +75017,7 @@ async function $do$u(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/credentials/{id}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/credentials/{id}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -75047,7 +75047,7 @@ async function $do$u(client, id, api_version, options) {
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -75088,7 +75088,7 @@ async function $do$t(client, api_version, page_size, page_token, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload === null || payload === void 0 ? void 0 : payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/credentials")(pathParams);
+  const path7 = pathToFunc("/{api_version}/credentials")(pathParams);
   const query = encodeFormQuery({
     "page_size": payload === null || payload === void 0 ? void 0 : payload.page_size,
     "page_token": payload === null || payload === void 0 ? void 0 : payload.page_token
@@ -75122,7 +75122,7 @@ async function $do$t(client, api_version, page_size, page_token, options) {
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     query,
     body,
@@ -75169,7 +75169,7 @@ async function $do$s(client, id, body, api_version, update_mask, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/credentials/{id}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/credentials/{id}")(pathParams);
   const query = encodeFormQuery({
     "update_mask": payload.update_mask
   });
@@ -75203,7 +75203,7 @@ async function $do$s(client, id, body, api_version, update_mask, options) {
     security: requestSecurity,
     method: "PATCH",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     query,
     body: body$,
@@ -75278,7 +75278,7 @@ async function $do$r(client, body, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/environments")(pathParams);
+  const path7 = pathToFunc("/{api_version}/environments")(pathParams);
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -75309,7 +75309,7 @@ async function $do$r(client, body, api_version, options) {
     security: requestSecurity,
     method: "POST",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body: body$,
     userAgent: client._options.user_agent,
@@ -75353,7 +75353,7 @@ async function $do$q(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/environments/{id}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/environments/{id}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -75383,7 +75383,7 @@ async function $do$q(client, id, api_version, options) {
     security: requestSecurity,
     method: "DELETE",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -75427,7 +75427,7 @@ async function $do$p(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/environments/{id}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/environments/{id}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -75457,7 +75457,7 @@ async function $do$p(client, id, api_version, options) {
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -75498,7 +75498,7 @@ async function $do$o(client, api_version, page_size, page_token, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload === null || payload === void 0 ? void 0 : payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/environments")(pathParams);
+  const path7 = pathToFunc("/{api_version}/environments")(pathParams);
   const query = encodeFormQuery({
     "page_size": payload === null || payload === void 0 ? void 0 : payload.page_size,
     "page_token": payload === null || payload === void 0 ? void 0 : payload.page_token
@@ -75532,7 +75532,7 @@ async function $do$o(client, api_version, page_size, page_token, options) {
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     query,
     body,
@@ -75559,14 +75559,14 @@ async function $do$o(client, api_version, page_size, page_token, options) {
   }
   return [result, { status: "complete", request: req, response }];
 }
-function environmentsFilesList(client, environment, path5, api_version, page_size, page_token, recursive, options) {
-  return new APIPromise($do$n(client, environment, path5, api_version, page_size, page_token, recursive, options));
+function environmentsFilesList(client, environment, path7, api_version, page_size, page_token, recursive, options) {
+  return new APIPromise($do$n(client, environment, path7, api_version, page_size, page_token, recursive, options));
 }
-async function $do$n(client, environment, path5, api_version, page_size, page_token, recursive, options) {
+async function $do$n(client, environment, path7, api_version, page_size, page_token, recursive, options) {
   var _a2, _b, _c;
   const input = {
     environment,
-    path: path5,
+    path: path7,
     api_version,
     page_size,
     page_token,
@@ -75651,18 +75651,18 @@ var Files2 = class extends ClientSDK {
   /**
    * Retrieves file metadata or directory contents from an environment's snapshot. To download file content, use the download URL returned in the response.
    */
-  list(environment, path5, params, options) {
-    return unwrapAsAPIPromise(environmentsFilesList(this, environment, path5, params === null || params === void 0 ? void 0 : params.api_version, params === null || params === void 0 ? void 0 : params.page_size, params === null || params === void 0 ? void 0 : params.page_token, params === null || params === void 0 ? void 0 : params.recursive, options));
+  list(environment, path7, params, options) {
+    return unwrapAsAPIPromise(environmentsFilesList(this, environment, path7, params === null || params === void 0 ? void 0 : params.api_version, params === null || params === void 0 ? void 0 : params.page_size, params === null || params === void 0 ? void 0 : params.page_token, params === null || params === void 0 ? void 0 : params.recursive, options));
   }
 };
-function environmentsInternalStartUpload(client, environment, path5, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract, overwrite, options) {
-  return new APIPromise($do$m(client, environment, path5, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract, overwrite, options));
+function environmentsInternalStartUpload(client, environment, path7, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract, overwrite, options) {
+  return new APIPromise($do$m(client, environment, path7, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract, overwrite, options));
 }
-async function $do$m(client, environment, path5, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract, overwrite, options) {
+async function $do$m(client, environment, path7, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract, overwrite, options) {
   var _a2, _b, _c;
   const input = {
     environment,
-    path: path5,
+    path: path7,
     "X-Goog-Upload-Command": x_goog_upload_command,
     "X-Goog-Upload-Header-Content-Length": x_goog_upload_header_content_length,
     "X-Goog-Upload-Header-Content-Type": x_goog_upload_header_content_type,
@@ -75763,8 +75763,8 @@ var Internal = class extends ClientSDK {
    * Upload the file bytes to the URL returned in the `X-Goog-Upload-URL`
    * response header, using the resumable upload protocol.
    */
-  startUpload(environment, path5, params, options) {
-    return unwrapAsAPIPromise(environmentsInternalStartUpload(this, environment, path5, params["X-Goog-Upload-Command"], params["X-Goog-Upload-Header-Content-Length"], params["X-Goog-Upload-Header-Content-Type"], params["X-Goog-Upload-Protocol"], params.api_version, params.extract, params.overwrite, options));
+  startUpload(environment, path7, params, options) {
+    return unwrapAsAPIPromise(environmentsInternalStartUpload(this, environment, path7, params["X-Goog-Upload-Command"], params["X-Goog-Upload-Header-Content-Length"], params["X-Goog-Upload-Header-Content-Type"], params["X-Goog-Upload-Protocol"], params.api_version, params.extract, params.overwrite, options));
   }
 };
 var Environments = class extends ClientSDK {
@@ -75899,7 +75899,7 @@ async function $do$l(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/interactions/{interactionsId}/cancel")(pathParams);
+  const path7 = pathToFunc("/{api_version}/interactions/{interactionsId}/cancel")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -75929,7 +75929,7 @@ async function $do$l(client, id, api_version, options) {
     security: requestSecurity,
     method: "POST",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -75972,7 +75972,7 @@ async function $do$k(client, body, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/interactions")(pathParams);
+  const path7 = pathToFunc("/{api_version}/interactions")(pathParams);
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: ((_b = input === null || input === void 0 ? void 0 : input.body) === null || _b === void 0 ? void 0 : _b.stream) ? "text/event-stream" : "application/json"
@@ -76003,7 +76003,7 @@ async function $do$k(client, body, api_version, options) {
     security: requestSecurity,
     method: "POST",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body: body$,
     userAgent: client._options.user_agent,
@@ -76053,7 +76053,7 @@ async function $do$j(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/interactions/{interactionsId}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/interactions/{interactionsId}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -76083,7 +76083,7 @@ async function $do$j(client, id, api_version, options) {
     security: requestSecurity,
     method: "DELETE",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -76133,7 +76133,7 @@ async function $do$i(client, id, api_version, include_input, last_event_id, stre
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/interactions/{interactionsId}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/interactions/{interactionsId}")(pathParams);
   const query = encodeFormQuery({
     "include_input": payload.include_input,
     "last_event_id": payload.last_event_id,
@@ -76168,7 +76168,7 @@ async function $do$i(client, id, api_version, include_input, last_event_id, stre
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     query,
     body,
@@ -76237,7 +76237,7 @@ async function $do$h(client, body, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/triggers")(pathParams);
+  const path7 = pathToFunc("/{api_version}/triggers")(pathParams);
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -76268,7 +76268,7 @@ async function $do$h(client, body, api_version, options) {
     security: requestSecurity,
     method: "POST",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body: body$,
     userAgent: client._options.user_agent,
@@ -76312,7 +76312,7 @@ async function $do$g(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/triggers/{id}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/triggers/{id}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -76342,7 +76342,7 @@ async function $do$g(client, id, api_version, options) {
     security: requestSecurity,
     method: "DELETE",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -76386,7 +76386,7 @@ async function $do$f(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/triggers/{id}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/triggers/{id}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -76416,7 +76416,7 @@ async function $do$f(client, id, api_version, options) {
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -76462,7 +76462,7 @@ async function $do$e(client, trigger_id, api_version, page_size, page_token, opt
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/triggers/{triggerId}/executions")(pathParams);
+  const path7 = pathToFunc("/{api_version}/triggers/{triggerId}/executions")(pathParams);
   const query = encodeFormQuery({
     "page_size": payload.page_size,
     "page_token": payload.page_token
@@ -76496,7 +76496,7 @@ async function $do$e(client, trigger_id, api_version, page_size, page_token, opt
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     query,
     body,
@@ -76539,7 +76539,7 @@ async function $do$d(client, api_version, filter, page_size, page_token, options
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload === null || payload === void 0 ? void 0 : payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/triggers")(pathParams);
+  const path7 = pathToFunc("/{api_version}/triggers")(pathParams);
   const query = encodeFormQuery({
     "filter": payload === null || payload === void 0 ? void 0 : payload.filter,
     "page_size": payload === null || payload === void 0 ? void 0 : payload.page_size,
@@ -76574,7 +76574,7 @@ async function $do$d(client, api_version, filter, page_size, page_token, options
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     query,
     body,
@@ -76619,7 +76619,7 @@ async function $do$c(client, trigger_id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/triggers/{triggerId}/executions")(pathParams);
+  const path7 = pathToFunc("/{api_version}/triggers/{triggerId}/executions")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -76649,7 +76649,7 @@ async function $do$c(client, trigger_id, api_version, options) {
     security: requestSecurity,
     method: "POST",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -76694,7 +76694,7 @@ async function $do$b(client, id, body, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/triggers/{id}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/triggers/{id}")(pathParams);
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -76725,7 +76725,7 @@ async function $do$b(client, id, body, api_version, options) {
     security: requestSecurity,
     method: "PATCH",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body: body$,
     userAgent: client._options.user_agent,
@@ -76812,7 +76812,7 @@ async function $do$a(client, body, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/voices")(pathParams);
+  const path7 = pathToFunc("/{api_version}/voices")(pathParams);
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -76843,7 +76843,7 @@ async function $do$a(client, body, api_version, options) {
     security: requestSecurity,
     method: "POST",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body: body$,
     userAgent: client._options.user_agent,
@@ -76887,7 +76887,7 @@ async function $do$9(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/voices/{voicesId}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/voices/{voicesId}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -76917,7 +76917,7 @@ async function $do$9(client, id, api_version, options) {
     security: requestSecurity,
     method: "DELETE",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -76961,7 +76961,7 @@ async function $do$8(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/voices/{voicesId}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/voices/{voicesId}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -76991,7 +76991,7 @@ async function $do$8(client, id, api_version, options) {
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -77041,7 +77041,7 @@ async function $do$7(client, api_version, accent, contexts, gender, language_cod
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload === null || payload === void 0 ? void 0 : payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/voices")(pathParams);
+  const path7 = pathToFunc("/{api_version}/voices")(pathParams);
   const query = encodeFormQuery({
     "accent": payload === null || payload === void 0 ? void 0 : payload.accent,
     "context": payload === null || payload === void 0 ? void 0 : payload.contexts,
@@ -77084,7 +77084,7 @@ async function $do$7(client, api_version, accent, contexts, gender, language_cod
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     query,
     body,
@@ -77157,7 +77157,7 @@ async function $do$6(client, body, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/webhooks")(pathParams);
+  const path7 = pathToFunc("/{api_version}/webhooks")(pathParams);
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -77188,7 +77188,7 @@ async function $do$6(client, body, api_version, options) {
     security: requestSecurity,
     method: "POST",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body: body$,
     userAgent: client._options.user_agent,
@@ -77232,7 +77232,7 @@ async function $do$5(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/webhooks/{id}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/webhooks/{id}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -77262,7 +77262,7 @@ async function $do$5(client, id, api_version, options) {
     security: requestSecurity,
     method: "DELETE",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -77306,7 +77306,7 @@ async function $do$4(client, id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/webhooks/{id}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/webhooks/{id}")(pathParams);
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -77336,7 +77336,7 @@ async function $do$4(client, id, api_version, options) {
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body,
     userAgent: client._options.user_agent,
@@ -77377,7 +77377,7 @@ async function $do$3(client, api_version, page_size, page_token, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a2 = payload === null || payload === void 0 ? void 0 : payload.api_version) !== null && _a2 !== void 0 ? _a2 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path5 = pathToFunc("/{api_version}/webhooks")(pathParams);
+  const path7 = pathToFunc("/{api_version}/webhooks")(pathParams);
   const query = encodeFormQuery({
     "page_size": payload === null || payload === void 0 ? void 0 : payload.page_size,
     "page_token": payload === null || payload === void 0 ? void 0 : payload.page_token
@@ -77411,7 +77411,7 @@ async function $do$3(client, api_version, page_size, page_token, options) {
     security: requestSecurity,
     method: "GET",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     query,
     body,
@@ -77457,7 +77457,7 @@ async function $do$2(client, id, api_version, body, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/webhooks/{id}:ping")(pathParams);
+  const path7 = pathToFunc("/{api_version}/webhooks/{id}:ping")(pathParams);
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -77488,7 +77488,7 @@ async function $do$2(client, id, api_version, body, options) {
     security: requestSecurity,
     method: "POST",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body: body$,
     userAgent: client._options.user_agent,
@@ -77533,7 +77533,7 @@ async function $do$1(client, id, body, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/webhooks/{id}:rotateSigningSecret")(pathParams);
+  const path7 = pathToFunc("/{api_version}/webhooks/{id}:rotateSigningSecret")(pathParams);
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -77564,7 +77564,7 @@ async function $do$1(client, id, body, api_version, options) {
     security: requestSecurity,
     method: "POST",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     body: body$,
     userAgent: client._options.user_agent,
@@ -77610,7 +77610,7 @@ async function $do(client, id, body, api_version, update_mask, options) {
       charEncoding: "percent"
     })
   };
-  const path5 = pathToFunc("/{api_version}/webhooks/{id}")(pathParams);
+  const path7 = pathToFunc("/{api_version}/webhooks/{id}")(pathParams);
   const query = encodeFormQuery({
     "update_mask": payload.update_mask
   });
@@ -77644,7 +77644,7 @@ async function $do(client, id, body, api_version, update_mask, options) {
     security: requestSecurity,
     method: "PATCH",
     baseURL: options === null || options === void 0 ? void 0 : options.server_url,
-    path: path5,
+    path: path7,
     headers,
     query,
     body: body$,
@@ -78301,8 +78301,8 @@ var GeminiNextGenEnvironmentFiles = class {
       try {
         const req = globalThis.require;
         if (req) {
-          const fs6 = req("fs");
-          buffer = fs6.readFileSync(params.file);
+          const fs8 = req("fs");
+          buffer = fs8.readFileSync(params.file);
         }
       } catch (_j) {
       }
@@ -78310,8 +78310,8 @@ var GeminiNextGenEnvironmentFiles = class {
         try {
           const mod = (_b = (_a2 = globalThis.process.mainModule) === null || _a2 === void 0 ? void 0 : _a2.require) !== null && _b !== void 0 ? _b : globalThis.require;
           if (mod) {
-            const fs6 = mod("fs");
-            buffer = fs6.readFileSync(params.file);
+            const fs8 = mod("fs");
+            buffer = fs8.readFileSync(params.file);
           }
         } catch (_k) {
         }
@@ -80226,16 +80226,16 @@ var Tunings = class extends BaseModule {
   async getInternal(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = getTuningJobParametersToVertex(params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -80256,12 +80256,12 @@ var Tunings = class extends BaseModule {
       });
     } else {
       const body = getTuningJobParametersToMldev(params);
-      path5 = formatMap("{name}", body["_url"]);
+      path7 = formatMap("{name}", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -80285,16 +80285,16 @@ var Tunings = class extends BaseModule {
   async listInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = listTuningJobsParametersToVertex(params);
-      path5 = formatMap("tuningJobs", body["_url"]);
+      path7 = formatMap("tuningJobs", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "GET",
@@ -80333,16 +80333,16 @@ var Tunings = class extends BaseModule {
   async cancel(params) {
     var _a2, _b, _c, _d;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = cancelTuningJobParametersToVertex(params);
-      path5 = formatMap("{name}:cancel", body["_url"]);
+      path7 = formatMap("{name}:cancel", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -80365,12 +80365,12 @@ var Tunings = class extends BaseModule {
       });
     } else {
       const body = cancelTuningJobParametersToMldev(params);
-      path5 = formatMap("{name}:cancel", body["_url"]);
+      path7 = formatMap("{name}:cancel", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -80396,16 +80396,16 @@ var Tunings = class extends BaseModule {
   async tuneInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = createTuningJobParametersPrivateToVertex(params, params);
-      path5 = formatMap("tuningJobs", body["_url"]);
+      path7 = formatMap("tuningJobs", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -80431,18 +80431,18 @@ var Tunings = class extends BaseModule {
   async tuneMldevInternal(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       throw new Error("This method is only supported by the Gemini Developer API.");
     } else {
       const body = createTuningJobParametersPrivateToMldev(params);
-      path5 = formatMap("tunedModels", body["_url"]);
+      path7 = formatMap("tunedModels", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -80466,16 +80466,16 @@ var Tunings = class extends BaseModule {
   async validateReward(params) {
     var _a2, _b;
     let response;
-    let path5 = "";
+    let path7 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
       const body = validateRewardParametersToVertex(params);
-      path5 = formatMap("{parent}/tuningJobs:validateReinforcementTuningReward", body["_url"]);
+      path7 = formatMap("{parent}/tuningJobs:validateReinforcementTuningReward", body["_url"]);
       queryParams = body["_query"];
       delete body["_url"];
       delete body["_query"];
       response = this.apiClient.request({
-        path: path5,
+        path: path7,
         queryParams,
         body: JSON.stringify(body),
         httpMethod: "POST",
@@ -81618,6 +81618,7 @@ function getAllProviderMetas() {
     "google",
     "openai_tts",
     "openai",
+    "groq",
     "xai",
     "openrouter"
   ];
@@ -81632,6 +81633,7 @@ function getAllProviderMetas() {
 var PROVIDER_DISPLAY_NAMES = {
   google: "Google AI (Gemini)",
   openai: "OpenAI",
+  groq: "Groq (Ultra-r\xE1pido)",
   xai: "xAI (Grok)",
   openrouter: "OpenRouter",
   elevenlabs: "ElevenLabs",
@@ -81641,6 +81643,7 @@ var PROVIDER_DISPLAY_NAMES = {
 var DEFAULT_MODEL_BY_PROVIDER = {
   google: "gemini-helium",
   openai: "gpt-4o-mini",
+  groq: "llama-3.3-70b-versatile",
   xai: "grok-2-latest",
   openrouter: "meta-llama/llama-3.1-8b-instruct:free"
 };
@@ -81649,6 +81652,7 @@ function isModelCompatibleWithProvider(provider, model) {
   if (!clean) return false;
   if (provider === "google") return clean.startsWith("gemini");
   if (provider === "openai") return !clean.startsWith("gemini") && !clean.startsWith("grok");
+  if (provider === "groq") return !clean.startsWith("gemini-helium") && !clean.startsWith("gpt-");
   if (provider === "xai") return clean.includes("grok") || !clean.startsWith("gemini") && !clean.startsWith("gpt-");
   return !clean.startsWith("gemini-helium");
 }
@@ -81813,6 +81817,20 @@ async function verifyProvider(provider) {
       setProviderStatus(provider, "connected");
       return { ok: true, message: `Conectado \xE0 OpenAI. ${count} modelos acess\xEDveis nesta conta.` };
     }
+    if (provider === "groq") {
+      const res = await fetch("https://api.groq.com/openai/v1/models", {
+        headers: { Authorization: `Bearer ${key}` }
+      });
+      if (!res.ok) {
+        const msg = res.status === 401 ? "Chave Groq inv\xE1lida ou expirada." : res.status === 429 ? "Limite de requisi\xE7\xF5es da Groq atingido (429)." : `Groq HTTP ${res.status}`;
+        setProviderStatus(provider, "error", msg);
+        return { ok: false, message: msg };
+      }
+      const data = await res.json();
+      const count = Array.isArray(data?.data) ? data.data.length : 0;
+      setProviderStatus(provider, "connected");
+      return { ok: true, message: `Conectado \xE0 Groq. ${count} modelos dispon\xEDveis na conta.` };
+    }
     if (provider === "xai") {
       const res = await fetch("https://api.x.ai/v1/models", {
         headers: { Authorization: `Bearer ${key}` }
@@ -81907,6 +81925,37 @@ async function fetchVoicesForProvider(provider) {
 }
 async function fetchModelsForProvider(provider) {
   if (provider === "google") {
+    const key2 = getProviderKey("google");
+    if (key2 && hasCustomProviderKey("google")) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key2)}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const raw = Array.isArray(data?.models) ? data.models : [];
+          const liveModels = raw.filter((m2) => {
+            const name = String(m2?.name || "");
+            const methods = Array.isArray(m2?.supportedGenerationMethods) ? m2.supportedGenerationMethods : [];
+            return /^models\/gemini/i.test(name) && !/(embedding|imagen|veo|tts|audio|live|aqa)/i.test(name) && methods.includes("generateContent");
+          }).slice(0, 25).map((m2) => {
+            const id = String(m2.name).replace(/^models\//, "");
+            return {
+              id,
+              name: String(m2.displayName || id),
+              provider: "google",
+              description: String(m2.description || "Modelo retornado pela API Google AI Studio.").slice(0, 140)
+            };
+          });
+          const seen = new Set(liveModels.map((m2) => m2.id));
+          return [
+            ...BUILTIN_GEMINI_MODELS.filter((b) => !seen.has(b.id)),
+            ...liveModels
+          ];
+        }
+      } catch {
+      }
+    }
     return BUILTIN_GEMINI_MODELS;
   }
   const key = getProviderKey(provider);
@@ -81925,6 +81974,24 @@ async function fetchModelsForProvider(provider) {
       name: String(m2.id),
       provider: "openai",
       description: "Modelo retornado diretamente pela API OpenAI da sua conta."
+    }));
+  }
+  if (provider === "groq") {
+    const res = await fetch("https://api.groq.com/openai/v1/models", {
+      headers: { Authorization: `Bearer ${key}` }
+    });
+    if (!res.ok) {
+      throw new Error(
+        res.status === 401 ? "Chave Groq inv\xE1lida." : res.status === 429 ? "Limite de taxa da Groq atingido (429)." : `Groq HTTP ${res.status} ao listar modelos.`
+      );
+    }
+    const data = await res.json();
+    const raw = Array.isArray(data?.data) ? data.data : [];
+    return raw.filter((m2) => m2?.active !== false).filter((m2) => !/(whisper|guard|tts|playai)/i.test(String(m2.id || ""))).slice(0, 40).map((m2) => ({
+      id: String(m2.id),
+      name: String(m2.id),
+      provider: "groq",
+      description: "Modelo de baix\xEDssima lat\xEAncia retornado diretamente pela API Groq."
     }));
   }
   if (provider === "xai") {
@@ -82093,6 +82160,7 @@ async function callExternalChatCompletion(params) {
   }
   const endpointMap = {
     openai: "https://api.openai.com/v1/chat/completions",
+    groq: "https://api.groq.com/openai/v1/chat/completions",
     xai: "https://api.x.ai/v1/chat/completions",
     openrouter: "https://openrouter.ai/api/v1/chat/completions"
   };
@@ -82132,6 +82200,7 @@ async function streamExternalChatCompletion(params, onDelta) {
   }
   const endpointMap = {
     openai: "https://api.openai.com/v1/chat/completions",
+    groq: "https://api.groq.com/openai/v1/chat/completions",
     xai: "https://api.x.ai/v1/chat/completions",
     openrouter: "https://openrouter.ai/api/v1/chat/completions"
   };
@@ -82185,9 +82254,27 @@ async function streamExternalChatCompletion(params, onDelta) {
   return full;
 }
 async function transcribeAudioBuffer(params) {
+  const groqKey = getProviderKey("groq");
   const googleKey = getProviderKey("google");
   const openaiKey = getProviderKey("openai");
   const lang = params.language === "en-US" ? "en" : "pt";
+  if (groqKey) {
+    const ext = params.mimeType.includes("wav") ? "wav" : params.mimeType.includes("mp4") ? "m4a" : params.mimeType.includes("ogg") ? "ogg" : "webm";
+    const form = new FormData();
+    const fileBytes = new Uint8Array(params.buffer);
+    form.append("file", new Blob([fileBytes], { type: params.mimeType }), `speech.${ext}`);
+    form.append("model", "whisper-large-v3-turbo");
+    form.append("language", lang);
+    const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${groqKey}` },
+      body: form
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return { text: String(data?.text || "").trim(), provider: "groq" };
+    }
+  }
   if (googleKey) {
     const client = new GoogleGenAI2({
       apiKey: googleKey,
@@ -82231,7 +82318,7 @@ async function transcribeAudioBuffer(params) {
     return { text: String(data?.text || "").trim(), provider: "openai" };
   }
   const err = new Error(
-    "Para transcri\xE7\xE3o de voz no aplicativo Windows, configure uma chave Google AI (Gemini) ou OpenAI em Configura\xE7\xF5es \u2192 Provedor de IA."
+    "Para transcri\xE7\xE3o de voz no aplicativo Windows, configure uma chave Groq, Google AI (Gemini) ou OpenAI em Configura\xE7\xF5es \u2192 Provedor de IA."
   );
   err.code = "STT_KEY_MISSING";
   err.status = 401;
@@ -82756,6 +82843,79 @@ async function createProjectScaffold(params) {
     backupCount
   };
 }
+function createBackupIfExists(abs) {
+  if (!fs4.existsSync(abs) || !fs4.statSync(abs).isFile()) return null;
+  const backupDir = path3.join(getWorkspaceRoot(), ".backups");
+  fs4.mkdirSync(backupDir, { recursive: true });
+  const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
+  const relKey = toRelativePosix(abs).replace(/[/\\]/g, "__");
+  const bakAbs = path3.join(backupDir, `${stamp}_${relKey}.bak`);
+  fs4.copyFileSync(abs, bakAbs);
+  return toRelativePosix(bakAbs);
+}
+function copyWorkspaceEntry(params) {
+  const srcAbs = resolveSafePath(params.sourcePath);
+  if (!fs4.existsSync(srcAbs)) {
+    throw new Error(`Origem n\xE3o encontrada: ${params.sourcePath}`);
+  }
+  const destAbs = resolveSafePath(params.destinationPath);
+  let backupPath = null;
+  if (fs4.existsSync(destAbs) && fs4.statSync(destAbs).isFile()) {
+    backupPath = createBackupIfExists(destAbs);
+  }
+  fs4.mkdirSync(path3.dirname(destAbs), { recursive: true });
+  fs4.cpSync(srcAbs, destAbs, { recursive: true, force: true });
+  const isDir = fs4.statSync(destAbs).isDirectory();
+  return {
+    artifact: makeArtifact(destAbs, isDir ? "project" : "file"),
+    backupPath
+  };
+}
+function moveWorkspaceEntrySafe(params) {
+  const srcAbs = resolveSafePath(params.sourcePath);
+  if (!fs4.existsSync(srcAbs)) {
+    throw new Error(`Origem n\xE3o encontrada: ${params.sourcePath}`);
+  }
+  const destAbs = resolveSafePath(params.destinationPath);
+  if (srcAbs === destAbs) {
+    const isDir2 = fs4.statSync(destAbs).isDirectory();
+    return {
+      from: toRelativePosix(srcAbs),
+      to: toRelativePosix(destAbs),
+      artifact: makeArtifact(destAbs, isDir2 ? "project" : "file"),
+      backupPath: null
+    };
+  }
+  let backupPath = null;
+  if (fs4.existsSync(destAbs) && fs4.statSync(destAbs).isFile()) {
+    backupPath = createBackupIfExists(destAbs);
+  }
+  fs4.mkdirSync(path3.dirname(destAbs), { recursive: true });
+  fs4.renameSync(srcAbs, destAbs);
+  const isDir = fs4.statSync(destAbs).isDirectory();
+  return {
+    from: toRelativePosix(srcAbs),
+    to: toRelativePosix(destAbs),
+    artifact: makeArtifact(destAbs, isDir ? "project" : "file"),
+    backupPath
+  };
+}
+function renameWorkspaceEntry(params) {
+  const srcAbs = resolveSafePath(params.sourcePath);
+  if (!fs4.existsSync(srcAbs)) {
+    throw new Error(`Item n\xE3o encontrado: ${params.sourcePath}`);
+  }
+  const cleanName = sanitizeSegment(path3.basename(params.newName || ""));
+  if (!cleanName) {
+    throw new Error("Informe um novo nome v\xE1lido.");
+  }
+  const parentRel = toRelativePosix(path3.dirname(srcAbs));
+  const destRel = parentRel && parentRel !== "." ? `${parentRel}/${cleanName}` : cleanName;
+  return moveWorkspaceEntrySafe({
+    sourcePath: toRelativePosix(srcAbs),
+    destinationPath: destRel
+  });
+}
 
 // server/youtube.ts
 function normalize(text) {
@@ -82976,9 +83136,1009 @@ async function searchYouTube(params) {
   }
 }
 
+// server/webReader.ts
+import dns from "dns/promises";
+import net from "net";
+function isPrivateOrBlockedIp(ip) {
+  if (net.isIPv4(ip)) {
+    const parts = ip.split(".").map(Number);
+    if (parts[0] === 127) return true;
+    if (parts[0] === 10) return true;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+    if (parts[0] === 192 && parts[1] === 168) return true;
+    if (parts[0] === 169 && parts[1] === 254) return true;
+    if (parts[0] === 0) return true;
+    return false;
+  }
+  if (net.isIPv6(ip)) {
+    const lower2 = ip.toLowerCase();
+    return lower2 === "::1" || lower2.startsWith("fc") || lower2.startsWith("fd") || lower2.startsWith("fe80:");
+  }
+  return true;
+}
+async function validatePublicWebUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || "").trim());
+  } catch {
+    throw new Error("URL inv\xE1lida. Informe um endere\xE7o completo com https:// ou http://.");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("Apenas p\xE1ginas HTTP e HTTPS s\xE3o permitidas.");
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".local") || host === "metadata.google.internal") {
+    throw new Error("Endere\xE7os locais ou internos n\xE3o s\xE3o permitidos para leitura remota.");
+  }
+  if (net.isIP(host)) {
+    if (isPrivateOrBlockedIp(host)) {
+      throw new Error("Endere\xE7o IP privado ou de metadados bloqueado por seguran\xE7a.");
+    }
+  } else {
+    const records = await dns.lookup(host, { all: true }).catch(() => []);
+    if (records.length === 0) {
+      throw new Error(`N\xE3o foi poss\xEDvel resolver o host "${host}".`);
+    }
+    for (const rec of records) {
+      if (isPrivateOrBlockedIp(rec.address)) {
+        throw new Error("O endere\xE7o resolve para uma rede privada ou local bloqueada.");
+      }
+    }
+  }
+  return parsed;
+}
+function extractReadableText(html) {
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = (titleMatch?.[1] || "").replace(/\s+/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim();
+  const stripped = html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<noscript[\s\S]*?<\/noscript>/gi, " ").replace(/<svg[\s\S]*?<\/svg>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
+  return { title: title.slice(0, 200), text: stripped.slice(0, 12e3) };
+}
+async function readPublicWebPage(rawUrl) {
+  const safeUrl = await validatePublicWebUrl(rawUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1e4);
+  try {
+    const res = await fetch(safeUrl.toString(), {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; TropaAI/4.2)",
+        Accept: "text/html,application/xhtml+xml,text/plain;q=0.9"
+      },
+      redirect: "manual",
+      signal: controller.signal
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (loc) {
+        const nextUrl = new URL(loc, safeUrl.toString()).toString();
+        const checked = await validatePublicWebUrl(nextUrl);
+        const res2 = await fetch(checked.toString(), {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; TropaAI/4.2)",
+            Accept: "text/html,application/xhtml+xml,text/plain;q=0.9"
+          },
+          redirect: "error",
+          signal: controller.signal
+        });
+        if (!res2.ok) throw new Error(`Falha ao ler p\xE1gina (HTTP ${res2.status}).`);
+        const html2 = await res2.text();
+        return { url: checked.toString(), ...extractReadableText(html2) };
+      }
+    }
+    if (!res.ok) throw new Error(`Falha ao ler p\xE1gina (HTTP ${res.status}).`);
+    const html = await res.text();
+    return { url: safeUrl.toString(), ...extractReadableText(html) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// server/mcpManager.ts
+import { spawn } from "child_process";
+import crypto3 from "crypto";
+import fs5 from "fs";
+import os2 from "os";
+import path4 from "path";
+var DEFAULT_MCP_FILE = path4.join(os2.tmpdir(), "tropa-ai-mcp-connections.json");
+var BLOCKED_META_HOSTS = /* @__PURE__ */ new Set(["169.254.169.254", "metadata.google.internal"]);
+function getMcpFilePath() {
+  return process.env.TROPA_MCP_FILE || DEFAULT_MCP_FILE;
+}
+function resolveMcpKey() {
+  const seed = process.env.MCP_VAULT_SECRET || process.env.PROVIDER_VAULT_SECRET;
+  if (seed && seed.length >= 16) {
+    return crypto3.createHash("sha256").update(seed).digest();
+  }
+  const keyFile = path4.join(path4.dirname(getMcpFilePath()), ".mcp-vault-key");
+  try {
+    if (fs5.existsSync(keyFile)) {
+      const hex = fs5.readFileSync(keyFile, "utf8").trim();
+      if (/^[0-9a-f]{64}$/i.test(hex)) return Buffer.from(hex, "hex");
+    }
+    const generated = crypto3.randomBytes(32);
+    fs5.mkdirSync(path4.dirname(keyFile), { recursive: true });
+    fs5.writeFileSync(keyFile, generated.toString("hex"), { encoding: "utf8", mode: 384 });
+    return generated;
+  } catch {
+    return crypto3.randomBytes(32);
+  }
+}
+var MCP_KEY = resolveMcpKey();
+var activeSessions = /* @__PURE__ */ new Map();
+function encryptJson(obj) {
+  const iv = crypto3.randomBytes(12);
+  const cipher = crypto3.createCipheriv("aes-256-gcm", MCP_KEY, iv);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(obj), "utf8"), cipher.final()]);
+  return {
+    iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+    ciphertext: ciphertext.toString("base64")
+  };
+}
+function decryptJson(blob) {
+  if (!blob) return {};
+  try {
+    const decipher = crypto3.createDecipheriv("aes-256-gcm", MCP_KEY, Buffer.from(blob.iv, "base64"));
+    decipher.setAuthTag(Buffer.from(blob.tag, "base64"));
+    const plain = Buffer.concat([
+      decipher.update(Buffer.from(blob.ciphertext, "base64")),
+      decipher.final()
+    ]);
+    const parsed = JSON.parse(plain.toString("utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function readConnections() {
+  try {
+    const fp = getMcpFilePath();
+    if (!fs5.existsSync(fp)) return [];
+    const parsed = JSON.parse(fs5.readFileSync(fp, "utf8"));
+    return Array.isArray(parsed?.connections) ? parsed.connections : [];
+  } catch {
+    return [];
+  }
+}
+function writeConnections(list) {
+  const fp = getMcpFilePath();
+  fs5.mkdirSync(path4.dirname(fp), { recursive: true });
+  fs5.writeFileSync(fp, JSON.stringify({ version: 1, connections: list }, null, 2), {
+    encoding: "utf8",
+    mode: 384
+  });
+}
+function validateSafeCommand(cmd) {
+  const clean = String(cmd || "").trim();
+  if (!clean) {
+    throw new Error('O campo "command" est\xE1 vazio na configura\xE7\xE3o MCP.');
+  }
+  if (clean.length > 260) {
+    throw new Error('O campo "command" excede o tamanho m\xE1ximo permitido.');
+  }
+  if (/[;&|`$<>()\r\n]/.test(clean)) {
+    throw new Error(
+      "Comando MCP inv\xE1lido: caracteres especiais de shell (;, &, |, `, $, <, >) n\xE3o s\xE3o permitidos."
+    );
+  }
+  const base = path4.basename(clean).toLowerCase();
+  if (["cmd", "cmd.exe", "sh", "bash", "zsh", "powershell", "powershell.exe", "pwsh", "pwsh.exe"].includes(base)) {
+    throw new Error(
+      `Por seguran\xE7a, o comando "${base}" n\xE3o \xE9 aceito diretamente como servidor MCP. Informe o execut\xE1vel real do servidor (ex.: node, npx, python, uvx ou caminho .exe).`
+    );
+  }
+  return clean;
+}
+function validateSafeArgs(args) {
+  if (args === void 0 || args === null) return [];
+  if (!Array.isArray(args)) {
+    throw new Error('O campo "args" deve ser uma lista (array) de strings.');
+  }
+  if (args.length > 40) {
+    throw new Error("N\xFAmero m\xE1ximo de argumentos MCP excedido (40).");
+  }
+  return args.map((item) => {
+    if (typeof item !== "string") {
+      throw new Error('Todos os itens de "args" na configura\xE7\xE3o MCP devem ser textos (strings).');
+    }
+    if (/[\r\n\0]/.test(item)) {
+      throw new Error("Argumento MCP cont\xE9m caracteres de controle inv\xE1lidos.");
+    }
+    return item;
+  });
+}
+function validateSafeMcpUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || "").trim());
+  } catch {
+    throw new Error("URL do servidor MCP inv\xE1lida. Use http:// ou https://.");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Protocolo MCP inv\xE1lido. Apenas HTTP ou HTTPS s\xE3o permitidos.");
+  }
+  if (BLOCKED_META_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error("Endere\xE7o de metadados de nuvem bloqueado por seguran\xE7a.");
+  }
+  return parsed.toString();
+}
+function sanitizeStringMap(obj, label) {
+  if (obj === void 0 || obj === null) return {};
+  if (typeof obj !== "object" || Array.isArray(obj)) {
+    throw new Error(`O campo "${label}" deve ser um objeto JSON chave/valor.`);
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (!/^[A-Za-z0-9_.-]{1,80}$/.test(k)) {
+      throw new Error(`Chave inv\xE1lida em "${label}": ${k}`);
+    }
+    out[k] = String(v ?? "");
+  }
+  return out;
+}
+function parseAndValidateMcpConfig(nameInput, rawJson) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(rawJson || ""));
+  } catch (err) {
+    throw new Error(`JSON de configura\xE7\xE3o MCP inv\xE1lido: ${err?.message || "erro de sintaxe"}.`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("A configura\xE7\xE3o MCP deve ser um objeto JSON.");
+  }
+  let serverDef = parsed;
+  let inferredName = String(nameInput || "").trim();
+  if (parsed.mcpServers && typeof parsed.mcpServers === "object" && !Array.isArray(parsed.mcpServers)) {
+    const keys = Object.keys(parsed.mcpServers);
+    if (keys.length === 0) {
+      throw new Error('O objeto "mcpServers" est\xE1 vazio.');
+    }
+    const pickedKey = keys[0];
+    if (!inferredName) inferredName = pickedKey;
+    serverDef = parsed.mcpServers[pickedKey];
+  }
+  if (!serverDef || typeof serverDef !== "object" || Array.isArray(serverDef)) {
+    throw new Error("Defini\xE7\xE3o do servidor MCP inv\xE1lida.");
+  }
+  if (!inferredName) {
+    throw new Error("Informe um nome para esta conex\xE3o MCP.");
+  }
+  inferredName = inferredName.slice(0, 64);
+  const hasUrl = typeof serverDef.url === "string" && serverDef.url.trim().length > 0;
+  const hasCommand = typeof serverDef.command === "string" && serverDef.command.trim().length > 0;
+  if (hasUrl && !hasCommand) {
+    const url = validateSafeMcpUrl(serverDef.url);
+    const headers = sanitizeStringMap(serverDef.headers, "headers");
+    return { name: inferredName, transport: "http", url, env: {}, headers };
+  }
+  if (hasCommand) {
+    const command = validateSafeCommand(serverDef.command);
+    const args = validateSafeArgs(serverDef.args);
+    const env2 = sanitizeStringMap(serverDef.env, "env");
+    return { name: inferredName, transport: "stdio", command, args, env: env2, headers: {} };
+  }
+  throw new Error(
+    'Configura\xE7\xE3o MCP incompleta. Informe "command" (para servidor stdio local) ou "url" (para servidor HTTP/SSE).'
+  );
+}
+function toSummary(conn) {
+  const active = activeSessions.get(conn.id);
+  const connected = Boolean(active);
+  const approvedSet = new Set(conn.approvedTools || []);
+  const previewObj = conn.transport === "http" ? {
+    url: conn.url,
+    ...conn.encryptedHeaders ? { headers: "/* protegido no cofre */" } : {}
+  } : {
+    command: conn.command,
+    args: conn.args || [],
+    ...conn.encryptedEnv ? { env: "/* protegido no cofre */" } : {}
+  };
+  return {
+    id: conn.id,
+    name: conn.name,
+    transport: conn.transport,
+    command: conn.command,
+    args: conn.args,
+    url: conn.url,
+    hasSecrets: conn.hasSecrets,
+    connected,
+    status: connected ? "connected" : conn.lastError ? "error" : "disconnected",
+    lastError: conn.lastError,
+    lastTestedAt: conn.lastTestedAt,
+    tools: (conn.tools || []).map((t2) => ({
+      ...t2,
+      approved: approvedSet.has(t2.name)
+    })),
+    rawConfigPreview: JSON.stringify({ mcpServers: { [conn.name]: previewObj } }, null, 2),
+    createdAt: conn.createdAt,
+    updatedAt: conn.updatedAt
+  };
+}
+function listMcpConnections() {
+  return readConnections().map(toSummary);
+}
+function saveMcpConnection(params) {
+  const validated = parseAndValidateMcpConfig(params.name, params.configJson);
+  const list = readConnections();
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const hasSecrets = Object.keys(validated.env).length > 0 || Object.keys(validated.headers).length > 0;
+  if (params.id) {
+    const idx = list.findIndex((c) => c.id === params.id);
+    if (idx === -1) throw new Error("Conex\xE3o MCP n\xE3o encontrada.");
+    disconnectMcpConnection(params.id);
+    const prev = list[idx];
+    const updated = {
+      ...prev,
+      name: validated.name,
+      transport: validated.transport,
+      command: validated.command,
+      args: validated.args,
+      url: validated.url,
+      encryptedEnv: Object.keys(validated.env).length > 0 ? encryptJson(validated.env) : void 0,
+      encryptedHeaders: Object.keys(validated.headers).length > 0 ? encryptJson(validated.headers) : void 0,
+      hasSecrets,
+      lastError: void 0,
+      updatedAt: now
+    };
+    list[idx] = updated;
+    writeConnections(list);
+    return toSummary(updated);
+  }
+  const created = {
+    id: `mcp-${crypto3.randomBytes(6).toString("hex")}`,
+    name: validated.name,
+    transport: validated.transport,
+    command: validated.command,
+    args: validated.args,
+    url: validated.url,
+    encryptedEnv: Object.keys(validated.env).length > 0 ? encryptJson(validated.env) : void 0,
+    encryptedHeaders: Object.keys(validated.headers).length > 0 ? encryptJson(validated.headers) : void 0,
+    hasSecrets,
+    approvedTools: [],
+    tools: [],
+    createdAt: now,
+    updatedAt: now
+  };
+  list.push(created);
+  writeConnections(list);
+  return toSummary(created);
+}
+function deleteMcpConnection(id) {
+  disconnectMcpConnection(id);
+  const list = readConnections();
+  const next = list.filter((c) => c.id !== id);
+  if (next.length === list.length) return false;
+  writeConnections(next);
+  return true;
+}
+function setMcpToolApproval(id, toolName, approved) {
+  const list = readConnections();
+  const conn = list.find((c) => c.id === id);
+  if (!conn) throw new Error("Conex\xE3o MCP n\xE3o encontrada.");
+  const set = new Set(conn.approvedTools || []);
+  if (approved) set.add(toolName);
+  else set.delete(toolName);
+  conn.approvedTools = Array.from(set);
+  conn.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+  writeConnections(list);
+  return toSummary(conn);
+}
+async function sendRpcHttp(url, headers, method, params = {}, id) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12e3);
+  try {
+    const body = { jsonrpc: "2.0", method, params };
+    if (id !== void 0) body.id = id;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...headers
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`Servidor MCP HTTP ${res.status}: ${txt.slice(0, 180)}`);
+    }
+    const contentType = res.headers.get("content-type") || "";
+    if (contentType.includes("text/event-stream")) {
+      const raw = await res.text();
+      const lines = raw.split(/\r?\n/).filter((l) => l.startsWith("data:"));
+      for (const line of lines.reverse()) {
+        try {
+          const parsed2 = JSON.parse(line.slice(5).trim());
+          if (parsed2?.error) throw new Error(parsed2.error.message || "Erro JSON-RPC MCP.");
+          if ("result" in parsed2) return parsed2.result;
+        } catch {
+        }
+      }
+      return {};
+    }
+    if (id === void 0) return {};
+    const parsed = await res.json();
+    if (parsed?.error) throw new Error(parsed.error.message || "Erro JSON-RPC MCP.");
+    return parsed?.result ?? {};
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function sendRpcStdio(session, method, params = {}, expectResponse = true) {
+  if (!session.proc || !session.proc.stdin || session.proc.killed) {
+    return Promise.reject(new Error("Processo do servidor MCP n\xE3o est\xE1 ativo."));
+  }
+  if (!expectResponse) {
+    const payload = JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n";
+    session.proc.stdin.write(payload);
+    return Promise.resolve({});
+  }
+  const id = session.nextId++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      session.pending.delete(id);
+      reject(new Error(`Timeout aguardando resposta MCP para "${method}".`));
+    }, 12e3);
+    session.pending.set(id, { resolve, reject, timer });
+    const payload = JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n";
+    session.proc.stdin.write(payload, (err) => {
+      if (err) {
+        clearTimeout(timer);
+        session.pending.delete(id);
+        reject(new Error(`Falha ao escrever no servidor MCP: ${err.message}`));
+      }
+    });
+  });
+}
+function disconnectMcpConnection(id) {
+  const session = activeSessions.get(id);
+  if (session) {
+    for (const p of session.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error("Conex\xE3o MCP encerrada."));
+    }
+    session.pending.clear();
+    if (session.proc && !session.proc.killed) {
+      try {
+        session.proc.kill("SIGTERM");
+      } catch {
+      }
+    }
+    activeSessions.delete(id);
+  }
+  const conn = readConnections().find((c) => c.id === id);
+  return conn ? toSummary(conn) : null;
+}
+function disconnectAllMcp() {
+  for (const id of Array.from(activeSessions.keys())) {
+    disconnectMcpConnection(id);
+  }
+}
+async function connectMcpConnection(id) {
+  const list = readConnections();
+  const conn = list.find((c) => c.id === id);
+  if (!conn) throw new Error("Conex\xE3o MCP n\xE3o encontrada.");
+  disconnectMcpConnection(id);
+  try {
+    let tools = [];
+    if (conn.transport === "http") {
+      const headers = decryptJson(conn.encryptedHeaders);
+      const url = validateSafeMcpUrl(conn.url || "");
+      await sendRpcHttp(
+        url,
+        headers,
+        "initialize",
+        {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "tropa-ai", version: "4.2.0" }
+        },
+        1
+      );
+      await sendRpcHttp(url, headers, "notifications/initialized", {}).catch(() => {
+      });
+      const toolResult = await sendRpcHttp(url, headers, "tools/list", {}, 2);
+      const rawTools = Array.isArray(toolResult?.tools) ? toolResult.tools : [];
+      tools = rawTools.slice(0, 100).map((t2) => ({
+        name: String(t2.name || ""),
+        description: String(t2.description || "").slice(0, 400),
+        inputSchema: t2.inputSchema && typeof t2.inputSchema === "object" ? t2.inputSchema : void 0
+      })).filter((t2) => t2.name.length > 0);
+      activeSessions.set(id, {
+        id,
+        transport: "http",
+        url,
+        headers,
+        nextId: 3,
+        buffer: "",
+        pending: /* @__PURE__ */ new Map()
+      });
+    } else {
+      const command = validateSafeCommand(conn.command || "");
+      const args = validateSafeArgs(conn.args || []);
+      const envSecrets = decryptJson(conn.encryptedEnv);
+      const proc = spawn(command, args, {
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+        shell: false,
+        env: { ...process.env, ...envSecrets }
+      });
+      const session = {
+        id,
+        transport: "stdio",
+        proc,
+        nextId: 1,
+        buffer: "",
+        pending: /* @__PURE__ */ new Map()
+      };
+      let stderrTail = "";
+      proc.stderr?.on("data", (chunk) => {
+        stderrTail = (stderrTail + chunk.toString("utf8")).slice(-600);
+      });
+      proc.stdout?.on("data", (chunk) => {
+        session.buffer += chunk.toString("utf8");
+        const lines = session.buffer.split(/\r?\n/);
+        session.buffer = lines.pop() || "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const msg = JSON.parse(trimmed);
+            if (typeof msg?.id === "number" && session.pending.has(msg.id)) {
+              const pending = session.pending.get(msg.id);
+              clearTimeout(pending.timer);
+              session.pending.delete(msg.id);
+              if (msg.error) {
+                pending.reject(new Error(msg.error.message || "Erro retornado pelo servidor MCP."));
+              } else {
+                pending.resolve(msg.result ?? {});
+              }
+            }
+          } catch {
+          }
+        }
+      });
+      proc.on("error", (err) => {
+        for (const p of session.pending.values()) {
+          clearTimeout(p.timer);
+          p.reject(new Error(`Falha ao iniciar "${command}": ${err.message}`));
+        }
+        session.pending.clear();
+        activeSessions.delete(id);
+      });
+      proc.on("close", (code) => {
+        for (const p of session.pending.values()) {
+          clearTimeout(p.timer);
+          p.reject(
+            new Error(
+              `Servidor MCP encerrado (c\xF3digo ${code}).${stderrTail ? ` Detalhe: ${stderrTail.trim()}` : ""}`
+            )
+          );
+        }
+        session.pending.clear();
+        activeSessions.delete(id);
+      });
+      activeSessions.set(id, session);
+      try {
+        await sendRpcStdio(session, "initialize", {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "tropa-ai", version: "4.2.0" }
+        });
+        await sendRpcStdio(session, "notifications/initialized", {}, false);
+        const toolResult = await sendRpcStdio(session, "tools/list", {});
+        const rawTools = Array.isArray(toolResult?.tools) ? toolResult.tools : [];
+        tools = rawTools.slice(0, 100).map((t2) => ({
+          name: String(t2.name || ""),
+          description: String(t2.description || "").slice(0, 400),
+          inputSchema: t2.inputSchema && typeof t2.inputSchema === "object" ? t2.inputSchema : void 0
+        })).filter((t2) => t2.name.length > 0);
+      } catch (rpcErr) {
+        disconnectMcpConnection(id);
+        throw rpcErr;
+      }
+    }
+    conn.tools = tools;
+    conn.lastError = void 0;
+    conn.lastTestedAt = (/* @__PURE__ */ new Date()).toISOString();
+    conn.updatedAt = conn.lastTestedAt;
+    writeConnections(list);
+    return toSummary(conn);
+  } catch (err) {
+    conn.lastError = String(err?.message || "Falha ao conectar ao servidor MCP.").slice(0, 400);
+    conn.lastTestedAt = (/* @__PURE__ */ new Date()).toISOString();
+    conn.updatedAt = conn.lastTestedAt;
+    writeConnections(list);
+    throw new Error(conn.lastError);
+  }
+}
+async function callAuthorizedMcpTool(params) {
+  const list = readConnections();
+  const conn = list.find((c) => c.id === params.connectionId);
+  if (!conn) {
+    return { ok: false, error: "Conex\xE3o MCP n\xE3o encontrada." };
+  }
+  if (!(conn.approvedTools || []).includes(params.toolName)) {
+    return {
+      ok: false,
+      error: `A ferramenta MCP "${params.toolName}" n\xE3o est\xE1 autorizada. Autorize-a em Configura\xE7\xF5es \u2192 MCP Connections.`
+    };
+  }
+  const session = activeSessions.get(params.connectionId);
+  if (!session) {
+    return {
+      ok: false,
+      error: `A conex\xE3o MCP "${conn.name}" est\xE1 desconectada. Clique em Connect em Configura\xE7\xF5es \u2192 MCP Connections.`
+    };
+  }
+  try {
+    const raw = session.transport === "http" ? await sendRpcHttp(
+      session.url,
+      session.headers || {},
+      "tools/call",
+      { name: params.toolName, arguments: params.args || {} },
+      session.nextId++
+    ) : await sendRpcStdio(session, "tools/call", {
+      name: params.toolName,
+      arguments: params.args || {}
+    });
+    const textParts = [];
+    if (Array.isArray(raw?.content)) {
+      for (const c of raw.content) {
+        if (typeof c?.text === "string") textParts.push(c.text);
+      }
+    }
+    return {
+      ok: !raw?.isError,
+      result: raw,
+      text: textParts.join("\n").trim() || JSON.stringify(raw).slice(0, 1200),
+      error: raw?.isError ? textParts.join("\n") || "Erro ao executar ferramenta MCP." : void 0
+    };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || "Erro ao chamar ferramenta MCP.") };
+  }
+}
+function getAuthorizedMcpToolsForAgent() {
+  const out = [];
+  for (const conn of readConnections()) {
+    const approved = new Set(conn.approvedTools || []);
+    const connected = activeSessions.has(conn.id);
+    for (const tool of conn.tools || []) {
+      if (approved.has(tool.name)) {
+        out.push({
+          connectionId: conn.id,
+          connectionName: conn.name,
+          toolName: tool.name,
+          description: tool.description,
+          connected
+        });
+      }
+    }
+  }
+  return out;
+}
+
+// server/privateHistory.ts
+import crypto4 from "crypto";
+import fs6 from "fs";
+import os3 from "os";
+import path5 from "path";
+var DEFAULT_STORE_PATH = path5.join(os3.tmpdir(), "tropa-ai-private-calls.enc");
+var SESSION_TTL_MS = 15 * 60 * 1e3;
+function getStorePath() {
+  return process.env.TROPA_PRIVATE_HISTORY_FILE || DEFAULT_STORE_PATH;
+}
+var unlockedSessions = /* @__PURE__ */ new Map();
+function readStore() {
+  try {
+    const filePath = getStorePath();
+    if (!fs6.existsSync(filePath)) return null;
+    const raw = fs6.readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed?.version !== 2 || !parsed.passkeySalt || !parsed.passkeyHash || !parsed.publicKeyPem || !parsed.encryptedPrivateKey) {
+      return null;
+    }
+    return {
+      ...parsed,
+      retentionDays: Number.isFinite(parsed.retentionDays) ? Math.max(0, Math.min(365, parsed.retentionDays)) : 30,
+      entries: Array.isArray(parsed.entries) ? parsed.entries : []
+    };
+  } catch {
+    return null;
+  }
+}
+function writeStore(store) {
+  const filePath = getStorePath();
+  fs6.mkdirSync(path5.dirname(filePath), { recursive: true });
+  fs6.writeFileSync(filePath, JSON.stringify(store), { encoding: "utf8", mode: 384 });
+}
+function pruneExpired(store) {
+  if (!store.retentionDays || store.retentionDays <= 0) return false;
+  const cutoff = Date.now() - store.retentionDays * 24 * 60 * 60 * 1e3;
+  const before = store.entries.length;
+  store.entries = store.entries.filter((e2) => {
+    const ts = Date.parse(e2.endedAt || e2.startedAt || "");
+    return Number.isNaN(ts) || ts >= cutoff;
+  });
+  return store.entries.length !== before;
+}
+function deriveKey(passkey, salt) {
+  return crypto4.scryptSync(passkey, salt, 32, { N: 16384, r: 8, p: 1 });
+}
+function encryptPrivateKey(privateKeyPem, passkey) {
+  const salt = crypto4.randomBytes(16);
+  const key = deriveKey(passkey, salt);
+  const iv = crypto4.randomBytes(12);
+  const cipher = crypto4.createCipheriv("aes-256-gcm", key, iv);
+  const ciphertext = Buffer.concat([cipher.update(privateKeyPem, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    salt: salt.toString("base64"),
+    iv: iv.toString("base64"),
+    tag: tag.toString("base64"),
+    ciphertext: ciphertext.toString("base64")
+  };
+}
+function decryptPrivateKey(blob, passkey) {
+  const key = deriveKey(passkey, Buffer.from(blob.salt, "base64"));
+  const decipher = crypto4.createDecipheriv(
+    "aes-256-gcm",
+    key,
+    Buffer.from(blob.iv, "base64")
+  );
+  decipher.setAuthTag(Buffer.from(blob.tag, "base64"));
+  const plain = Buffer.concat([
+    decipher.update(Buffer.from(blob.ciphertext, "base64")),
+    decipher.final()
+  ]);
+  return plain.toString("utf8");
+}
+function verifyPasskey(store, passkey) {
+  const candidate = deriveKey(passkey, Buffer.from(store.passkeySalt, "base64"));
+  const expected = Buffer.from(store.passkeyHash, "base64");
+  if (candidate.length !== expected.length) return false;
+  return crypto4.timingSafeEqual(candidate, expected);
+}
+function sealEntry(publicKeyPem, entry) {
+  const aesKey = crypto4.randomBytes(32);
+  const iv = crypto4.randomBytes(12);
+  const cipher = crypto4.createCipheriv("aes-256-gcm", aesKey, iv);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(entry), "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const wrappedKey = crypto4.publicEncrypt(
+    { key: publicKeyPem, padding: crypto4.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" },
+    aesKey
+  );
+  return {
+    id: entry.id,
+    startedAt: entry.startedAt,
+    endedAt: entry.endedAt,
+    wrappedKey: wrappedKey.toString("base64"),
+    iv: iv.toString("base64"),
+    tag: tag.toString("base64"),
+    ciphertext: ciphertext.toString("base64")
+  };
+}
+function unsealEntry(privateKeyPem, env2) {
+  try {
+    const aesKey = crypto4.privateDecrypt(
+      { key: privateKeyPem, padding: crypto4.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" },
+      Buffer.from(env2.wrappedKey, "base64")
+    );
+    const decipher = crypto4.createDecipheriv("aes-256-gcm", aesKey, Buffer.from(env2.iv, "base64"));
+    decipher.setAuthTag(Buffer.from(env2.tag, "base64"));
+    const plain = Buffer.concat([
+      decipher.update(Buffer.from(env2.ciphertext, "base64")),
+      decipher.final()
+    ]);
+    return JSON.parse(plain.toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+function getValidSession(token) {
+  if (!token) return null;
+  const entry = unlockedSessions.get(token);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    unlockedSessions.delete(token);
+    return null;
+  }
+  entry.expiresAt = Date.now() + SESSION_TTL_MS;
+  return entry;
+}
+function getPrivateHistoryStatus(token) {
+  const store = readStore();
+  if (!store) {
+    return { configured: false, unlocked: false, retentionDays: 30, count: 0 };
+  }
+  if (pruneExpired(store)) {
+    writeStore(store);
+  }
+  const session = getValidSession(token);
+  return {
+    configured: true,
+    unlocked: Boolean(session),
+    retentionDays: store.retentionDays,
+    count: store.entries.length
+  };
+}
+function setupPrivateHistoryPasskey(passkey, retentionDays = 30) {
+  const clean = String(passkey || "").trim();
+  if (clean.length < 4 || clean.length > 64) {
+    throw new Error("A chave de acesso deve ter entre 4 e 64 caracteres.");
+  }
+  if (readStore()) {
+    throw new Error("O hist\xF3rico privado j\xE1 possui uma chave configurada. Desbloqueie ou use a op\xE7\xE3o de troca de chave.");
+  }
+  const { publicKey, privateKey } = crypto4.generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" }
+  });
+  const passkeySalt = crypto4.randomBytes(16);
+  const passkeyHash = deriveKey(clean, passkeySalt);
+  const store = {
+    version: 2,
+    passkeySalt: passkeySalt.toString("base64"),
+    passkeyHash: passkeyHash.toString("base64"),
+    publicKeyPem: publicKey,
+    encryptedPrivateKey: encryptPrivateKey(privateKey, clean),
+    retentionDays: Math.max(0, Math.min(365, Math.round(Number(retentionDays) || 30))),
+    entries: []
+  };
+  writeStore(store);
+  const token = crypto4.randomBytes(24).toString("hex");
+  unlockedSessions.set(token, {
+    privateKeyPem: privateKey,
+    expiresAt: Date.now() + SESSION_TTL_MS
+  });
+  return {
+    token,
+    status: { configured: true, unlocked: true, retentionDays: store.retentionDays, count: 0 }
+  };
+}
+function unlockPrivateHistory(passkey) {
+  const store = readStore();
+  if (!store) {
+    throw new Error("Nenhuma chave de acesso foi configurada ainda.");
+  }
+  const clean = String(passkey || "").trim();
+  if (!verifyPasskey(store, clean)) {
+    const err = new Error("Chave de acesso incorreta.");
+    err.status = 403;
+    throw err;
+  }
+  if (pruneExpired(store)) {
+    writeStore(store);
+  }
+  const privateKeyPem = decryptPrivateKey(store.encryptedPrivateKey, clean);
+  const token = crypto4.randomBytes(24).toString("hex");
+  unlockedSessions.set(token, {
+    privateKeyPem,
+    expiresAt: Date.now() + SESSION_TTL_MS
+  });
+  const entries = store.entries.map((env2) => unsealEntry(privateKeyPem, env2)).filter((x2) => Boolean(x2)).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  return { token, entries, retentionDays: store.retentionDays };
+}
+function lockPrivateHistory(token) {
+  if (token) unlockedSessions.delete(token);
+}
+function listPrivateHistoryEntries(token) {
+  const session = getValidSession(token);
+  if (!session) {
+    const err = new Error("Hist\xF3rico privado bloqueado. Informe a chave de acesso.");
+    err.status = 401;
+    throw err;
+  }
+  const store = readStore();
+  if (!store) return [];
+  if (pruneExpired(store)) writeStore(store);
+  return store.entries.map((env2) => unsealEntry(session.privateKeyPem, env2)).filter((x2) => Boolean(x2)).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+}
+function recordPrivateCallMessage(params) {
+  const store = readStore();
+  if (!store) return { saved: false, configured: false };
+  const cleanText = String(params.text || "").trim().slice(0, 4e3);
+  if (!cleanText) return { saved: false, configured: true };
+  const msg = {
+    role: params.role,
+    text: cleanText,
+    timestamp: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  const envelopeId = `${params.callId}::${Date.now()}-${crypto4.randomBytes(3).toString("hex")}`;
+  const entry = {
+    id: params.callId,
+    startedAt: params.startedAt || msg.timestamp,
+    endedAt: params.endedAt || msg.timestamp,
+    summary: cleanText.slice(0, 90),
+    messages: [msg]
+  };
+  pruneExpired(store);
+  const sealed = sealEntry(store.publicKeyPem, entry);
+  sealed.id = envelopeId;
+  store.entries.push(sealed);
+  if (store.entries.length > 500) {
+    store.entries = store.entries.slice(-500);
+  }
+  writeStore(store);
+  return { saved: true, configured: true };
+}
+function saveFullPrivateCallEntry(entry) {
+  const store = readStore();
+  if (!store) return { saved: false, configured: false };
+  if (!entry || !Array.isArray(entry.messages) || entry.messages.length === 0) {
+    return { saved: false, configured: true };
+  }
+  const safeEntry = {
+    id: String(entry.id || `call-${Date.now()}`),
+    startedAt: String(entry.startedAt || (/* @__PURE__ */ new Date()).toISOString()),
+    endedAt: String(entry.endedAt || (/* @__PURE__ */ new Date()).toISOString()),
+    summary: String(entry.summary || entry.messages[0]?.text || "Liga\xE7\xE3o privada").slice(0, 140),
+    messages: entry.messages.slice(-80).map((m2) => ({
+      role: m2.role === "assistant" ? "assistant" : "user",
+      text: String(m2.text || "").slice(0, 4e3),
+      timestamp: String(m2.timestamp || (/* @__PURE__ */ new Date()).toISOString())
+    }))
+  };
+  pruneExpired(store);
+  store.entries = store.entries.filter((e2) => !e2.id.startsWith(`${safeEntry.id}::`) && e2.id !== safeEntry.id);
+  store.entries.push(sealEntry(store.publicKeyPem, safeEntry));
+  if (store.entries.length > 200) {
+    store.entries = store.entries.slice(-200);
+  }
+  writeStore(store);
+  return { saved: true, configured: true };
+}
+function updatePrivateHistoryRetention(token, retentionDays) {
+  const session = getValidSession(token);
+  if (!session) {
+    const err = new Error("Desbloqueie o hist\xF3rico privado antes de alterar a reten\xE7\xE3o.");
+    err.status = 401;
+    throw err;
+  }
+  const store = readStore();
+  if (!store) throw new Error("Hist\xF3rico privado n\xE3o configurado.");
+  store.retentionDays = Math.max(0, Math.min(365, Math.round(Number(retentionDays) || 0)));
+  pruneExpired(store);
+  writeStore(store);
+  return store.retentionDays;
+}
+function deletePrivateHistoryEntry(token, id) {
+  const session = getValidSession(token);
+  if (!session) {
+    const err = new Error("Desbloqueie o hist\xF3rico privado antes de apagar registros.");
+    err.status = 401;
+    throw err;
+  }
+  const store = readStore();
+  if (!store) return false;
+  const before = store.entries.length;
+  store.entries = store.entries.filter((e2) => e2.id !== id && !e2.id.startsWith(`${id}::`));
+  if (store.entries.length !== before) {
+    writeStore(store);
+    return true;
+  }
+  return false;
+}
+function clearAllPrivateHistory(token) {
+  const session = getValidSession(token);
+  if (!session) {
+    const err = new Error("Desbloqueie o hist\xF3rico privado antes de limpar os registros.");
+    err.status = 401;
+    throw err;
+  }
+  const store = readStore();
+  if (!store) return 0;
+  const removed = store.entries.length;
+  store.entries = [];
+  writeStore(store);
+  return removed;
+}
+
 // server.ts
 var __filename = fileURLToPath(import.meta.url);
-var __dirname = path4.dirname(__filename);
+var __dirname = path6.dirname(__filename);
 var PORT = Number(process.env.PORT || 3e3);
 var DEFAULT_GEMINI_MODEL = "gemini-helium";
 var ALLOWED_PROVIDERS = /* @__PURE__ */ new Set([
@@ -82987,11 +84147,12 @@ var ALLOWED_PROVIDERS = /* @__PURE__ */ new Set([
   "google",
   "openai_tts",
   "openai",
+  "groq",
   "xai",
   "openrouter"
 ]);
 var ALLOWED_VOICE_PROVIDERS = /* @__PURE__ */ new Set(["elevenlabs", "cartesia", "google", "openai_tts"]);
-var ALLOWED_AI_PROVIDERS = /* @__PURE__ */ new Set(["google", "openai", "xai", "openrouter"]);
+var ALLOWED_AI_PROVIDERS = /* @__PURE__ */ new Set(["google", "openai", "groq", "xai", "openrouter"]);
 var ALLOWED_THINKING = /* @__PURE__ */ new Set(["low", "medium", "high"]);
 function getGeminiClient() {
   const apiKey = getProviderKey("google") || process.env.GEMINI_API_KEY;
@@ -83296,6 +84457,9 @@ function sanitizeUnifiedAction(raw, index) {
     "edit_file",
     "read_file",
     "list_files",
+    "copy_file",
+    "move_file",
+    "rename_file",
     "delete_file",
     "create_zip",
     "extract_zip",
@@ -83303,11 +84467,18 @@ function sanitizeUnifiedAction(raw, index) {
     "analyze_files",
     "youtube_search_play",
     "open_url",
+    "read_webpage",
     "web_search",
     "launch_app",
+    "close_app",
+    "media_control",
+    "system_power",
     "list_windows",
     "focus_window",
+    "list_tabs",
+    "switch_tab",
     "run_command",
+    "mcp_call_tool",
     "bridge_step"
   ]);
   const type = allowedTypes.has(raw?.type) ? String(raw.type) : "open_url";
@@ -83325,6 +84496,10 @@ function sanitizeUnifiedAction(raw, index) {
   let riskLevel = raw?.riskLevel === "high" || raw?.riskLevel === "medium" ? raw.riskLevel : "low";
   let requiresConfirmation = Boolean(raw?.requiresConfirmation);
   if (type === "delete_file" && params.permanent === true) {
+    riskLevel = "high";
+    requiresConfirmation = true;
+  }
+  if (type === "system_power" && (params.action === "shutdown" || params.action === "restart")) {
     riskLevel = "high";
     requiresConfirmation = true;
   }
@@ -83357,7 +84532,7 @@ async function createApp() {
     res.json({
       ok: true,
       app: "TROPA AI",
-      version: "4.1.0",
+      version: "4.2.0",
       model: DEFAULT_GEMINI_MODEL,
       hasGeminiKey: Boolean(getProviderKey("google") || process.env.GEMINI_API_KEY)
     });
@@ -84045,11 +85220,11 @@ ${instruction}`,
     try {
       const relPath = typeof req.query.path === "string" ? req.query.path : "";
       const abs = resolveSafePath(relPath);
-      if (!fs5.existsSync(abs) || fs5.statSync(abs).isDirectory()) {
+      if (!fs7.existsSync(abs) || fs7.statSync(abs).isDirectory()) {
         res.status(404).json({ error: "Arquivo n\xE3o encontrado no workspace." });
         return;
       }
-      const filename = path4.basename(abs).replace(/[\r\n"]/g, "_");
+      const filename = path6.basename(abs).replace(/[\r\n"]/g, "_");
       res.setHeader("Content-Type", detectMimeType(filename));
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
       res.setHeader("X-Content-Type-Options", "nosniff");
@@ -84128,6 +85303,232 @@ ${textSections}` }]
     const result = await searchYouTube({ query, artist, version });
     res.json({ ok: true, result });
   });
+  app.post("/api/workspace/copy", (req, res) => {
+    try {
+      const sourcePath = typeof req.body?.sourcePath === "string" ? req.body.sourcePath : "";
+      const destinationPath = typeof req.body?.destinationPath === "string" ? req.body.destinationPath : "";
+      const result = copyWorkspaceEntry({ sourcePath, destinationPath });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err?.message || "Erro ao copiar item." });
+    }
+  });
+  app.post("/api/workspace/move", (req, res) => {
+    try {
+      const sourcePath = typeof req.body?.sourcePath === "string" ? req.body.sourcePath : "";
+      const destinationPath = typeof req.body?.destinationPath === "string" ? req.body.destinationPath : "";
+      const result = moveWorkspaceEntrySafe({ sourcePath, destinationPath });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err?.message || "Erro ao mover item." });
+    }
+  });
+  app.post("/api/workspace/rename", (req, res) => {
+    try {
+      const sourcePath = typeof req.body?.sourcePath === "string" ? req.body.sourcePath : "";
+      const newName = typeof req.body?.newName === "string" ? req.body.newName : "";
+      const result = renameWorkspaceEntry({ sourcePath, newName });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err?.message || "Erro ao renomear item." });
+    }
+  });
+  app.post("/api/web/read", async (req, res) => {
+    const url = typeof req.body?.url === "string" ? req.body.url.trim() : "";
+    if (!url) {
+      res.status(400).json({ error: "Informe a URL da p\xE1gina para leitura." });
+      return;
+    }
+    try {
+      const page = await readPublicWebPage(url);
+      res.json({ ok: true, ...page });
+    } catch (err) {
+      res.status(400).json({ error: redactSecrets(err?.message || "N\xE3o foi poss\xEDvel ler a p\xE1gina.") });
+    }
+  });
+  app.get("/api/live-history/status", (req, res) => {
+    const token = extractBearerToken(req);
+    res.json(getPrivateHistoryStatus(token));
+  });
+  app.post("/api/live-history/setup", (req, res) => {
+    try {
+      const passkey = typeof req.body?.passkey === "string" ? req.body.passkey : "";
+      const retentionDays = Number(req.body?.retentionDays ?? 30);
+      const result = setupPrivateHistoryPasskey(passkey, retentionDays);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err?.message || "N\xE3o foi poss\xEDvel configurar a chave." });
+    }
+  });
+  app.post("/api/live-history/unlock", (req, res) => {
+    try {
+      const passkey = typeof req.body?.passkey === "string" ? req.body.passkey : "";
+      const result = unlockPrivateHistory(passkey);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(err?.status || 400).json({ error: err?.message || "Falha ao desbloquear." });
+    }
+  });
+  app.post("/api/live-history/lock", (req, res) => {
+    const token = extractBearerToken(req);
+    lockPrivateHistory(token);
+    res.json({ ok: true });
+  });
+  app.get("/api/live-history/entries", (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const entries = listPrivateHistoryEntries(token);
+      res.json({ ok: true, entries });
+    } catch (err) {
+      res.status(err?.status || 401).json({ error: err?.message || "Hist\xF3rico privado bloqueado." });
+    }
+  });
+  app.post("/api/live-history/record", (req, res) => {
+    try {
+      if (Array.isArray(req.body?.messages)) {
+        const result2 = saveFullPrivateCallEntry({
+          id: String(req.body?.id || `call-${Date.now()}`),
+          startedAt: String(req.body?.startedAt || (/* @__PURE__ */ new Date()).toISOString()),
+          endedAt: String(req.body?.endedAt || (/* @__PURE__ */ new Date()).toISOString()),
+          summary: String(req.body?.summary || ""),
+          messages: req.body.messages
+        });
+        res.json({ ok: true, ...result2 });
+        return;
+      }
+      const result = recordPrivateCallMessage({
+        callId: String(req.body?.callId || `call-${Date.now()}`),
+        startedAt: String(req.body?.startedAt || (/* @__PURE__ */ new Date()).toISOString()),
+        role: req.body?.role === "assistant" ? "assistant" : "user",
+        text: String(req.body?.text || ""),
+        endedAt: req.body?.endedAt ? String(req.body.endedAt) : void 0
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err?.message || "Erro ao registrar liga\xE7\xE3o privada." });
+    }
+  });
+  app.post("/api/live-history/retention", (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const retentionDays = updatePrivateHistoryRetention(token, Number(req.body?.retentionDays ?? 30));
+      res.json({ ok: true, retentionDays });
+    } catch (err) {
+      res.status(err?.status || 400).json({ error: err?.message || "Erro ao atualizar reten\xE7\xE3o." });
+    }
+  });
+  app.delete("/api/live-history/entry/:id", (req, res) => {
+    try {
+      if (req.body?.confirmedByUser !== true && req.query?.confirmed !== "true") {
+        res.status(403).json({ error: "Exclus\xE3o de registro privado exige confirma\xE7\xE3o." });
+        return;
+      }
+      const token = extractBearerToken(req);
+      const deleted = deletePrivateHistoryEntry(token, String(req.params.id || ""));
+      res.json({ ok: true, deleted });
+    } catch (err) {
+      res.status(err?.status || 400).json({ error: err?.message || "Erro ao excluir registro." });
+    }
+  });
+  app.post("/api/live-history/clear", (req, res) => {
+    try {
+      if (req.body?.confirmedByUser !== true) {
+        res.status(403).json({ error: "Limpar o hist\xF3rico privado exige confirma\xE7\xE3o expl\xEDcita." });
+        return;
+      }
+      const token = extractBearerToken(req);
+      const removed = clearAllPrivateHistory(token);
+      res.json({ ok: true, removed });
+    } catch (err) {
+      res.status(err?.status || 400).json({ error: err?.message || "Erro ao limpar hist\xF3rico privado." });
+    }
+  });
+  app.get("/api/mcp/connections", (_req, res) => {
+    res.json({ ok: true, connections: listMcpConnections() });
+  });
+  app.post("/api/mcp/connections", (req, res) => {
+    try {
+      const name = typeof req.body?.name === "string" ? req.body.name : "";
+      const configJson = typeof req.body?.configJson === "string" ? req.body.configJson : "";
+      const connection = saveMcpConnection({ name, configJson });
+      res.json({ ok: true, connection, connections: listMcpConnections() });
+    } catch (err) {
+      res.status(400).json({ error: redactSecrets(err?.message || "Configura\xE7\xE3o MCP inv\xE1lida.") });
+    }
+  });
+  app.put("/api/mcp/connections/:id", (req, res) => {
+    try {
+      const connection = saveMcpConnection({
+        id: String(req.params.id),
+        name: typeof req.body?.name === "string" ? req.body.name : "",
+        configJson: typeof req.body?.configJson === "string" ? req.body.configJson : ""
+      });
+      res.json({ ok: true, connection, connections: listMcpConnections() });
+    } catch (err) {
+      res.status(400).json({ error: redactSecrets(err?.message || "Falha ao atualizar conex\xE3o MCP.") });
+    }
+  });
+  app.delete("/api/mcp/connections/:id", (req, res) => {
+    const ok = deleteMcpConnection(String(req.params.id));
+    res.json({ ok, connections: listMcpConnections() });
+  });
+  app.post("/api/mcp/connections/:id/connect", async (req, res) => {
+    try {
+      const connection = await connectMcpConnection(String(req.params.id));
+      res.json({ ok: true, connection, connections: listMcpConnections() });
+    } catch (err) {
+      res.status(400).json({
+        error: redactSecrets(err?.message || "Falha ao conectar ao servidor MCP."),
+        connections: listMcpConnections()
+      });
+    }
+  });
+  app.post("/api/mcp/connections/:id/test", async (req, res) => {
+    try {
+      const connection = await connectMcpConnection(String(req.params.id));
+      res.json({
+        ok: true,
+        message: `Conex\xE3o validada! ${connection.tools.length} ferramenta(s) descoberta(s).`,
+        connection,
+        connections: listMcpConnections()
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: redactSecrets(err?.message || "Falha ao testar conex\xE3o MCP."),
+        connections: listMcpConnections()
+      });
+    }
+  });
+  app.post("/api/mcp/connections/:id/disconnect", (req, res) => {
+    const connection = disconnectMcpConnection(String(req.params.id));
+    res.json({ ok: true, connection, connections: listMcpConnections() });
+  });
+  app.post("/api/mcp/connections/:id/tools/:toolName/approval", (req, res) => {
+    try {
+      const connection = setMcpToolApproval(
+        String(req.params.id),
+        String(req.params.toolName),
+        Boolean(req.body?.approved)
+      );
+      res.json({ ok: true, connection, connections: listMcpConnections() });
+    } catch (err) {
+      res.status(400).json({ error: err?.message || "Erro ao atualizar permiss\xE3o MCP." });
+    }
+  });
+  app.post("/api/mcp/connections/:id/call", async (req, res) => {
+    try {
+      const toolName = typeof req.body?.toolName === "string" ? req.body.toolName : "";
+      const args = req.body?.args && typeof req.body.args === "object" ? req.body.args : {};
+      const result = await callAuthorizedMcpTool({
+        connectionId: String(req.params.id),
+        toolName,
+        args
+      });
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: redactSecrets(err?.message || "Erro na chamada MCP.") });
+    }
+  });
   app.post("/api/agent/execute-unified", async (req, res) => {
     const aiProvider = ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider) ? req.body.aiProvider : "google";
     const rawModel = typeof req.body?.aiModel === "string" && req.body.aiModel.trim() ? req.body.aiModel.trim() : DEFAULT_MODEL_BY_PROVIDER[aiProvider];
@@ -84173,12 +85574,24 @@ ${ctx.textContent}
           attachedContexts.push(`### Anexo indispon\xEDvel: ${p}`);
         }
       }
+      const mcpTools = getAuthorizedMcpToolsForAgent();
+      const mcpContextBlock = mcpTools.length > 0 ? [
+        "- Ferramentas MCP AUTORIZADAS pelo usu\xE1rio (chame usando mcp_call_tool):",
+        ...mcpTools.map(
+          (t2) => `  * connectionId="${t2.connectionId}" (${t2.connectionName}, ${t2.connected ? "CONECTADA" : "desconectada"}), toolName="${t2.toolName}": ${t2.description || "sem descri\xE7\xE3o"}`
+        )
+      ].join("\n") : "- Ferramentas MCP autorizadas: nenhuma no momento.";
       const systemInstruction = [
-        "Voc\xEA \xE9 TROPA, um agente de desktop pessoal respeitoso, organizado e completo para Windows 11.",
+        "Voc\xEA \xE9 TROPA 4.2, um agente de desktop pessoal respeitoso, inteligente e completo para Windows 11.",
         language === "en-US" ? "Respond in English clearly and respectfully." : "Responda sempre em portugu\xEAs do Brasil com clareza, respeito e organiza\xE7\xE3o.",
         "Chat e Live Call compartilham EXATAMENTE o mesmo n\xFAcleo de ferramentas.",
+        "CORRE\xC7\xC3O INTELIGENTE: Se o usu\xE1rio parecer ter errado uma palavra por erro de digita\xE7\xE3o ou reconhecimento de voz (ex.: nome de m\xFAsica, artista, aplicativo ou comando com grafia errada), corrija automaticamente o termo ao pesquisar/executar e confirme de forma natural o que entendeu.",
         'Se o usu\xE1rio fizer apenas uma pergunta/conversa comum, retorne mode="chat" e actions=[].',
-        'Se o usu\xE1rio pedir qualquer a\xE7\xE3o (arquivos, pastas, ZIP, criar/editar c\xF3digo ou projeto, analisar anexos, YouTube/m\xFAsica, abrir site, pesquisar, abrir app Windows, listar/focar janelas, executar comando ou automa\xE7\xE3o), retorne mode="task" e a lista ordenada de actions execut\xE1veis reais.',
+        'Se o usu\xE1rio pedir qualquer a\xE7\xE3o (arquivos, pastas, copiar/mover/renomear, ZIP, projetos/scripts incluindo Roblox Studio Luau, YouTube/m\xFAsica, pausar/retomar/pr\xF3xima/anterior/volume, abrir/fechar apps Windows, reutilizar/listar abas, ler p\xE1gina web, desligar/reiniciar com confirma\xE7\xE3o, comandos PowerShell ou ferramentas MCP autorizadas), retorne mode="task" e a lista ordenada de actions execut\xE1veis reais.',
+        "",
+        "REGRAS DE ABA E M\xDASICA (OBRIGAT\xD3RIO):",
+        '- Ao abrir/trocar um v\xEDdeo do YouTube, m\xFAsica ou p\xE1gina no mesmo site, use "newTab": false por padr\xE3o para REUTILIZAR a mesma aba aberta antes. S\xF3 use "newTab": true se o usu\xE1rio pedir explicitamente para abrir uma nova aba.',
+        "- Para pausar, retomar, avan\xE7ar, voltar ou ajustar volume de uma m\xFAsica J\xC1 em reprodu\xE7\xE3o (Spotify, YouTube, navegador), use media_control \u2014 N\xC3O abra uma nova aba!",
         "",
         "FERRAMENTAS DISPON\xCDVEIS (use paramsJson como string JSON v\xE1lida):",
         '- create_folder: {"path":"pasta/subpasta"}',
@@ -84186,31 +85599,42 @@ ${ctx.textContent}
         '- edit_file: {"path":"pasta/arquivo.ext","content":"conte\xFAdo completo atualizado"}',
         '- read_file: {"path":"caminho"}',
         '- list_files: {"path":""}',
+        '- copy_file: {"sourcePath":"origem","destinationPath":"destino"}',
+        '- move_file: {"sourcePath":"origem","destinationPath":"destino"}',
+        '- rename_file: {"sourcePath":"caminho/antigo","newName":"novo_nome.ext"}',
         '- delete_file: {"path":"caminho","permanent":false} (SEMPRE permanent:false por padr\xE3o para lixeira recuper\xE1vel; se usu\xE1rio pedir exclus\xE3o permanente, permanent:true e requiresConfirmation:true)',
         '- create_zip: {"sourcePaths":["projects/meu-app"],"outputName":"meu-app.zip"}',
         '- extract_zip: {"zipPath":"uploads/arquivo.zip","destinationFolder":"extracted/nome"}',
-        '- create_project: {"projectName":"nome-do-projeto","files":[{"path":"index.html","content":"..."}],"zipOutput":true} (cria todos os arquivos no workspace e gera ZIP para download)',
+        '- create_project: {"projectName":"nome-do-projeto","files":[{"path":"index.html","content":"..."}],"zipOutput":true} (suporta projetos web, Node, Python, e jogos/scripts Luau para Roblox Studio)',
         '- analyze_files: {"paths":["uploads/doc.pdf"],"prompt":"..."}',
-        '- youtube_search_play: {"query":"nome da musica","artist":"nome do artista","version":"original/ao vivo/etc"} (busca v\xEDdeo exato no YouTube, mostra op\xE7\xF5es e abre o melhor resultado)',
-        '- open_url: {"url":"https://..."} (somente http/https)',
-        '- web_search: {"query":"termo de pesquisa"}',
-        '- launch_app: {"app":"notepad|calc|explorer|vscode|chrome|edge|cmd|powershell|paint|spotify|blender|..."}',
+        '- youtube_search_play: {"query":"nome da musica ou video","artist":"artista","version":"original/ao vivo/etc","newTab":false} (busca qualquer m\xFAsica ou v\xEDdeo original no YouTube e reutiliza a mesma aba por padr\xE3o)',
+        '- open_url: {"url":"https://...","newTab":false} (somente http/https; reutiliza aba existente por padr\xE3o)',
+        '- read_webpage: {"url":"https://..."} (l\xEA e resume conte\xFAdo de uma p\xE1gina web p\xFAblica)',
+        "- list_tabs: {} (lista abas gerenciadas abertas)",
+        '- switch_tab: {"tabId":"id"}',
+        '- web_search: {"query":"termo de pesquisa","newTab":false}',
+        '- launch_app: {"app":"notepad|calc|explorer|vscode|brackets|cursor|roblox studio|spotify|chrome|edge|firefox|brave|discord|cmd|powershell|paint|..."} (localiza apps instalados pelo nome no Windows)',
+        '- close_app: {"app":"notepad|vscode|brackets|roblox studio|spotify|chrome|edge|..."}',
+        '- media_control: {"action":"play_pause|play|pause|next|prev|stop|volume_up|volume_down|mute"}',
+        '- system_power: {"action":"shutdown|restart|lock|abort_power"} (SEMPRE requiresConfirmation=true e riskLevel="high" para shutdown/restart, avisando sobre trabalhos n\xE3o salvos!)',
         "- list_windows: {}",
         '- focus_window: {"titleContains":"texto"}',
         '- run_command: {"command":"comando","cwd":"opcional"} (marque requiresConfirmation=true e riskLevel="high" para comandos destrutivos/admin)',
-        '- bridge_step: {"category":"apps|browser|powershell|files|mouse_keyboard|processes|blender_mcp","command":"..."} (somente quando Ponte .EXE conectada)',
+        '- mcp_call_tool: {"connectionId":"id","toolName":"nome","args":{}} (somente para ferramentas MCP autorizadas listadas abaixo)',
+        '- bridge_step: {"category":"apps|browser|powershell|files|mouse_keyboard|processes","command":"..."} (somente quando Ponte .EXE conectada)',
         "",
-        "REGRAS DE FORMATA\xC7\xC3O DE RESPOSTA:",
+        "REGRAS DE FORMATA\xC7\xC3O:",
         "- Em assistantMessage, separe explica\xE7\xF5es, etapas e c\xF3digo.",
-        "- Sempre que exibir c\xF3digo na mensagem, use blocos Markdown completos com linguagem expl\xEDcita (ex.: ```python, ```typescript, ```powershell, ```html). Nunca misture c\xF3digo com par\xE1grafos nem gere blocos vazios/duplicados.",
-        "- Em spokenSummary, escreva 1 ou 2 frases curtas e naturais sem Markdown (prontas para leitura por voz no Live Call).",
+        "- Sempre que exibir c\xF3digo na mensagem, use blocos Markdown completos com linguagem expl\xEDcita (ex.: ```lua, ```python, ```typescript, ```powershell, ```html).",
+        "- Em spokenSummary, escreva 1 ou 2 frases curtas e naturais sem Markdown (prontas para leitura r\xE1pida em voz alta no Live Call).",
         "",
         "SEGURAN\xC7A OBRIGAT\xD3RIA:",
         "- Nunca execute arquivos enviados automaticamente.",
         "- Nunca contorne UAC, DRM, paywalls ou seguran\xE7a do Windows.",
-        "- Sempre marque requiresConfirmation=true para exclus\xE3o permanente, mensagens/publica\xE7\xF5es externas, a\xE7\xF5es financeiras e comandos destrutivos.",
-        `- Ambiente atual: ${isDesktopApp ? "App Desktop Windows (Electron IPC dispon\xEDvel)" : "Navegador Web (workspace isolado dispon\xEDvel; apps/janelas Windows exigem o app instalado ou Ponte .EXE)"}.`,
+        "- Sempre marque requiresConfirmation=true para exclus\xE3o permanente, desligamento/reinicializa\xE7\xE3o, a\xE7\xF5es externas sens\xEDveis e comandos destrutivos.",
+        `- Ambiente atual: ${isDesktopApp ? "App Desktop Windows (Electron IPC completo dispon\xEDvel)" : "Navegador Web (workspace isolado e leitura web dispon\xEDveis; apps/m\xEDdia/energia/janelas exigem o app Windows instalado)"}.`,
         `- Ponte .EXE avan\xE7ada: ${bridgeConnected ? "CONECTADA" : "DESCONECTADA"}.`,
+        mcpContextBlock,
         authorizedFolders.length ? `- Pastas autorizadas no Windows: ${authorizedFolders.join(", ")}` : "- Pastas autorizadas no Windows: nenhuma extra (usando workspace isolado).",
         workspaceFiles.length ? `- Arquivos atuais no workspace (amostra): ${workspaceFiles.map((f3) => f3.relativePath).join(", ")}` : "- Workspace atualmente vazio."
       ].join("\n");
@@ -84451,14 +85875,14 @@ ${message || "Analise os arquivos anexados."}`
   });
   const isProd = process.env.NODE_ENV === "production";
   const staticCandidates = [
-    path4.resolve(__dirname, "dist"),
-    path4.resolve(__dirname, "..", "dist")
+    path6.resolve(__dirname, "dist"),
+    path6.resolve(__dirname, "..", "dist")
   ];
-  const staticDir = staticCandidates.find((dir) => fs5.existsSync(dir));
+  const staticDir = staticCandidates.find((dir) => fs7.existsSync(dir));
   if (isProd && staticDir) {
     app.use(import_express.default.static(staticDir));
     app.get("*", (_req, res) => {
-      res.sendFile(path4.join(staticDir, "index.html"));
+      res.sendFile(path6.join(staticDir, "index.html"));
     });
   } else {
     const { createServer: createViteServer } = await import("vite");
@@ -84471,9 +85895,22 @@ ${message || "Analise os arquivos anexados."}`
   app.use((err, _req, res, _next) => {
     res.status(500).json({ error: redactSecrets(err.message || "Erro interno do servidor.") });
   });
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`TROPA AI server listening on http://localhost:${PORT}`);
+  const server = app.listen(PORT, "0.0.0.0", () => {
+    console.log(`TROPA AI 4.2 server listening on http://localhost:${PORT}`);
   });
+  let shuttingDown = false;
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try {
+      await disconnectAllMcp();
+    } catch {
+    }
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2e3).unref();
+  };
+  process.on("SIGTERM", () => void shutdown());
+  process.on("SIGINT", () => void shutdown());
 }
 createApp();
 /*! Bundled license information:

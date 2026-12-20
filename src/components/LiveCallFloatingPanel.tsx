@@ -147,8 +147,8 @@ export function LiveCallFloatingPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
-          aiProvider: settings.selectedAiProvider,
-          aiModel: settings.selectedAiModel,
+          aiProvider: settings.liveCallAiProvider || settings.selectedAiProvider,
+          aiModel: settings.liveCallAiModel || settings.selectedAiModel,
           history: priorHistory,
           language: settings.language,
         }),
@@ -169,7 +169,7 @@ export function LiveCallFloatingPanel({
         setPhase('idle');
       }
     }
-  }, [settings.language, settings.selectedAiModel, settings.selectedAiProvider, speakReply]);
+  }, [settings.language, settings.liveCallAiModel, settings.liveCallAiProvider, settings.selectedAiModel, settings.selectedAiProvider, speakReply]);
 
   const beginListen = useCallback(async () => {
     if (!activeRef.current || manualMuteRef.current) return;
@@ -371,6 +371,9 @@ export function LiveCallFloatingPanel({
             audioFrameRef={audioFrameRef}
             size={maximized ? 'stage' : 'floating'}
             lowRamMode={settings.lowRamMode}
+            colorHex={settings.orb?.colorHex || '#ef4444'}
+            glowIntensity={settings.orb?.glowIntensity ?? 1}
+            animationSpeed={settings.orb?.animationSpeed ?? 1}
           />
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-400">
             {phase === 'speaking'

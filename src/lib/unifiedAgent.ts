@@ -64,6 +64,9 @@ function mapActionToCapability(action: UnifiedActionItem): PermissionCapability 
     case 'edit_file':
     case 'read_file':
     case 'list_files':
+    case 'copy_file':
+    case 'move_file':
+    case 'rename_file':
     case 'delete_file':
     case 'create_zip':
     case 'extract_zip':
@@ -71,21 +74,28 @@ function mapActionToCapability(action: UnifiedActionItem): PermissionCapability 
     case 'analyze_files':
       return 'file_access';
     case 'open_url':
+    case 'read_webpage':
     case 'web_search':
     case 'youtube_search_play':
+    case 'list_tabs':
+    case 'switch_tab':
       return 'browser_automation';
     case 'launch_app':
+    case 'close_app':
+    case 'media_control':
+    case 'system_power':
     case 'list_windows':
     case 'focus_window':
       return 'app_launching';
     case 'run_command':
+    case 'mcp_call_tool':
       return 'powershell';
     case 'bridge_step': {
       const cat = String(action.params?.category || '');
       if (cat === 'mouse_keyboard') return 'mouse_keyboard';
       if (cat === 'browser') return 'browser_automation';
       if (cat === 'files') return 'file_access';
-      if (cat === 'apps' || cat === 'blender_mcp') return 'app_launching';
+      if (cat === 'apps') return 'app_launching';
       return 'powershell';
     }
     default:
@@ -102,12 +112,12 @@ export function looksLikeUnifiedActionIntent(text: string): boolean {
 
   // Questions asking for explanations/memory should stay on the ultra-fast streaming chat path
   if (/^(o que|qual|quais|quem|quando|onde|por que|como|voce lembra|lembra|me explica|explique)\b/.test(norm)) {
-    if (!/\b(youtube|pasta|arquivo|zip|janela|janelas|powershell|cmd|terminal|notepad|chrome|edge|blender|vscode|calculadora)\b/.test(norm)) {
+    if (!/\b(youtube|pasta|arquivo|zip|janela|janelas|aba|abas|powershell|cmd|terminal|notepad|chrome|edge|vscode|brackets|roblox|spotify|calculadora|mcp)\b/.test(norm)) {
       return false;
     }
   }
 
-  return /\b(abra|abrir|abre|feche|fechar|fecha|toque|tocar|toca|reproduza|reproduzir|coloca|coloque|youtube|musica|pesquise no|pesquisa no|procure no|procura no|busque no|busca no|execute|executar|rode|rodar|powershell|terminal|cmd|blender|vscode|chrome|edge|notepad|bloco de notas|calculadora|explorer|organize|organizar|organiza|mover arquivo|crie uma pasta|cria uma pasta|criar pasta|crie um arquivo|cria um arquivo|criar arquivo|crie um projeto|cria um projeto|criar projeto|compacte|compactar|compacta|extraia|extrair|extrai|descompacte|descompacta|gerar zip|gera zip|criar zip|cria zip|liste os arquivos|lista os arquivos|listar arquivos|apague o arquivo|apaga o arquivo|exclua o arquivo|exclui o arquivo|delete o arquivo|deleta o arquivo|open |close |play |launch |search youtube|create folder|create file|create project|create zip|extract zip|list windows|focus window)\b/.test(
+  return /\b(abra|abrir|abre|feche|fechar|fecha|toque|tocar|toca|reproduza|reproduzir|coloca|coloque|pausa|pausar|pause|retoma|retomar|continua|continuar|proxima musica|proxima faixa|musica anterior|faixa anterior|avanca|voltar musica|volume|aumenta o som|abaixa o som|muta|silencia|youtube|musica|spotify|pesquise no|pesquisa no|procure no|procura no|busque no|busca no|leia a pagina|ler pagina|leia esse site|leia este site|ler site|resuma o site|resuma esse site|resuma este site|execute|executar|rode|rodar|powershell|terminal|cmd|vscode|brackets|cursor|roblox|chrome|edge|firefox|brave|discord|notepad|bloco de notas|calculadora|explorer|organize|organizar|organiza|copia o arquivo|copie o arquivo|copiar arquivo|mova o arquivo|move o arquivo|mover arquivo|renomeia|renomeie|renomear|crie uma pasta|cria uma pasta|criar pasta|crie um arquivo|cria um arquivo|criar arquivo|crie um projeto|cria um projeto|criar projeto|crie uma ilha|cria uma ilha|desligue o|desliga o|desligar o|reinicie o|reinicia o|reiniciar o|bloqueie o pc|bloqueia o pc|compacte|compactar|compacta|extraia|extrair|extrai|descompacte|descompacta|gerar zip|gera zip|criar zip|cria zip|liste os arquivos|lista os arquivos|listar arquivos|liste as abas|lista as abas|listar abas|troca de aba|troque de aba|trocar de aba|muda de aba|mude de aba|mudar de aba|janelas abertas|apague o arquivo|apaga o arquivo|exclua o arquivo|exclui o arquivo|delete o arquivo|deleta o arquivo|mcp|open |close |play |pause |resume |next track|previous track|volume |launch |shutdown|restart|search youtube|create folder|create file|create project|create zip|extract zip|list windows|focus window|list tabs|switch tab|read webpage)\b/.test(
     norm
   );
 }
@@ -431,10 +441,62 @@ export async function runUnifiedAgentRequest(
             break;
           }
 
+          case 'copy_file': {
+            const sourcePath = String(action.params.sourcePath || action.params.from || '').trim();
+            const destinationPath = String(action.params.destinationPath || action.params.to || '').trim();
+            const r = await fetch('/api/workspace/copy', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sourcePath, destinationPath }),
+              signal: ctx.signal,
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d?.error || 'Erro ao copiar item.');
+            if (d.artifact) artifacts.push(d.artifact);
+            setStep(i, { status: 'completed', detail: `Copiado para ${destinationPath}` });
+            completedCount++;
+            break;
+          }
+
+          case 'move_file': {
+            const sourcePath = String(action.params.sourcePath || action.params.from || '').trim();
+            const destinationPath = String(action.params.destinationPath || action.params.to || '').trim();
+            const r = await fetch('/api/workspace/move', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sourcePath, destinationPath }),
+              signal: ctx.signal,
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d?.error || 'Erro ao mover item.');
+            if (d.artifact) artifacts.push(d.artifact);
+            setStep(i, { status: 'completed', detail: `Movido para ${destinationPath}` });
+            completedCount++;
+            break;
+          }
+
+          case 'rename_file': {
+            const sourcePath = String(action.params.sourcePath || action.params.path || '').trim();
+            const newName = String(action.params.newName || action.params.name || '').trim();
+            const r = await fetch('/api/workspace/rename', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sourcePath, newName }),
+              signal: ctx.signal,
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d?.error || 'Erro ao renomear item.');
+            if (d.artifact) artifacts.push(d.artifact);
+            setStep(i, { status: 'completed', detail: `Renomeado para ${d.to || newName}` });
+            completedCount++;
+            break;
+          }
+
           case 'youtube_search_play': {
             const query = String(action.params.query || action.target || '').trim();
             const artist = action.params.artist ? String(action.params.artist).trim() : undefined;
             const version = action.params.version ? String(action.params.version).trim() : undefined;
+            const newTab = Boolean(action.params.newTab === true);
             const r = await fetch('/api/tools/youtube-search', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -446,14 +508,17 @@ export async function runUnifiedAgentRequest(
             youtubeResult = d.result as YouTubeSearchResult;
             const targetUrl = youtubeResult.bestMatch?.url || youtubeResult.searchUrl;
             if (desktop?.openExternalUrl && isSafeHttpUrl(targetUrl)) {
-              const openRes = await desktop.openExternalUrl(targetUrl);
+              const openRes = await desktop.openExternalUrl(targetUrl, {
+                newTab,
+                tabKey: 'youtube',
+              });
               if (openRes?.ok) {
                 openedUrls.push(targetUrl);
                 setStep(i, {
                   status: 'completed',
                   detail: youtubeResult.bestMatch
-                    ? `Aberto no navegador: ${youtubeResult.bestMatch.title}`
-                    : `Busca aberta no YouTube: ${youtubeResult.query}`,
+                    ? `${openRes.reused ? 'Mesma aba atualizada' : 'Aberto'}: ${youtubeResult.bestMatch.title}`
+                    : `${openRes.reused ? 'Busca na mesma aba' : 'Busca aberta'}: ${youtubeResult.query}`,
                 });
               } else {
                 setStep(i, {
@@ -464,6 +529,8 @@ export async function runUnifiedAgentRequest(
                 });
               }
             } else {
+              // Web fallback: reuse a named browser window/tab ('tropa_youtube') unless user requested a new tab
+              openedUrls.push(targetUrl);
               setStep(i, {
                 status: 'completed',
                 detail: youtubeResult.bestMatch
@@ -482,12 +549,16 @@ export async function runUnifiedAgentRequest(
               action.type === 'web_search'
                 ? `https://www.google.com/search?q=${encodeURIComponent(String(action.params.query || action.target || ''))}`
                 : String(action.params.url || action.target || '').trim();
+            const newTab = Boolean(action.params.newTab === true);
             if (!isSafeHttpUrl(url)) throw new Error(`URL inválida ou não permitida: ${url}`);
             if (desktop?.openExternalUrl) {
-              const openRes = await desktop.openExternalUrl(url);
+              const openRes = await desktop.openExternalUrl(url, { newTab });
               if (!openRes?.ok) throw new Error(openRes?.error || 'Falha ao abrir URL.');
               openedUrls.push(url);
-              setStep(i, { status: 'completed', detail: `Aberto: ${url}` });
+              setStep(i, {
+                status: 'completed',
+                detail: `${openRes.reused ? 'Mesma aba atualizada' : 'Aberto'}: ${url}`,
+              });
             } else {
               openedUrls.push(url);
               setStep(i, { status: 'completed', detail: `Link pronto: ${url}` });
@@ -497,12 +568,66 @@ export async function runUnifiedAgentRequest(
             break;
           }
 
+          case 'read_webpage': {
+            const url = String(action.params.url || action.target || '').trim();
+            if (desktop?.readActiveTab && (!url || url === 'active')) {
+              const tabRes = await desktop.readActiveTab();
+              if (!tabRes?.ok) throw new Error(tabRes?.error || 'Nenhuma aba ativa para ler.');
+              setStep(i, { status: 'completed', detail: `Aba lida: ${tabRes.title || tabRes.url}` });
+              extraReportLines.push(`### ${tabRes.title || tabRes.url}\n${String(tabRes.text || '').slice(0, 2200)}`);
+              completedCount++;
+              break;
+            }
+            const r = await fetch('/api/web/read', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url }),
+              signal: ctx.signal,
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d?.error || 'Falha ao ler a página web.');
+            setStep(i, { status: 'completed', detail: `Página lida: ${d.title || url}` });
+            extraReportLines.push(`### ${d.title || url}\n${String(d.text || '').slice(0, 2200)}`);
+            completedCount++;
+            break;
+          }
+
+          case 'list_tabs': {
+            if (!desktop?.listTabs) {
+              throw new Error('O gerenciamento de abas internas está disponível no app desktop TROPA AI (.EXE).');
+            }
+            const tr = await desktop.listTabs();
+            const list = Array.isArray(tr?.tabs) ? tr.tabs : [];
+            setStep(i, { status: 'completed', detail: `${list.length} aba(s) aberta(s)` });
+            if (list.length > 0) {
+              extraReportLines.push(
+                `Abas abertas:\n${list
+                  .map((t: any) => `- **${t.title || 'Sem título'}** (${t.id})${t.active ? ' — ativa' : ''}`)
+                  .join('\n')}`
+              );
+            }
+            completedCount++;
+            break;
+          }
+
+          case 'switch_tab': {
+            const tabId = String(action.params.tabId || action.target || '').trim();
+            if (!desktop?.switchTab) {
+              throw new Error('Alternar abas gerenciadas está disponível no app desktop TROPA AI (.EXE).');
+            }
+            const sr = await desktop.switchTab(tabId);
+            if (!sr?.ok) throw new Error(sr?.error || 'Aba não encontrada.');
+            setStep(i, { status: 'completed', detail: `Aba ativa: ${sr.title || tabId}` });
+            completedCount++;
+            break;
+          }
+
           case 'launch_app': {
             const appName = String(action.params.app || action.target || '').trim();
             if (desktop?.launchApp) {
               const lr = await desktop.launchApp(appName);
               if (!lr?.ok) throw new Error(lr?.error || `Não foi possível abrir "${appName}".`);
-              setStep(i, { status: 'completed', detail: `Aplicativo iniciado: ${appName}` });
+              setStep(i, { status: 'completed', detail: `Aplicativo iniciado: ${lr.app || appName}` });
               ctx.onLog('Aplicativo aberto', appName, 'success');
               completedCount++;
             } else if (ctx.bridgeConnected) {
@@ -519,6 +644,50 @@ export async function runUnifiedAgentRequest(
                 `Para abrir aplicativos nativos do Windows ("${appName}"), execute no app desktop TROPA AI (.EXE) ou conecte a Ponte local.`
               );
             }
+            break;
+          }
+
+          case 'close_app': {
+            const appName = String(action.params.app || action.target || '').trim();
+            if (desktop?.closeApp) {
+              const cr = await desktop.closeApp(appName);
+              if (!cr?.ok) throw new Error(cr?.error || `Não foi possível fechar "${appName}".`);
+              setStep(i, { status: 'completed', detail: `Aplicativo encerrado: ${cr.process || appName}` });
+              ctx.onLog('Aplicativo fechado', appName, 'info');
+              completedCount++;
+            } else {
+              throw new Error(`Para fechar aplicativos do Windows ("${appName}"), execute no app desktop TROPA AI (.EXE).`);
+            }
+            break;
+          }
+
+          case 'media_control': {
+            const mediaAction = String(action.params.action || action.target || 'play_pause').trim();
+            if (desktop?.mediaControl) {
+              const mr = await desktop.mediaControl(mediaAction);
+              if (!mr?.ok) throw new Error(mr?.error || 'Não foi possível enviar o comando de mídia.');
+              setStep(i, { status: 'completed', detail: `Controle de mídia enviado: ${mediaAction}` });
+              ctx.onLog('Mídia', mediaAction, 'success');
+              completedCount++;
+            } else {
+              throw new Error('O controle de reprodução/volume do Windows exige o app desktop TROPA AI (.EXE).');
+            }
+            break;
+          }
+
+          case 'system_power': {
+            const powerAction = String(action.params.action || '').trim().toLowerCase();
+            if (!desktop?.systemPower) {
+              throw new Error('Comandos de energia do Windows (desligar/reiniciar/bloquear) exigem o app desktop TROPA AI (.EXE).');
+            }
+            const pr = await desktop.systemPower({
+              action: powerAction,
+              confirmedByUser: true,
+            });
+            if (!pr?.ok) throw new Error(pr?.error || 'Não foi possível executar ação de energia.');
+            setStep(i, { status: 'completed', detail: pr.message || `Ação executada: ${powerAction}` });
+            ctx.onLog('Energia do sistema', powerAction, 'warning');
+            completedCount++;
             break;
           }
 
@@ -591,10 +760,33 @@ export async function runUnifiedAgentRequest(
             break;
           }
 
+          case 'mcp_call_tool': {
+            const connectionId = String(action.params.connectionId || '').trim();
+            const toolName = String(action.params.toolName || '').trim();
+            const args = action.params.args && typeof action.params.args === 'object' ? action.params.args : {};
+            const r = await fetch(`/api/mcp/connections/${encodeURIComponent(connectionId)}/call`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ toolName, args }),
+              signal: ctx.signal,
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok || !d.ok) {
+              throw new Error(d?.error || `Falha ao executar ferramenta MCP "${toolName}".`);
+            }
+            setStep(i, { status: 'completed', detail: `MCP executado: ${toolName}` });
+            if (d.text) {
+              extraReportLines.push(`Resultado MCP (${toolName}):\n\`\`\`text\n${redactSecrets(String(d.text).slice(0, 2000))}\n\`\`\``);
+            }
+            ctx.onLog('Ferramenta MCP', toolName, 'success');
+            completedCount++;
+            break;
+          }
+
           case 'bridge_step': {
             if (!ctx.bridgeConnected) {
               throw new Error(
-                'Esta automação avançada de mouse/teclado ou MCP requer a Ponte local Windows (.EXE) conectada nas opções de Desenvolvedor.'
+                'Esta automação avançada requer a Ponte local Windows (.EXE) conectada nas opções de Desenvolvedor.'
               );
             }
             const rawCat = String(action.params.category || 'powershell');
@@ -607,7 +799,9 @@ export async function runUnifiedAgentRequest(
               'install',
               'processes',
               'vision',
-              'blender_mcp',
+              'mcp',
+              'media',
+              'system_power',
               'gmail',
               'voice',
             ];
