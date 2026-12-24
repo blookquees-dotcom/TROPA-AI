@@ -1,8 +1,8 @@
 package com.tropaai.mobile.ui.screens
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
-import android.util.Patterns
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -65,14 +64,23 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.tropaai.mobile.BuildConfig
+import com.tropaai.mobile.auth.AuthHelpers
 import com.tropaai.mobile.data.TropaApiClient
 import com.tropaai.mobile.ui.components.TropaOrb
-import com.tropaai.mobile.ui.theme.TropaAmber
 import com.tropaai.mobile.ui.theme.TropaBlack
 import com.tropaai.mobile.ui.theme.TropaGreen
 import com.tropaai.mobile.ui.theme.TropaMuted
@@ -117,10 +125,28 @@ fun SplashScreenView(onFinished: () -> Unit) {
     }
 }
 
-private fun openOfficialSiteTab(context: Context) {
-    runCatching {
+private fun openOfficialSiteTab(context: Context): String? {
+    val officialUrl = AuthHelpers.normalizeOfficialSiteUrl(BuildConfig.TROPA_SITE_URL)
+        ?: return "URL oficial do site não está configurada corretamente neste aplicativo."
+    val uri = Uri.parse(officialUrl)
+    val customTabOpened = runCatching {
         val intent = CustomTabsIntent.Builder().setShowTitle(true).build()
-        intent.launchUrl(context, Uri.parse(BuildConfig.TROPA_SITE_URL))
+        intent.launchUrl(context, uri)
+    }.isSuccess
+    if (customTabOpened) return null
+
+    val browserOpened = runCatching {
+        val fallback = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(fallback)
+    }.isSuccess
+    return if (browserOpened) null else "Nenhum navegador disponível para abrir o site oficial."
+}
+
+private fun mapExceptionToMessage(err: Throwable?): String {
+    return when (err) {
+        is FirebaseAuthException -> AuthHelpers.mapFirebaseAuthError(err.errorCode, err.localizedMessage)
+        is FirebaseException -> AuthHelpers.mapFirebaseAuthError(null, err.localizedMessage)
+        else -> AuthHelpers.mapFirebaseAuthError(null, err?.localizedMessage)
     }
 }
 
@@ -134,8 +160,10 @@ fun AuthScreen(
     val scroll = rememberScrollState()
 
     var isSignup by remember { mutableStateOf(false) }
+    var fullName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -145,50 +173,84 @@ fun AuthScreen(
         if (firebaseConfigured) runCatching { FirebaseAuth.getInstance() }.getOrNull() else null
     }
 
+    val officialSiteUrl = remember {
+        AuthHelpers.normalizeOfficialSiteUrl(BuildConfig.TROPA_SITE_URL)
+    }
+
     fun handleEmailAuth() {
         val cleanEmail = email.trim()
-        if (!Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
-            errorMsg = "Informe um e-mail válido."
-            return
-        }
-        if (password.length < 6) {
-            errorMsg = "A senha deve ter pelo menos 6 caracteres."
+        val validationError = AuthHelpers.validateAuthForm(
+            rawEmail = cleanEmail,
+            password = password,
+            confirmPassword = if (isSignup) confirmPassword else null,
+            isSignup = isSignup
+        )
+        if (validationError != null) {
+            errorMsg = validationError
+            infoMsg = null
             return
         }
         if (auth == null) {
-            errorMsg = "Firebase não configurado neste build. Adicione google-services.json ao projeto ou aos Secrets do GitHub Actions."
+            errorMsg = "Autenticação Firebase indisponível neste aplicativo. Reinstale a versão oficial mais recente."
+            infoMsg = null
             return
         }
 
         busy = true
         errorMsg = null
         infoMsg = null
+
         val task = if (isSignup) {
             auth.createUserWithEmailAndPassword(cleanEmail, password)
         } else {
             auth.signInWithEmailAndPassword(cleanEmail, password)
         }
         task.addOnCompleteListener { res ->
-            busy = false
-            if (res.isSuccessful) {
-                val user = auth.currentUser
-                if (user != null) {
-                    onAuthenticated(user.uid, user.email ?: cleanEmail)
-                }
-            } else {
-                errorMsg = res.exception?.localizedMessage ?: "Falha na autenticação. Verifique seus dados."
+            if (!res.isSuccessful) {
+                busy = false
+                errorMsg = mapExceptionToMessage(res.exception)
+                return@addOnCompleteListener
             }
+
+            val user = auth.currentUser
+            if (user == null || user.uid.isBlank()) {
+                busy = false
+                errorMsg = "Não foi possível obter os dados da sessão. Tente entrar novamente."
+                return@addOnCompleteListener
+            }
+
+            if (isSignup) {
+                val trimmedName = fullName.trim()
+                if (trimmedName.isNotEmpty()) {
+                    val profile = UserProfileChangeRequest.Builder()
+                        .setDisplayName(trimmedName)
+                        .build()
+                    runCatching { user.updateProfile(profile) }
+                }
+                // Match Web/Desktop behavior: send verification email on new account creation.
+                runCatching { user.sendEmailVerification() }
+            }
+
+            busy = false
+            onAuthenticated(user.uid, user.email?.takeIf { it.isNotBlank() } ?: cleanEmail)
         }
     }
 
     fun handleForgotPassword() {
         val cleanEmail = email.trim()
-        if (!Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
-            errorMsg = "Digite seu e-mail acima para receber o link de redefinição."
+        val emailError = AuthHelpers.validateEmail(cleanEmail)
+        if (emailError != null) {
+            errorMsg = if (cleanEmail.isEmpty()) {
+                "Digite seu e-mail acima para receber o link de redefinição de senha."
+            } else {
+                emailError
+            }
+            infoMsg = null
             return
         }
         if (auth == null) {
-            errorMsg = "Firebase não configurado neste build. Use a recuperação pelo site oficial."
+            errorMsg = "Autenticação Firebase indisponível neste aplicativo. Use o acesso pelo site oficial abaixo."
+            infoMsg = null
             return
         }
         busy = true
@@ -197,61 +259,127 @@ fun AuthScreen(
         auth.sendPasswordResetEmail(cleanEmail).addOnCompleteListener { res ->
             busy = false
             if (res.isSuccessful) {
-                infoMsg = "E-mail de redefinição enviado para $cleanEmail."
+                infoMsg = "E-mail de redefinição enviado para $cleanEmail. Verifique também a pasta de spam."
             } else {
-                errorMsg = res.exception?.localizedMessage ?: "Não foi possível enviar o e-mail de redefinição."
+                errorMsg = mapExceptionToMessage(res.exception)
+            }
+        }
+    }
+
+    fun signInFirebaseWithGoogleIdToken(idToken: String) {
+        val activeAuth = auth ?: run {
+            busy = false
+            errorMsg = "Autenticação Firebase indisponível neste aplicativo."
+            return
+        }
+        val firebaseCred = GoogleAuthProvider.getCredential(idToken, null)
+        activeAuth.signInWithCredential(firebaseCred).addOnCompleteListener { task ->
+            busy = false
+            if (task.isSuccessful) {
+                val user = activeAuth.currentUser
+                if (user != null && user.uid.isNotBlank()) {
+                    onAuthenticated(user.uid, user.email.orEmpty())
+                } else {
+                    errorMsg = "Não foi possível obter os dados da conta Google."
+                }
+            } else {
+                errorMsg = mapExceptionToMessage(task.exception)
             }
         }
     }
 
     fun handleGoogleSignIn() {
         if (auth == null) {
-            errorMsg = "Configure google-services.json e o SHA-256 no Firebase Console para ativar o Login com Google."
+            errorMsg = "Login com Google indisponível neste aplicativo. Use uma versão oficial configurada com Firebase."
+            infoMsg = null
             return
         }
-        val webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
+        val activity = AuthHelpers.findActivity(context)
+        if (activity == null) {
+            errorMsg = "Não foi possível abrir o seletor de conta Google nesta tela."
+            infoMsg = null
+            return
+        }
+        val resourceClientId = AuthHelpers.readDefaultWebClientIdResource(context)
+        val webClientId = AuthHelpers.resolveGoogleWebClientId(
+            buildConfigOverride = BuildConfig.GOOGLE_WEB_CLIENT_ID,
+            generatedResourceValue = resourceClientId
+        )
         if (webClientId.isBlank()) {
-            errorMsg = "TROPA_GOOGLE_WEB_CLIENT_ID não configurado neste build."
+            errorMsg = "OAuth Web Client ID ausente no google-services.json deste aplicativo."
+            infoMsg = null
             return
         }
+
         busy = true
         errorMsg = null
         infoMsg = null
+
         scope.launch {
-            runCatching {
-                val cm = CredentialManager.create(context)
-                val option = GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId(webClientId)
-                    .setAutoSelectEnabled(false)
+            val cm = CredentialManager.create(activity)
+            val nonce = AuthHelpers.generateSecureNonce()
+
+            val primaryOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setServerClientId(webClientId)
+                .setAutoSelectEnabled(false)
+                .setNonce(nonce)
+                .build()
+
+            val primaryRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(primaryOption)
+                .build()
+
+            val credentialResult = try {
+                Result.success(cm.getCredential(activity, primaryRequest))
+            } catch (_: NoCredentialException) {
+                // Fallback to the full Google account picker / Add Account dialog.
+                val fallbackOption = GetSignInWithGoogleOption.Builder(webClientId)
+                    .setNonce(nonce)
                     .build()
-                val req = GetCredentialRequest.Builder()
-                    .addCredentialOption(option)
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
                     .build()
-                val response = cm.getCredential(context, req)
+                runCatching { cm.getCredential(activity, fallbackRequest) }
+            } catch (err: Throwable) {
+                Result.failure(err)
+            }
+
+            credentialResult.onSuccess { response ->
                 val cred = response.credential
                 if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
-                    val firebaseCred = GoogleAuthProvider.getCredential(googleCred.idToken, null)
-                    auth.signInWithCredential(firebaseCred).addOnCompleteListener { task ->
-                        busy = false
-                        if (task.isSuccessful) {
-                            val user = auth.currentUser
-                            if (user != null) {
-                                onAuthenticated(user.uid, user.email.orEmpty())
+                    runCatching { GoogleIdTokenCredential.createFrom(cred.data) }
+                        .onSuccess { googleCred ->
+                            if (googleCred.idToken.isBlank()) {
+                                busy = false
+                                errorMsg = "Token Google vazio. Tente novamente."
+                            } else {
+                                signInFirebaseWithGoogleIdToken(googleCred.idToken)
                             }
-                        } else {
-                            errorMsg = task.exception?.localizedMessage ?: "Falha ao concluir login com Google."
                         }
-                    }
+                        .onFailure { parseErr ->
+                            busy = false
+                            errorMsg = if (parseErr is GoogleIdTokenParsingException) {
+                                "Resposta de autenticação Google inválida. Tente novamente."
+                            } else {
+                                "Falha ao processar a credencial Google."
+                            }
+                        }
                 } else {
                     busy = false
                     errorMsg = "Credencial Google incompatível."
                 }
             }.onFailure { err ->
                 busy = false
-                if (err !is GetCredentialCancellationException) {
-                    errorMsg = err.localizedMessage ?: "Login com Google cancelado ou indisponível."
+                errorMsg = when (err) {
+                    is GetCredentialCancellationException -> null
+                    is NoCredentialException -> "Nenhuma conta Google disponível neste aparelho. Adicione uma conta nas configurações do Android."
+                    is GetCredentialProviderConfigurationException -> "Serviços Google Play ou Credential Manager indisponíveis neste dispositivo."
+                    is GetCredentialUnsupportedException -> "Este dispositivo não suporta login Google via Credential Manager."
+                    is GetCredentialException -> err.errorMessage?.toString()?.takeIf { it.isNotBlank() }
+                        ?: "Não foi possível entrar com Google. Verifique se o aplicativo e o certificado SHA-1/SHA-256 estão cadastrados no Firebase."
+                    else -> err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "Não foi possível concluir o login com Google."
                 }
             }
         }
@@ -283,30 +411,6 @@ fun AuthScreen(
 
         Spacer(modifier = Modifier.height(22.dp))
 
-        if (!firebaseConfigured) {
-            Surface(
-                color = Color(0xFF291A06),
-                border = BorderStroke(1.dp, TropaAmber.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Rounded.Warning, contentDescription = null, tint = TropaAmber, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "Build sem google-services.json: adicione o Secret ANDROID_GOOGLE_SERVICES_JSON_BASE64 no GitHub Actions para ativar Firebase Auth real e Login com Google.",
-                        color = Color(0xFFFDE68A),
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
-
         Surface(
             color = TropaSurface,
             border = BorderStroke(1.dp, TropaSurfaceBorder),
@@ -324,6 +428,18 @@ fun AuthScreen(
                     cursorColor = TropaRed,
                 )
 
+                if (isSignup) {
+                    OutlinedTextField(
+                        value = fullName,
+                        onValueChange = { fullName = it; errorMsg = null },
+                        label = { Text("Nome (opcional)") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it; errorMsg = null },
@@ -337,7 +453,7 @@ fun AuthScreen(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it; errorMsg = null },
-                    label = { Text("Senha") },
+                    label = { Text(if (isSignup) "Senha (mín. 6 caracteres)" else "Senha") },
                     singleLine = true,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -345,7 +461,7 @@ fun AuthScreen(
                         IconButton(onClick = { showPassword = !showPassword }) {
                             Icon(
                                 imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "Alternar senha",
+                                contentDescription = "Alternar visibilidade da senha",
                                 tint = TropaMuted
                             )
                         }
@@ -354,14 +470,25 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (!isSignup) {
+                if (isSignup) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it; errorMsg = null },
+                        label = { Text("Confirmar senha") },
+                        singleLine = true,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                } else {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         TextButton(onClick = { handleForgotPassword() }, enabled = !busy) {
                             Text("Esqueceu sua senha?", color = TropaMuted, fontSize = 12.sp)
                         }
                     }
-                } else {
-                    Spacer(modifier = Modifier.height(12.dp))
                 }
 
                 if (errorMsg != null) {
@@ -369,6 +496,7 @@ fun AuthScreen(
                         text = errorMsg!!,
                         color = Color(0xFFFDA4AF),
                         fontSize = 12.sp,
+                        lineHeight = 16.sp,
                         modifier = Modifier.padding(bottom = 10.dp)
                     )
                 }
@@ -377,6 +505,7 @@ fun AuthScreen(
                         text = infoMsg!!,
                         color = TropaGreen,
                         fontSize = 12.sp,
+                        lineHeight = 16.sp,
                         modifier = Modifier.padding(bottom = 10.dp)
                     )
                 }
@@ -425,7 +554,12 @@ fun AuthScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
                 TextButton(
-                    onClick = { isSignup = !isSignup; errorMsg = null; infoMsg = null },
+                    onClick = {
+                        isSignup = !isSignup
+                        confirmPassword = ""
+                        errorMsg = null
+                        infoMsg = null
+                    },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -438,16 +572,21 @@ fun AuthScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-        OutlinedButton(
-            onClick = { openOfficialSiteTab(context) },
-            border = BorderStroke(1.dp, TropaSurfaceBorder),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, tint = TropaMuted, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Acessar recuperação de conta pelo site", color = TropaMuted, fontSize = 12.sp)
+        if (officialSiteUrl != null) {
+            Spacer(modifier = Modifier.height(16.dp))
+            OutlinedButton(
+                onClick = {
+                    val err = openOfficialSiteTab(context)
+                    if (err != null) errorMsg = err
+                },
+                border = BorderStroke(1.dp, TropaSurfaceBorder),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, tint = TropaMuted, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Acessar site oficial TROPA AI", color = TropaMuted, fontSize = 12.sp)
+            }
         }
     }
 }

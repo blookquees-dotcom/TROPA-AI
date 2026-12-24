@@ -25,12 +25,25 @@ android {
 
         // Official existing website & backend relay URL (never invents a new domain).
         // Empty env vars from unset optional GitHub Secrets fall back cleanly.
-        val siteUrl = System.getenv("TROPA_SITE_URL")?.trim().takeUnless { it.isNullOrEmpty() }
-            ?: "https://ais-pre-iztdgrl6nqzbgxv5w62b6r-198965435586.us-west2.run.app"
-        val apiBaseUrl = System.getenv("TROPA_API_BASE_URL")?.trim().takeUnless { it.isNullOrEmpty() }
-            ?: "https://ais-pre-iztdgrl6nqzbgxv5w62b6r-198965435586.us-west2.run.app"
-        val googleWebClientId = System.getenv("TROPA_GOOGLE_WEB_CLIENT_ID")?.trim().takeUnless { it.isNullOrEmpty() }
-            ?: "475658542467-kaf0botufiq2h9mnofumi9nkilfsrb7k.apps.googleusercontent.com"
+        val defaultOfficialUrl = "https://ais-pre-iztdgrl6nqzbgxv5w62b6r-198965435586.us-west2.run.app"
+        val rawSiteUrl = System.getenv("TROPA_SITE_URL")?.trim().takeUnless { it.isNullOrEmpty() }
+            ?: defaultOfficialUrl
+        val rawApiBaseUrl = System.getenv("TROPA_API_BASE_URL")?.trim().takeUnless { it.isNullOrEmpty() }
+            ?: rawSiteUrl
+
+        fun validateHttpsUrl(name: String, raw: String): String {
+            val normalized = raw.trim().trimEnd('/')
+            if (!normalized.startsWith("https://")) {
+                throw GradleException("$name must be a valid https:// URL (got: $normalized)")
+            }
+            return normalized
+        }
+
+        val siteUrl = validateHttpsUrl("TROPA_SITE_URL", rawSiteUrl)
+        val apiBaseUrl = validateHttpsUrl("TROPA_API_BASE_URL", rawApiBaseUrl)
+
+        // Optional override; when blank, runtime reads @string/default_web_client_id generated from google-services.json.
+        val googleWebClientId = System.getenv("TROPA_GOOGLE_WEB_CLIENT_ID")?.trim().orEmpty()
 
         fun quoteForBuildConfig(value: String): String =
             "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""

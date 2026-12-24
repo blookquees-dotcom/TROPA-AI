@@ -1,0 +1,68 @@
+{
+  "project_info": {
+    "project_number": "475658542467",
+    "project_id": "gen-lang-client-0277736051",
+    "storage_bucket": "gen-lang-client-0277736051.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:475658542467:android:54de38686a838d0f18aab6",
+        "android_client_info": {
+          "package_name": "com.tropaai.mobile"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "475658542467-kaf0botufiq2h9mnofumi9nkilfsrb7k.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBE3-1BJINczlahVrUBY5cSn1NXV2RsOCg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "475658542467-kaf0botufiq2h9mnofumi9nkilfsrb7k.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:475658542467:android:9fb5ae8ab8b8baa318aab6",
+        "android_client_info": {
+          "package_name": "com.tropaai.mobile.debug"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "475658542467-kaf0botufiq2h9mnofumi9nkilfsrb7k.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBE3-1BJINczlahVrUBY5cSn1NXV2RsOCg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "475658542467-kaf0botufiq2h9mnofumi9nkilfsrb7k.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

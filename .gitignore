@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+mobile/app/google-services.json
+mobile/local.properties
+*.jks
+*.keystore
+mobile/dist-apk/
+

@@ -66,16 +66,26 @@ jobs:
           echo "=== Disk Space ==="
           df -h .
 
-      - name: Decode optional Firebase google-services.json
+      - name: Decode Firebase google-services.json from Secret
         env:
           ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > mobile/app/google-services.json
-            echo "google-services.json configured from GitHub Secret (redacted)."
-          else
-            echo "::warning::ANDROID_GOOGLE_SERVICES_JSON_BASE64 not set. Building without google-services plugin; Firebase Auth & Google Sign-In require this secret."
+          if [ -z "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "::error::Secret ANDROID_GOOGLE_SERVICES_JSON_BASE64 is missing. Configure it in GitHub Settings -> Secrets and variables -> Actions before building the APK."
+            exit 1
           fi
+          python3 - <<'PY'
+          import base64, os, pathlib, re, sys
+          raw_b64 = re.sub(r'\s+', '', os.environ['ANDROID_GOOGLE_SERVICES_JSON_BASE64'])
+          try:
+              decoded = base64.b64decode(raw_b64, validate=True)
+          except Exception as exc:
+              print(f"::error::ANDROID_GOOGLE_SERVICES_JSON_BASE64 is not valid Base64: {exc}")
+              sys.exit(1)
+          out = pathlib.Path('mobile/app/google-services.json')
+          out.write_bytes(decoded)
+          print(f"Decoded google-services.json to {out} ({len(decoded)} bytes, contents redacted).")
+          PY
 
       - name: Decode optional Android release keystore
         id: signing
@@ -86,14 +96,127 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/tropa-release.jks"
+            echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/tropa-release.jks"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/tropa-release.jks" >> "$GITHUB_ENV"
             echo "signed=true" >> "$GITHUB_OUTPUT"
             echo "Release signing keystore configured from GitHub Secrets (redacted)."
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Android release signing secrets not set. Debug APK will be built; release APK will remain unsigned."
+            echo "::warning::Android release signing secrets not set. Release APK will remain unsigned."
           fi
+
+      - name: Validate google-services.json, OAuth Web Client ID & signing SHA-1/SHA-256
+        env:
+          TROPA_SITE_URL: ${{ secrets.TROPA_SITE_URL }}
+          TROPA_API_BASE_URL: ${{ secrets.TROPA_API_BASE_URL }}
+          TROPA_GOOGLE_WEB_CLIENT_ID: ${{ secrets.TROPA_GOOGLE_WEB_CLIENT_ID }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, subprocess, sys
+
+          errors = []
+          warnings = []
+
+          for env_name in ('TROPA_SITE_URL', 'TROPA_API_BASE_URL'):
+              val = os.environ.get(env_name, '').strip()
+              if val and not val.startswith('https://'):
+                  errors.append(f"{env_name} must start with https:// (got invalid URL).")
+
+          gs_path = pathlib.Path('mobile/app/google-services.json')
+          if not gs_path.exists():
+              print("::error::mobile/app/google-services.json does not exist.")
+              sys.exit(1)
+
+          try:
+              data = json.loads(gs_path.read_text(encoding='utf-8'))
+          except Exception as exc:
+              print(f"::error::google-services.json is not valid JSON: {exc}")
+              sys.exit(1)
+
+          proj = data.get('project_info') or {}
+          project_id = (proj.get('project_id') or '').strip()
+          project_number = (proj.get('project_number') or '').strip()
+          if not project_id or not project_number:
+              errors.append("google-services.json is missing project_info.project_id or project_number.")
+          else:
+              print(f"Firebase project_id: {project_id} (project_number: {project_number})")
+
+          clients = data.get('client') or []
+          by_pkg = {}
+          for c in clients:
+              pkg = ((c.get('client_info') or {}).get('android_client_info') or {}).get('package_name', '').strip()
+              if pkg:
+                  by_pkg[pkg] = c
+
+          print("Registered packages in google-services.json:", ', '.join(sorted(by_pkg)) or '<none>')
+
+          required_pkgs = ['com.tropaai.mobile', 'com.tropaai.mobile.debug']
+          for pkg in required_pkgs:
+              if pkg not in by_pkg:
+                  errors.append(f"Package '{pkg}' is missing from google-services.json. Add it in Firebase Console -> Project settings -> Your apps.")
+
+          web_client_override = os.environ.get('TROPA_GOOGLE_WEB_CLIENT_ID', '').strip()
+          pkg_sha1s = {}
+          for pkg, c in by_pkg.items():
+              oauth = c.get('oauth_client') or []
+              web_ids = [o.get('client_id', '').strip() for o in oauth if o.get('client_type') == 3 and o.get('client_id')]
+              android_hashes = [
+                  re.sub(r'[^0-9a-f]', '', ((o.get('android_info') or {}).get('certificate_hash') or '').lower())
+                  for o in oauth if o.get('client_type') == 1
+              ]
+              android_hashes = [h for h in android_hashes if h]
+              pkg_sha1s[pkg] = android_hashes
+
+              if not web_ids:
+                  errors.append(f"Package '{pkg}' has no OAuth Web Client ID (client_type: 3). Enable Google Sign-In in Firebase Authentication.")
+              else:
+                  print(f"Package '{pkg}' Web OAuth Client ID (client_type 3): present ({len(web_ids)} entry).")
+                  if web_client_override and web_client_override not in web_ids:
+                      errors.append(f"TROPA_GOOGLE_WEB_CLIENT_ID secret does not match any client_type 3 client_id in google-services.json for '{pkg}'.")
+
+              if not android_hashes:
+                  errors.append(f"Package '{pkg}' has NO Android OAuth client (client_type: 1 / SHA-1). Register SHA-1 and SHA-256 in Firebase Console, then re-download google-services.json.")
+              else:
+                  print(f"Package '{pkg}' registered SHA-1 count: {len(android_hashes)} ({', '.join(h[:8] + '...' for h in android_hashes)})")
+
+          keystore_path = os.environ.get('ANDROID_KEYSTORE_PATH', '').strip()
+          if keystore_path and pathlib.Path(keystore_path).exists():
+              ks_pass = os.environ.get('ANDROID_KEYSTORE_PASSWORD', '')
+              ks_alias = os.environ.get('ANDROID_KEY_ALIAS', '')
+              res = subprocess.run(
+                  ['keytool', '-list', '-v', '-keystore', keystore_path, '-alias', ks_alias, '-storepass:env', 'ANDROID_KEYSTORE_PASSWORD'],
+                  capture_output=True, text=True
+              )
+              if res.returncode != 0:
+                  errors.append("Failed to read release keystore certificate fingerprints with keytool.")
+              else:
+                  sha1_m = re.search(r'SHA1:\s*([0-9A-Fa-f:]+)', res.stdout)
+                  sha256_m = re.search(r'SHA256:\s*([0-9A-Fa-f:]+)', res.stdout)
+                  if sha1_m:
+                      sha1_colon = sha1_m.group(1).upper()
+                      sha1_norm = re.sub(r'[^0-9a-f]', '', sha1_colon.lower())
+                      print(f"Release keystore SHA-1:   {sha1_colon}")
+                      if 'com.tropaai.mobile' in pkg_sha1s and sha1_norm not in pkg_sha1s['com.tropaai.mobile']:
+                          errors.append(f"Release keystore SHA-1 ({sha1_colon}) is NOT registered for 'com.tropaai.mobile' in google-services.json.")
+                      else:
+                          print("Release keystore SHA-1 matches google-services.json for 'com.tropaai.mobile'.")
+                  if sha256_m:
+                      print(f"Release keystore SHA-256: {sha256_m.group(1).upper()}")
+          else:
+              warnings.append("No release keystore configured; skipping release SHA-1 match check. Remember that ephemeral GitHub runners rotate the debug keystore on every run.")
+
+          for w in warnings:
+              print(f"::warning::{w}")
+
+          if errors:
+              for e in errors:
+                  print(f"::error::{e}")
+              sys.exit(1)
+
+          print("Firebase Android authentication config validation PASSED.")
+          PY
 
       - name: Run unit tests & build APKs
         working-directory: mobile
@@ -106,6 +229,11 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --stacktrace
+
+      - name: Clean up decoded google-services.json
+        if: always()
+        run: |
+          rm -f mobile/app/google-services.json "$RUNNER_TEMP/tropa-release.jks"
 
       - name: Rename APK artifacts cleanly
         run: |
