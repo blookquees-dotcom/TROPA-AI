@@ -93,11 +93,13 @@ import {
   addSharedMessage,
   checkAndRecordNonce,
   claimConfirmedPairingTokens,
+  clearSharedMessages,
   confirmOrCancelRemoteTask,
   confirmOrRejectPairingOnPc,
   createPairingCode,
   createPcAlarm,
   deletePcAlarm,
+  emitTaskStreamChunk,
   enqueueRemoteTask,
   getDevicesOverview,
   getLatestTermsAcceptance,
@@ -118,6 +120,27 @@ import {
   updateRemoteTaskStatus,
   verifyDeviceAccessToken,
 } from './server/deviceRelay.ts';
+import { resolveModelCapabilities } from './server/modelCapabilities.ts';
+import {
+  appendAnalysisHistory,
+  createModProject,
+  deleteModScript,
+  getModPrefs,
+  listModWorkspace,
+  readModScript,
+  saveModPrefs,
+  saveModScript,
+  updateModProject,
+  type ModScriptLanguage,
+} from './server/modStore.ts';
+import { analyzeLuaOrLuau, formatLuaCode } from './server/luaAnalyzer.ts';
+import { cancelSandboxRun, runLuaInSandbox } from './server/luaSandbox.ts';
+import {
+  closeSelectedRobloxProcesses,
+  getRobloxStatusSnapshot,
+  lookupPublicRobloxInfo,
+  openRobloxStudioProject,
+} from './server/robloxService.ts';
 import { readPublicWebPage } from './server/webReader.ts';
 import {
   callAuthorizedMcpTool,
@@ -1231,8 +1254,24 @@ async function createApp() {
     }
   });
 
+  // ---- Dynamic Model Capabilities (real metadata only — drives Vision Eye UI) ----
+  app.get('/api/agent/model-capabilities', async (req: Request, res: Response) => {
+    const providerRaw = String(req.query.provider || 'google').trim();
+    const modelRaw = String(req.query.model || '').trim();
+    try {
+      const caps = await resolveModelCapabilities(providerRaw, modelRaw);
+      res.json({ ok: true, ...caps });
+    } catch (err: any) {
+      res.status(500).json({
+        ok: false,
+        error: err?.message || 'Não foi possível verificar as capacidades do modelo.',
+      });
+    }
+  });
+
   // ---- Low-Latency SSE Streaming Chat Route (first-token + sentence chunking for instant TTS) ----
   app.post('/api/agent/chat/stream', async (req: Request, res: Response) => {
+    const streamStartedAt = Date.now();
     const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
     if (!message) {
       res.status(400).json({ code: 'EMPTY_MESSAGE', error: 'Diga ou digite uma mensagem.' });
@@ -1362,6 +1401,7 @@ async function createApp() {
         if (!res.writableEnded) localAbort.abort();
       });
       try {
+        let localFirstTokenMs: number | null = null;
         const userMessagePayload: { role: 'user'; content: string; images?: string[] } = {
           role: 'user',
           content: composedUserContent,
@@ -1381,8 +1421,15 @@ async function createApp() {
             userMessagePayload,
           ],
           signal: localAbort.signal,
-          onDelta: (delta) => sendLocal({ type: 'delta', text: delta }),
+          onDelta: (delta) => {
+            if (localFirstTokenMs === null && delta && delta.trim()) {
+              localFirstTokenMs = Date.now() - streamStartedAt;
+              sendLocal({ type: 'first_token', ttftMs: localFirstTokenMs });
+            }
+            sendLocal({ type: 'delta', text: delta });
+          },
         });
+        const localTotalMs = Date.now() - streamStartedAt;
         sendLocal({
           type: 'done',
           fullText: reply,
@@ -1391,6 +1438,8 @@ async function createApp() {
           model: modelTag,
           supportsVision,
           capabilities: modelCapabilities,
+          ttftMs: localFirstTokenMs ?? localTotalMs,
+          totalMs: localTotalMs,
           ...(warningText ? { warning: warningText } : {}),
         });
       } catch (err: any) {
@@ -1467,6 +1516,15 @@ async function createApp() {
       let fullReply = '';
       let promptTokens = 0;
       let completionTokens = 0;
+      let firstTokenMs: number | null = null;
+      const emitDelta = (chunk: string) => {
+        if (!chunk) return;
+        if (firstTokenMs === null && chunk.trim()) {
+          firstTokenMs = Date.now() - streamStartedAt;
+          writeEvent({ type: 'first_token', ttftMs: firstTokenMs });
+        }
+        writeEvent({ type: 'delta', text: chunk });
+      };
 
       if (aiProvider === 'google') {
         const ai = getGeminiClient();
@@ -1496,7 +1554,7 @@ async function createApp() {
           if (event.event_type === 'step.delta' && event.delta?.type === 'text' && event.delta.text) {
             const safeChunk = redactSecrets(event.delta.text);
             fullReply += safeChunk;
-            writeEvent({ type: 'delta', text: safeChunk });
+            emitDelta(safeChunk);
           } else if (
             event.event_type === 'interaction.completed' &&
             !fullReply &&
@@ -1516,7 +1574,7 @@ async function createApp() {
             if (joined) {
               const safeText = redactSecrets(joined);
               fullReply = safeText;
-              writeEvent({ type: 'delta', text: safeText });
+              emitDelta(safeText);
             }
           } else if (event.event_type === 'error') {
             const errMsg = redactSecrets(String((event as any)?.error?.message || 'Erro no streaming de IA.'));
@@ -1536,7 +1594,7 @@ async function createApp() {
             signal: clientAbort.signal,
           },
           (delta) => {
-            writeEvent({ type: 'delta', text: redactSecrets(delta) });
+            emitDelta(redactSecrets(delta));
           }
         );
         fullReply = streamRes.text;
@@ -1554,6 +1612,7 @@ async function createApp() {
           });
           return;
         }
+        const totalMs = Date.now() - streamStartedAt;
         const usageRec = recordUsage({
           conversationId,
           mode: 'live',
@@ -1567,6 +1626,8 @@ async function createApp() {
           reply: cleaned,
           provider: aiProvider,
           modelUsed: aiModel,
+          ttftMs: firstTokenMs ?? totalMs,
+          totalMs,
           warning: check.warning,
           usage: {
             promptTokens: usageRec.promptTokens,
@@ -3327,6 +3388,20 @@ async function createApp() {
           : undefined,
       role: req.body?.role === 'desktop_host' ? 'desktop_host' : undefined,
       platform: req.body?.platform === 'windows' || req.body?.platform === 'web' ? req.body.platform : undefined,
+      activeModel:
+        req.body?.activeModel &&
+        typeof req.body.activeModel === 'object' &&
+        typeof req.body.activeModel.model === 'string'
+          ? {
+              provider: String(req.body.activeModel.provider || 'local').slice(0, 48),
+              model: String(req.body.activeModel.model || '').slice(0, 120),
+              displayName: String(req.body.activeModel.displayName || req.body.activeModel.model || '').slice(0, 120),
+              supportsVision: Boolean(req.body.activeModel.supportsVision),
+              visionEvidence: String(req.body.activeModel.visionEvidence || '').slice(0, 200),
+            }
+          : req.body?.activeModel === null
+            ? null
+            : undefined,
     });
     res.json({
       ok: Boolean(updated),
@@ -3409,6 +3484,32 @@ async function createApp() {
       audioMimeType: typeof req.body?.audioMimeType === 'string' ? req.body.audioMimeType : undefined,
     });
     res.status(201).json({ ok: true, message });
+  });
+
+  app.delete('/api/devices/messages', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.query.accountId || req.body?.accountId || ''));
+    const removed = clearSharedMessages(accountId);
+    res.json({ ok: true, removed });
+  });
+
+  app.post('/api/devices/tasks/:taskId/stream', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ''));
+    const taskId = String(req.params.taskId || '').trim();
+    if (!taskId) {
+      res.status(400).json({ ok: false, error: 'taskId ausente.' });
+      return;
+    }
+    emitTaskStreamChunk({
+      accountId,
+      taskId,
+      delta: typeof req.body?.delta === 'string' ? req.body.delta : undefined,
+      fullText: typeof req.body?.fullText === 'string' ? req.body.fullText : undefined,
+      ttftMs: typeof req.body?.ttftMs === 'number' ? req.body.ttftMs : undefined,
+      done: Boolean(req.body?.done),
+    });
+    res.json({ ok: true });
   });
 
   app.delete('/api/devices/:deviceId', (req: Request, res: Response) => {
@@ -3612,6 +3713,232 @@ async function createApp() {
     const appVersion = String(req.body?.appVersion || '5.2.0');
     const record = recordTermsAcceptance({ accountId, email, platform, appVersion });
     res.json({ ok: true, record });
+  });
+
+  // ---- TROPA AI 5.3.0 — Módulo MOD Roblox (isolado em data/mod) ----
+  app.get('/api/mod/workspace', (_req: Request, res: Response) => {
+    try {
+      res.json(listModWorkspace());
+    } catch (err: any) {
+      res.status(500).json({ error: redactSecrets(err?.message || 'Erro ao carregar workspace MOD.') });
+    }
+  });
+
+  app.post('/api/mod/projects', (req: Request, res: Response) => {
+    try {
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      if (!name) {
+        res.status(400).json({ error: 'Informe um nome para o projeto.' });
+        return;
+      }
+      const project = createModProject({
+        name,
+        description: typeof req.body?.description === 'string' ? req.body.description : '',
+        studioPlacePath: typeof req.body?.studioPlacePath === 'string' ? req.body.studioPlacePath : undefined,
+      });
+      res.json({ ok: true, project });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Erro ao criar projeto MOD.') });
+    }
+  });
+
+  app.patch('/api/mod/projects/:id', (req: Request, res: Response) => {
+    try {
+      const project = updateModProject(String(req.params.id), {
+        name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+        description: typeof req.body?.description === 'string' ? req.body.description : undefined,
+        studioPlacePath: typeof req.body?.studioPlacePath === 'string' ? req.body.studioPlacePath : undefined,
+      });
+      if (!project) {
+        res.status(404).json({ error: 'Projeto não encontrado.' });
+        return;
+      }
+      res.json({ ok: true, project });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Erro ao atualizar projeto MOD.') });
+    }
+  });
+
+  app.post('/api/mod/scripts', (req: Request, res: Response) => {
+    try {
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      if (!name) {
+        res.status(400).json({ error: 'Informe um nome para o script.' });
+        return;
+      }
+      const rawLang = req.body?.language;
+      const language: ModScriptLanguage =
+        rawLang === 'lua' || rawLang === 'luau' || rawLang === 'roblox_luau'
+          ? rawLang
+          : analyzeLuaOrLuau(String(req.body?.content ?? '')).detectedLanguage;
+      const saved = saveModScript({
+        id: typeof req.body?.id === 'string' && req.body.id.trim() ? req.body.id.trim() : undefined,
+        projectId: typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : undefined,
+        name,
+        content: String(req.body?.content ?? ''),
+        language,
+      });
+      res.json({ ok: true, ...saved });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Erro ao salvar script.') });
+    }
+  });
+
+  app.get('/api/mod/scripts/:id', (req: Request, res: Response) => {
+    try {
+      const found = readModScript(String(req.params.id));
+      if (!found) {
+        res.status(404).json({ error: 'Script não encontrado.' });
+        return;
+      }
+      res.json({ ok: true, ...found });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Erro ao abrir script.') });
+    }
+  });
+
+  app.delete('/api/mod/scripts/:id', (req: Request, res: Response) => {
+    try {
+      const ok = deleteModScript(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ error: 'Script não encontrado.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Erro ao excluir script.') });
+    }
+  });
+
+  app.put('/api/mod/prefs', (req: Request, res: Response) => {
+    try {
+      const prefs = saveModPrefs(req.body && typeof req.body === 'object' ? req.body : {});
+      res.json({ ok: true, prefs });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Erro ao salvar preferências do MOD.') });
+    }
+  });
+
+  app.post('/api/mod/analyze', (req: Request, res: Response) => {
+    try {
+      const code = String(req.body?.code ?? '');
+      if (Buffer.byteLength(code, 'utf8') > 1_000_000) {
+        res.status(400).json({ error: 'Código excede o limite de 1 MB para análise.' });
+        return;
+      }
+      const analysis = analyzeLuaOrLuau(code);
+      const recordHistory = req.body?.recordHistory !== false;
+      const historyEntry = recordHistory
+        ? appendAnalysisHistory({
+            scriptId: typeof req.body?.scriptId === 'string' ? req.body.scriptId : undefined,
+            scriptName: String(req.body?.scriptName || 'sem-titulo.lua').slice(0, 80),
+            language: analysis.detectedLanguage,
+            status: analysis.status,
+            errorCount: analysis.counts.syntaxErrors,
+            warningCount: analysis.counts.qualityWarnings,
+            robloxApiCount: analysis.counts.robloxEnvDeps,
+            unknownApiCount: analysis.counts.unknownApis,
+            securityNoticeCount: analysis.counts.securityNotices,
+            summary: analysis.summary,
+          })
+        : null;
+      res.json({ ok: true, analysis, historyEntry });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Erro ao analisar script Lua/Luau.') });
+    }
+  });
+
+  app.post('/api/mod/format', (req: Request, res: Response) => {
+    try {
+      const code = String(req.body?.code ?? '');
+      if (Buffer.byteLength(code, 'utf8') > 1_000_000) {
+        res.status(400).json({ error: 'Código excede o limite de 1 MB para formatação.' });
+        return;
+      }
+      const prefs = getModPrefs();
+      const formatted = formatLuaCode(code, prefs.tabSize, prefs.useSpaces);
+      res.json({ ok: true, formatted });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Erro ao formatar código.') });
+    }
+  });
+
+  app.post('/api/mod/execute', async (req: Request, res: Response) => {
+    try {
+      const code = String(req.body?.code ?? '');
+      if (Buffer.byteLength(code, 'utf8') > 500_000) {
+        res.status(400).json({ error: 'Código excede o limite de 500 KB para execução no sandbox.' });
+        return;
+      }
+      const runId =
+        typeof req.body?.runId === 'string' && /^run-[a-zA-Z0-9_-]{4,40}$/.test(req.body.runId)
+          ? req.body.runId
+          : undefined;
+      const prefs = getModPrefs();
+      const result = await runLuaInSandbox({ code, limits: prefs.security, runId });
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ ok: false, status: 'error', stdout: [], error: redactSecrets(err?.message || 'Falha no sandbox Lua.') });
+    }
+  });
+
+  app.post('/api/mod/execute/:runId/cancel', (req: Request, res: Response) => {
+    const canceled = cancelSandboxRun(String(req.params.runId || ''));
+    res.json({ ok: true, canceled });
+  });
+
+  app.get('/api/mod/roblox/status', async (_req: Request, res: Response) => {
+    try {
+      const snapshot = await getRobloxStatusSnapshot();
+      res.json(snapshot);
+    } catch (err: any) {
+      res.status(500).json({ error: redactSecrets(err?.message || 'Erro ao verificar status do Roblox.') });
+    }
+  });
+
+  app.post('/api/mod/roblox/lookup', async (req: Request, res: Response) => {
+    try {
+      const info = await lookupPublicRobloxInfo({
+        username: typeof req.body?.username === 'string' ? req.body.username.trim() : undefined,
+        userId: typeof req.body?.userId === 'string' ? req.body.userId.trim() : undefined,
+        placeId: typeof req.body?.placeId === 'string' ? req.body.placeId.trim() : undefined,
+        universeId: typeof req.body?.universeId === 'string' ? req.body.universeId.trim() : undefined,
+      });
+      res.json({ ok: true, info });
+    } catch (err: any) {
+      res.status(400).json({ error: redactSecrets(err?.message || 'Erro ao consultar informações públicas do Roblox.') });
+    }
+  });
+
+  app.post('/api/mod/roblox/close', async (req: Request, res: Response) => {
+    if (req.body?.confirmed !== true) {
+      res.status(400).json({ error: 'Confirmação explícita obrigatória antes de encerrar processos Roblox.' });
+      return;
+    }
+    const rawPids = Array.isArray(req.body?.pids) ? req.body.pids : [];
+    const pids = rawPids
+      .map((n: unknown) => Number(n))
+      .filter((n: number) => Number.isInteger(n) && n > 0);
+    if (pids.length === 0) {
+      res.status(400).json({ error: 'Nenhum processo Roblox selecionado.' });
+      return;
+    }
+    try {
+      const result = await closeSelectedRobloxProcesses(pids);
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ error: redactSecrets(err?.message || 'Erro ao encerrar processos selecionados.') });
+    }
+  });
+
+  app.post('/api/mod/studio/open', async (req: Request, res: Response) => {
+    try {
+      const placePath = typeof req.body?.placePath === 'string' ? req.body.placePath.trim() : undefined;
+      const result = await openRobloxStudioProject(placePath);
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: any) {
+      res.status(400).json({ ok: false, error: redactSecrets(err?.message || 'Erro ao abrir Roblox Studio.') });
+    }
   });
 
   // Mount Vite in dev or static dist in production (dist-server/ lives beside dist/)

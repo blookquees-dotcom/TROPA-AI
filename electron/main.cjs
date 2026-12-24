@@ -1452,6 +1452,7 @@ if (!gotLock) {
           cursor: 'Cursor.exe',
           'roblox studio': 'RobloxStudioBeta.exe',
           robloxstudio: 'RobloxStudioBeta.exe',
+          roblox: 'RobloxPlayerBeta.exe',
           spotify: 'Spotify.exe',
           chrome: 'chrome.exe',
           'google chrome': 'chrome.exe',

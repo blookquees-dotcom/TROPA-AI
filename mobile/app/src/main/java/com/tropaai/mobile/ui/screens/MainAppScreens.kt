@@ -1,6 +1,7 @@
 package com.tropaai.mobile.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -14,6 +15,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +44,8 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.LocationOn
@@ -49,9 +54,12 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,10 +94,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.tropaai.mobile.BuildConfig
+import com.tropaai.mobile.data.ActiveModelInfo
 import com.tropaai.mobile.data.DeviceTelemetry
 import com.tropaai.mobile.data.PairedDevice
 import com.tropaai.mobile.data.PairingPreview
@@ -109,9 +119,15 @@ import com.tropaai.mobile.ui.theme.TropaMuted
 import com.tropaai.mobile.ui.theme.TropaRed
 import com.tropaai.mobile.ui.theme.TropaSurface
 import com.tropaai.mobile.ui.theme.TropaSurfaceBorder
+import com.tropaai.mobile.voice.TropaStreamingTts
+import com.tropaai.mobile.voice.VoiceUiState
+import com.tropaai.mobile.voice.mapSpeechErrorToMessage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
@@ -158,7 +174,7 @@ fun MainAppScaffold(
     var pendingPreview by remember { mutableStateOf<PairingPreview?>(null) }
     var pairingFeedback by remember { mutableStateOf<String?>(null) }
 
-    // Voice playback & microphone states
+    // Voice playback, streaming TTS & microphone states
     var isListening by remember { mutableStateOf(false) }
     var isSpeaking by remember { mutableStateOf(false) }
     var playingMessageId by remember { mutableStateOf<String?>(null) }
@@ -166,8 +182,30 @@ fun MainAppScaffold(
     var activeMediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var activeAudioFile by remember { mutableStateOf<File?>(null) }
     var voiceStatusError by remember { mutableStateOf<String?>(null) }
+    var wakeWordEnabled by remember { mutableStateOf(store.wakeWordEnabled) }
+    var autoSpeakEnabled by remember { mutableStateOf(store.autoSpeakEnabled) }
+    var streamingTaskId by remember { mutableStateOf<String?>(null) }
+    var streamingText by remember { mutableStateOf("") }
+    var streamingTtftMs by remember { mutableStateOf<Int?>(null) }
+
+    val streamingTts = remember {
+        TropaStreamingTts(
+            context = context,
+            onSpeakingChanged = { speaking ->
+                if (!speaking && activeMediaPlayer == null) {
+                    isSpeaking = false
+                } else if (speaking) {
+                    isSpeaking = true
+                }
+            },
+            onError = { msg ->
+                voiceStatusError = msg
+            }
+        )
+    }
 
     fun stopAudioPlayback() {
+        streamingTts.stop()
         runCatching { activeMediaPlayer?.stop() }
         runCatching { activeMediaPlayer?.release() }
         activeMediaPlayer = null
@@ -221,7 +259,10 @@ fun MainAppScaffold(
     }
 
     DisposableEffect(Unit) {
-        onDispose { stopAudioPlayback() }
+        onDispose {
+            stopAudioPlayback()
+            streamingTts.shutdown()
+        }
     }
 
     suspend fun uploadLocationIfAuthorized() {
@@ -287,19 +328,57 @@ fun MainAppScaffold(
         launch {
             while (isActive) {
                 runCatching {
-                    api.listenEvents(accountId) { evt ->
-                        when (evt) {
-                            "location_requested" -> {
-                                uploadLocationIfAuthorized()
-                                refreshOverview()
+                    api.listenEvents(accountId) { evt, dataJson ->
+                        withContext(Dispatchers.Main) {
+                            when (evt) {
+                                "task_stream" -> {
+                                    val obj = runCatching { JSONObject(dataJson) }.getOrNull()
+                                    if (obj != null) {
+                                        val tId = obj.optString("taskId", "")
+                                        val delta = obj.optString("delta", "")
+                                        val full = obj.optString("fullText", "")
+                                        val done = obj.optBoolean("done", false)
+                                        val ttft = if (obj.has("ttftMs") && !obj.isNull("ttftMs")) obj.optInt("ttftMs") else null
+                                        if (tId.isNotBlank()) {
+                                            if (streamingTaskId != tId) {
+                                                streamingTaskId = tId
+                                                streamingText = full.ifBlank { delta }
+                                                if (autoSpeakEnabled) {
+                                                    streamingTts.startTaskStream(tId)
+                                                }
+                                            } else {
+                                                streamingText = if (full.isNotBlank()) full else (streamingText + delta)
+                                            }
+                                            if (ttft != null) streamingTtftMs = ttft
+                                            if (autoSpeakEnabled && (delta.isNotEmpty() || done)) {
+                                                lastAutoPlayedTaskId = tId
+                                                streamingTts.feedDelta(tId, delta, done)
+                                            }
+                                            if (done) {
+                                                streamingTaskId = null
+                                                streamingText = ""
+                                                refreshOverview()
+                                            }
+                                        }
+                                    }
+                                }
+                                "messages_cleared" -> {
+                                    messages = emptyList()
+                                    streamingTaskId = null
+                                    streamingText = ""
+                                }
+                                "location_requested" -> {
+                                    uploadLocationIfAuthorized()
+                                    refreshOverview()
+                                }
+                                "pairing_updated",
+                                "device_updated",
+                                "device_revoked",
+                                "task_queued",
+                                "task_updated",
+                                "message_created",
+                                "location_updated" -> refreshOverview()
                             }
-                            "pairing_updated",
-                            "device_updated",
-                            "device_revoked",
-                            "task_queued",
-                            "task_updated",
-                            "message_created",
-                            "location_updated" -> refreshOverview()
                         }
                     }
                 }
@@ -445,19 +524,48 @@ fun MainAppScaffold(
                     isPaired = isPaired,
                     isPcOnline = isPcOnline,
                     pcName = pairedPc?.name ?: pairedPcName,
+                    activeModel = pairedPc?.activeModel,
+                    allowRemoteScreen = pairedPc?.allowRemoteScreen ?: false,
                     orbState = orbState,
                     orbStatusText = orbStatusText,
                     messages = messages,
+                    streamingTaskId = streamingTaskId,
+                    streamingText = streamingText,
+                    streamingTtftMs = streamingTtftMs,
                     pendingConfirmationTask = pendingConfirmationTask,
                     isListening = isListening,
                     isSpeaking = isSpeaking,
                     playingMessageId = playingMessageId,
+                    wakeWordEnabled = wakeWordEnabled,
+                    autoSpeakEnabled = autoSpeakEnabled,
                     voiceError = voiceStatusError,
                     syncError = lastSyncError,
                     onOpenConnectTab = { currentTab = MainTab.CONNECT },
                     onClearVoiceError = { voiceStatusError = null },
                     onListeningChange = { isListening = it },
                     onVoiceError = { voiceStatusError = it },
+                    onToggleWakeWord = { enabled ->
+                        wakeWordEnabled = enabled
+                        store.wakeWordEnabled = enabled
+                    },
+                    onToggleAutoSpeak = { enabled ->
+                        autoSpeakEnabled = enabled
+                        store.autoSpeakEnabled = enabled
+                        if (!enabled) streamingTts.stop()
+                    },
+                    onClearMessages = {
+                        scope.launch {
+                            stopAudioPlayback()
+                            api.clearSharedMessages(accountId).onSuccess {
+                                messages = emptyList()
+                                streamingTaskId = null
+                                streamingText = ""
+                                streamingTtftMs = null
+                            }.onFailure { err ->
+                                voiceStatusError = err.message ?: "Erro ao limpar memória."
+                            }
+                        }
+                    },
                     onSendPrompt = { text, voiceMode ->
                         val targetId = pairedPc?.id ?: pairedPcId
                         if (targetId.isNullOrBlank()) {
@@ -467,17 +575,46 @@ fun MainAppScaffold(
                         } else {
                             scope.launch {
                                 val kind = if (voiceMode) "voice_command" else "chat"
+                                streamingTtftMs = null
                                 api.sendRemoteTask(
                                     targetPcId = targetId,
                                     kind = kind,
                                     title = text.take(64),
                                     prompt = text,
                                     voiceMode = voiceMode
+                                ).onSuccess { task ->
+                                    voiceStatusError = null
+                                    streamingTaskId = task.id
+                                    streamingText = ""
+                                    refreshOverview()
+                                }.onFailure { err ->
+                                    voiceStatusError = err.message ?: "Erro ao enviar comando ao PC."
+                                }
+                            }
+                        }
+                    },
+                    onRequestVisionScreen = {
+                        val targetId = pairedPc?.id ?: pairedPcId
+                        val model = pairedPc?.activeModel
+                        if (model?.supportsVision != true) {
+                            voiceStatusError = "O modelo ativo no PC não possui capacidade de visão confirmada."
+                        } else if (targetId.isNullOrBlank() || !isPcOnline) {
+                            voiceStatusError = "Conecte seu PC Windows para usar a visão de tela."
+                        } else if (pairedPc?.allowRemoteScreen != true) {
+                            voiceStatusError = "Ative a permissão de captura remota de tela no computador antes de usar o olho."
+                        } else {
+                            scope.launch {
+                                api.sendRemoteTask(
+                                    targetPcId = targetId,
+                                    kind = "capture_screen",
+                                    title = "Olhar tela do PC",
+                                    prompt = "Capture e descreva o que está aparecendo na tela do computador agora.",
+                                    voiceMode = autoSpeakEnabled
                                 ).onSuccess {
                                     voiceStatusError = null
                                     refreshOverview()
                                 }.onFailure { err ->
-                                    voiceStatusError = err.message ?: "Erro ao enviar comando ao PC."
+                                    voiceStatusError = err.message ?: "Falha ao solicitar captura de tela."
                                 }
                             }
                         }
@@ -489,6 +626,11 @@ fun MainAppScaffold(
                         }
                     },
                     onPlayAudio = { dataUrl, key -> playAudioDataUrl(dataUrl, key) },
+                    onSpeakText = { text, key ->
+                        stopAudioPlayback()
+                        playingMessageId = key
+                        streamingTts.speakImmediate(text)
+                    },
                     onStopAudio = { stopAudioPlayback() },
                 )
 
@@ -586,202 +728,587 @@ private fun AiTabScreen(
     isPaired: Boolean,
     isPcOnline: Boolean,
     pcName: String?,
+    activeModel: ActiveModelInfo?,
+    allowRemoteScreen: Boolean,
     orbState: OrbVisualState,
     orbStatusText: String,
     messages: List<SharedMessage>,
+    streamingTaskId: String?,
+    streamingText: String,
+    streamingTtftMs: Int?,
     pendingConfirmationTask: RemoteTask?,
     isListening: Boolean,
     isSpeaking: Boolean,
     playingMessageId: String?,
+    wakeWordEnabled: Boolean,
+    autoSpeakEnabled: Boolean,
     voiceError: String?,
     syncError: String?,
     onOpenConnectTab: () -> Unit,
     onClearVoiceError: () -> Unit,
     onListeningChange: (Boolean) -> Unit,
     onVoiceError: (String) -> Unit,
+    onToggleWakeWord: (Boolean) -> Unit,
+    onToggleAutoSpeak: (Boolean) -> Unit,
+    onClearMessages: () -> Unit,
     onSendPrompt: (text: String, voiceMode: Boolean) -> Unit,
+    onRequestVisionScreen: () -> Unit,
     onConfirmTask: (taskId: String, approved: Boolean) -> Unit,
     onPlayAudio: (dataUrl: String, key: String) -> Unit,
+    onSpeakText: (text: String, key: String) -> Unit,
     onStopAudio: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var inputText by remember { mutableStateOf("") }
+    var voiceState by remember { mutableStateOf(VoiceUiState.IDLE) }
+    var partialTranscript by remember { mutableStateOf("") }
+    var showClearDialog by remember { mutableStateOf(false) }
+    var activeRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var wakeModeActive by remember { mutableStateOf(false) }
+    var pendingWakePermission by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    val recognizer = remember {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        } else null
-    }
-
-    DisposableEffect(recognizer) {
-        onDispose {
-            runCatching { recognizer?.destroy() }
+    fun destroyRecognizer() {
+        val sr = activeRecognizer
+        activeRecognizer = null
+        if (sr != null) {
+            runCatching { sr.cancel() }
+            runCatching { sr.destroy() }
         }
     }
 
-    fun startVoiceCapture() {
-        val sr = recognizer ?: run {
-            onVoiceError("Reconhecimento de voz não disponível neste aparelho.")
-            return
+    DisposableEffect(Unit) {
+        onDispose { destroyRecognizer() }
+    }
+
+    // Fallback system activity launcher when inline SpeechRecognizer is unavailable or blocked
+    val fallbackSpeechLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        voiceState = VoiceUiState.IDLE
+        onListeningChange(false)
+        partialTranscript = ""
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                voiceState = VoiceUiState.PROCESSING
+                onSendPrompt(spoken, true)
+                voiceState = VoiceUiState.IDLE
+            }
         }
-        onClearVoiceError()
-        onStopAudio()
-        sr.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) = onListeningChange(true)
-            override fun onBeginningOfSpeech() = onListeningChange(true)
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() = onListeningChange(false)
-            override fun onError(error: Int) {
-                onListeningChange(false)
-                if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_CLIENT) {
-                    onVoiceError("Não foi possível captar o áudio (código $error). Tente novamente.")
-                }
-            }
-            override fun onResults(results: Bundle?) {
-                onListeningChange(false)
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val spoken = matches?.firstOrNull()?.trim().orEmpty()
-                if (spoken.isNotBlank()) {
-                    onSendPrompt(spoken, true)
-                }
-            }
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
+    }
+
+    fun launchFallbackSpeechDialog() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o TROPA AI")
         }
-        runCatching { sr.startListening(intent) }.onFailure {
+        runCatching {
+            fallbackSpeechLauncher.launch(intent)
+        }.onFailure {
+            voiceState = VoiceUiState.ERROR
+            onVoiceError("Nenhum serviço de voz disponível neste Android. Instale ou ative o app Google.")
+        }
+    }
+
+    fun startVoiceCapture(forWakeWord: Boolean = false) {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            if (forWakeWord) {
+                onToggleWakeWord(false)
+                onVoiceError("Reconhecimento de voz indisponível neste aparelho para palavra de ativação.")
+            } else {
+                launchFallbackSpeechDialog()
+            }
+            return
+        }
+
+        // Always destroy previous instance to prevent ERROR_RECOGNIZER_BUSY / stuck states
+        destroyRecognizer()
+        if (!forWakeWord) {
+            onClearVoiceError()
+            onStopAudio()
+        }
+        partialTranscript = ""
+        wakeModeActive = forWakeWord
+        voiceState = VoiceUiState.LISTENING
+        onListeningChange(!forWakeWord)
+
+        val sr = runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
+        if (sr == null) {
+            voiceState = VoiceUiState.ERROR
             onListeningChange(false)
-            onVoiceError("Erro ao iniciar o microfone.")
+            if (!forWakeWord) launchFallbackSpeechDialog()
+            return
+        }
+        activeRecognizer = sr
+
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                voiceState = VoiceUiState.LISTENING
+                if (!forWakeWord) onListeningChange(true)
+            }
+
+            override fun onBeginningOfSpeech() {
+                voiceState = VoiceUiState.LISTENING
+            }
+
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+
+            override fun onEndOfSpeech() {
+                voiceState = VoiceUiState.RECOGNIZING
+                if (!forWakeWord) onListeningChange(false)
+            }
+
+            override fun onError(error: Int) {
+                destroyRecognizer()
+                onListeningChange(false)
+                partialTranscript = ""
+                if (forWakeWord) {
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        onToggleWakeWord(false)
+                        wakeModeActive = false
+                        voiceState = VoiceUiState.ERROR
+                        onVoiceError(mapSpeechErrorToMessage(error))
+                        return
+                    }
+                    // Restart opt-in foreground wake loop cleanly after brief backoff
+                    if (wakeWordEnabled && !isSpeaking) {
+                        scope.launch {
+                            delay(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 600L)
+                            if (wakeWordEnabled && !isSpeaking && activeRecognizer == null) {
+                                startVoiceCapture(forWakeWord = true)
+                            }
+                        }
+                    } else {
+                        voiceState = VoiceUiState.IDLE
+                    }
+                    return
+                }
+                voiceState = VoiceUiState.ERROR
+                onVoiceError(mapSpeechErrorToMessage(error))
+            }
+
+            override fun onResults(results: Bundle?) {
+                destroyRecognizer()
+                onListeningChange(false)
+                val spoken = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?.trim()
+                    .orEmpty()
+                partialTranscript = ""
+
+                if (forWakeWord) {
+                    val lower = spoken.lowercase()
+                    if (lower.contains("tropa")) {
+                        val after = lower.substringAfter("tropa").trim(' ', ',', ':', '.', '!')
+                        wakeModeActive = false
+                        if (after.isNotBlank()) {
+                            voiceState = VoiceUiState.PROCESSING
+                            onSendPrompt(after, true)
+                            voiceState = VoiceUiState.IDLE
+                        } else {
+                            // Heard bare "Tropa" -> open active command listening immediately
+                            startVoiceCapture(forWakeWord = false)
+                        }
+                    } else if (wakeWordEnabled && !isSpeaking) {
+                        scope.launch {
+                            delay(350L)
+                            if (wakeWordEnabled && !isSpeaking && activeRecognizer == null) {
+                                startVoiceCapture(forWakeWord = true)
+                            }
+                        }
+                    } else {
+                        voiceState = VoiceUiState.IDLE
+                    }
+                    return
+                }
+
+                if (spoken.isNotBlank()) {
+                    voiceState = VoiceUiState.PROCESSING
+                    onSendPrompt(spoken, true)
+                    voiceState = VoiceUiState.IDLE
+                } else {
+                    voiceState = VoiceUiState.IDLE
+                }
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?.trim()
+                    .orEmpty()
+                if (partial.isNotBlank() && !forWakeWord) {
+                    partialTranscript = partial
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o TROPA AI")
+        }
+        runCatching { sr.startListening(intent) }.onFailure {
+            destroyRecognizer()
+            voiceState = VoiceUiState.ERROR
+            onListeningChange(false)
+            if (!forWakeWord) launchFallbackSpeechDialog()
         }
     }
 
     val micPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startVoiceCapture()
-        else onVoiceError("Permissão de microfone negada. Ative nas configurações do Android para falar com o TROPA AI.")
+        val wasWake = pendingWakePermission
+        pendingWakePermission = false
+        if (granted) {
+            if (wasWake) {
+                onToggleWakeWord(true)
+                startVoiceCapture(forWakeWord = true)
+            } else {
+                startVoiceCapture(forWakeWord = false)
+            }
+        } else {
+            voiceState = VoiceUiState.ERROR
+            onToggleWakeWord(false)
+            onVoiceError("Permissão de microfone negada. Ative nas configurações do Android para falar com o TROPA AI.")
+        }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+    // Opt-in foreground Wake Word ("Tropa") lifecycle — pauses while speaking and stops on toggle off
+    LaunchedEffect(wakeWordEnabled, isSpeaking) {
+        if (wakeWordEnabled && !isSpeaking && !isListening && activeRecognizer == null) {
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+                startVoiceCapture(forWakeWord = true)
+            }
+        } else if (!wakeWordEnabled && wakeModeActive) {
+            wakeModeActive = false
+            destroyRecognizer()
+            if (voiceState == VoiceUiState.LISTENING) voiceState = VoiceUiState.IDLE
         }
+    }
+
+    val totalListCount = messages.size + if (streamingTaskId != null) 1 else 0
+    LaunchedEffect(totalListCount, streamingText.length) {
+        if (totalListCount > 0) {
+            listState.animateScrollToItem(totalListCount - 1)
+        }
+    }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            containerColor = TropaSurface,
+            title = { Text("Limpar conversa compartilhada?", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Isso apaga o histórico sincronizado entre este celular e o seu computador Windows para esta conta.",
+                    color = TropaMuted,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearDialog = false
+                        onClearMessages()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TropaRed)
+                ) {
+                    Text("Limpar", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) {
+                    Text("Cancelar", color = TropaMuted)
+                }
+            }
+        )
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        // Header + animated Orb synced with AI/PC state
+        // Modern obsidian header with compact orb + live state + model/TTFT pill
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(TropaSurface)
+                .border(1.dp, TropaSurfaceBorder, RoundedCornerShape(18.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    "TROPA AI",
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                val badgeColor = when {
-                    isPcOnline -> TropaGreen
-                    isPaired -> TropaAmber
-                    else -> TropaMuted
-                }
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(badgeColor.copy(alpha = 0.14f))
-                        .border(1.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(badgeColor)
-                    )
-                    Spacer(Modifier.width(6.dp))
+                TropaOrb(size = 58.dp, state = orbState)
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            "TROPA AI",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val badgeColor = when {
+                            isPcOnline -> TropaGreen
+                            isPaired -> TropaAmber
+                            else -> TropaMuted
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(badgeColor.copy(alpha = 0.14f))
+                                .border(1.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                when {
+                                    isListening -> "OUVINDO"
+                                    voiceState == VoiceUiState.RECOGNIZING -> "RECONHECENDO"
+                                    isSpeaking -> "FALANDO"
+                                    streamingTaskId != null -> "PENSANDO"
+                                    isPcOnline -> "ONLINE"
+                                    isPaired -> "PC OFFLINE"
+                                    else -> "DESCONECTADO"
+                                },
+                                color = badgeColor,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        when {
-                            isPcOnline -> "PC ONLINE"
-                            isPaired -> "PC OFFLINE"
-                            else -> "DESCONECTADO"
-                        },
-                        color = badgeColor,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                        orbStatusText,
+                        color = if (orbState == OrbVisualState.OFFLINE) TropaAmber else TropaMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    if (activeModel != null) {
+                        Spacer(Modifier.height(3.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                activeModel.displayName,
+                                color = Color(0xFFE4E4E7),
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (activeModel.supportsVision) {
+                                Text(
+                                    "VISÃO",
+                                    color = TropaGreen,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (streamingTtftMs != null) {
+                                Text(
+                                    "${streamingTtftMs}ms",
+                                    color = TropaMuted,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (messages.isNotEmpty()) {
+                    IconButton(
+                        onClick = { showClearDialog = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = "Limpar memória",
+                            tint = TropaMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-            TropaOrb(size = 116.dp, state = orbState)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                orbStatusText,
-                color = if (orbState == OrbVisualState.OFFLINE) TropaAmber else Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp
-            )
-            if (isSpeaking) {
-                TextButton(onClick = onStopAudio) {
-                    Icon(Icons.Default.Stop, contentDescription = null, tint = TropaRed, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Parar voz", color = TropaRed, fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
+
+            // Voice toggle row: opt-in foreground Wake Word + simultaneous Auto-Speak
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Opt-in Wake Word ("Tropa") chip
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (wakeWordEnabled) TropaRed.copy(alpha = 0.22f) else TropaBlack)
+                        .border(
+                            1.dp,
+                            if (wakeWordEnabled) TropaRed else TropaSurfaceBorder,
+                            RoundedCornerShape(999.dp)
+                        )
+                        .clickable {
+                            if (wakeWordEnabled) {
+                                onToggleWakeWord(false)
+                                wakeModeActive = false
+                                destroyRecognizer()
+                            } else {
+                                val hasPerm = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasPerm) {
+                                    onToggleWakeWord(true)
+                                } else {
+                                    pendingWakePermission = true
+                                    voiceState = VoiceUiState.REQUESTING_PERMISSION
+                                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        Icons.Default.GraphicEq,
+                        contentDescription = null,
+                        tint = if (wakeWordEnabled) TropaRed else TropaMuted,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        if (wakeWordEnabled) "“Tropa” ativo" else "Ativar “Tropa”",
+                        color = if (wakeWordEnabled) Color.White else TropaMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
+
+                // Auto-speak simultaneous streaming TTS chip
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (autoSpeakEnabled) TropaGreen.copy(alpha = 0.16f) else TropaBlack)
+                        .border(
+                            1.dp,
+                            if (autoSpeakEnabled) TropaGreen.copy(alpha = 0.6f) else TropaSurfaceBorder,
+                            RoundedCornerShape(999.dp)
+                        )
+                        .clickable { onToggleAutoSpeak(!autoSpeakEnabled) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        if (autoSpeakEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                        contentDescription = null,
+                        tint = if (autoSpeakEnabled) TropaGreen else TropaMuted,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        if (autoSpeakEnabled) "Voz ao vivo" else "Só texto",
+                        color = if (autoSpeakEnabled) Color.White else TropaMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                if (isSpeaking) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(TropaRed.copy(alpha = 0.25f))
+                            .border(1.dp, TropaRed, RoundedCornerShape(999.dp))
+                            .clickable { onStopAudio() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Default.Stop, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                        Text("Parar voz", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (wakeWordEnabled) {
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    "Microfone em escuta ativa apenas com o app aberto (limitação do Android).",
+                    color = Color(0xFFFCA5A5),
+                    fontSize = 10.sp
+                )
             }
         }
 
         // Honest warning when unpaired or PC offline
         if (!isPaired) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(TropaSurface)
                     .border(1.dp, TropaSurfaceBorder, RoundedCornerShape(12.dp))
-                    .padding(12.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     "Conecte seu PC Windows para executar comandos e usar sua IA.",
                     color = TropaMuted,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onOpenConnectTab) {
-                    Text("CONECTAR", color = TropaRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("CONECTAR", color = TropaRed, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 }
             }
         } else if (!isPcOnline) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF451A03).copy(alpha = 0.45f))
                     .border(1.dp, TropaAmber.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-                    .padding(10.dp),
+                    .padding(9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Warning, contentDescription = null, tint = TropaAmber, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.Warning, contentDescription = null, tint = TropaAmber, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     "${pcName ?: "Computador"} está offline. Ligue o PC e abra o TROPA AI para comandos remotos.",
@@ -793,14 +1320,14 @@ private fun AiTabScreen(
 
         // Sensitive remote action explicit confirmation banner
         if (pendingConfirmationTask != null) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF451A03).copy(alpha = 0.55f))
                     .border(1.dp, TropaAmber, RoundedCornerShape(12.dp))
-                    .padding(12.dp)
+                    .padding(10.dp)
             ) {
                 Text(
                     "Confirmação necessária no PC",
@@ -835,21 +1362,39 @@ private fun AiTabScreen(
 
         if (!voiceError.isNullOrBlank() || !syncError.isNullOrBlank()) {
             Spacer(Modifier.height(6.dp))
-            Text(
-                voiceError ?: syncError.orEmpty(),
-                color = Color(0xFFFCA5A5),
-                fontSize = 11.sp,
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF450A0A).copy(alpha = 0.65f))
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
+                    .background(Color(0xFF450A0A).copy(alpha = 0.7f))
+                    .border(1.dp, TropaRed.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    voiceError ?: syncError.orEmpty(),
+                    color = Color(0xFFFCA5A5),
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!voiceError.isNullOrBlank()) {
+                    TextButton(
+                        onClick = {
+                            onClearVoiceError()
+                            launchFallbackSpeechDialog()
+                        },
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text("Tentar", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
-        // Shared conversation messages synced with PC
+        // Shared conversation messages synced with PC + live streaming bubble
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -857,16 +1402,16 @@ private fun AiTabScreen(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (messages.isEmpty()) {
+            if (messages.isEmpty() && streamingTaskId == null) {
                 item {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 28.dp),
+                            .padding(vertical = 26.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "Fale ou digite um comando.\nEx.: “Abrir Spotify no computador” ou “Abrir YouTube em nova aba”.",
+                            "Fale ou digite um comando.\nEx.: “Abrir Spotify”, “Abrir YouTube” ou “Abrir Roblox”.",
                             color = TropaMuted,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
@@ -882,45 +1427,61 @@ private fun AiTabScreen(
                 ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth(0.88f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .fillMaxWidth(0.9f)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(if (isUser) TropaRed else TropaSurface)
                             .border(
                                 1.dp,
                                 if (isUser) TropaRed else TropaSurfaceBorder,
-                                RoundedCornerShape(14.dp)
+                                RoundedCornerShape(16.dp)
                             )
                             .padding(12.dp)
                     ) {
-                        Text(
-                            text = if (isUser) "Você" else "TROPA AI",
-                            color = if (isUser) Color(0xFFFEE2E2) else TropaMuted,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isUser) "Você" else "TROPA AI",
+                                color = if (isUser) Color(0xFFFEE2E2) else TropaMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (msg.source == "android") "Celular" else "PC",
+                                color = if (isUser) Color(0xFFFECACA) else TropaMuted,
+                                fontSize = 9.sp
+                            )
+                        }
                         Spacer(Modifier.height(3.dp))
                         Text(msg.text, color = Color.White, fontSize = 14.sp)
 
-                        if (!msg.audioReplyDataUrl.isNullOrBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            val isPlayingThis = playingMessageId == msg.id
+                        if (!isUser) {
+                            Spacer(Modifier.height(4.dp))
+                            val isPlayingThis = playingMessageId == msg.id && isSpeaking
                             TextButton(
                                 onClick = {
-                                    if (isPlayingThis) onStopAudio()
-                                    else onPlayAudio(msg.audioReplyDataUrl, msg.id)
+                                    if (isPlayingThis) {
+                                        onStopAudio()
+                                    } else if (!msg.audioReplyDataUrl.isNullOrBlank()) {
+                                        onPlayAudio(msg.audioReplyDataUrl, msg.id)
+                                    } else {
+                                        onSpeakText(msg.text, msg.id)
+                                    }
                                 },
-                                modifier = Modifier.height(32.dp)
+                                modifier = Modifier.height(30.dp)
                             ) {
                                 Icon(
                                     if (isPlayingThis) Icons.Default.Stop else Icons.Default.VolumeUp,
                                     contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
+                                    tint = Color(0xFFE4E4E7),
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     if (isPlayingThis) "Parar áudio" else "Ouvir voz",
-                                    color = Color.White,
+                                    color = Color(0xFFE4E4E7),
                                     fontSize = 11.sp
                                 )
                             }
@@ -928,32 +1489,134 @@ private fun AiTabScreen(
                     }
                 }
             }
+
+            if (streamingTaskId != null) {
+                item(key = "streaming-$streamingTaskId") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.Start
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth(0.9f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(TropaSurface)
+                                .border(1.dp, TropaRed.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                                .padding(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 2.dp,
+                                    color = TropaRed
+                                )
+                                Text(
+                                    if (streamingText.isBlank()) "Pensando..." else "Respondendo ao vivo...",
+                                    color = TropaMuted,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (streamingText.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(streamingText, color = Color.White, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        Spacer(Modifier.height(8.dp))
+        // Quick action chips (never cross-substitutes YouTube / Spotify / Roblox!)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                "YouTube" to "Abrir YouTube",
+                "Spotify" to "Abrir Spotify",
+                "Roblox" to "Abrir Roblox",
+            ).forEach { (label, cmd) ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(TropaSurface)
+                        .border(1.dp, TropaSurfaceBorder, RoundedCornerShape(999.dp))
+                        .clickable { onSendPrompt(cmd, false) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(label, color = Color(0xFFE4E4E7), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            if (activeModel?.supportsVision == true) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(TropaGreen.copy(alpha = 0.14f))
+                        .border(1.dp, TropaGreen.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                        .clickable { onRequestVisionScreen() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text("Ver tela", color = TropaGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
 
-        // Composer: text input + Talk (mic) button + Send button
+        // Live partial transcript bar when speaking
+        if (partialTranscript.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(TropaRed.copy(alpha = 0.15f))
+                    .border(1.dp, TropaRed.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    "“$partialTranscript”",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Composer: Mic + conditional Vision Eye + Text input + Send button
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             IconButton(
                 onClick = {
                     if (isListening) {
-                        runCatching { recognizer?.stopListening() }
+                        runCatching { activeRecognizer?.stopListening() }
                         onListeningChange(false)
+                        voiceState = VoiceUiState.IDLE
                     } else {
                         val hasPerm = ContextCompat.checkSelfPermission(
                             context,
                             Manifest.permission.RECORD_AUDIO
                         ) == PackageManager.PERMISSION_GRANTED
-                        if (hasPerm) startVoiceCapture()
-                        else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        if (hasPerm) {
+                            startVoiceCapture(forWakeWord = false)
+                        } else {
+                            pendingWakePermission = false
+                            voiceState = VoiceUiState.REQUESTING_PERMISSION
+                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
                     }
                 },
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(46.dp)
                     .clip(CircleShape)
                     .background(if (isListening) TropaRed else TropaSurface)
                     .border(1.dp, if (isListening) TropaRed else TropaSurfaceBorder, CircleShape)
@@ -965,11 +1628,34 @@ private fun AiTabScreen(
                 )
             }
 
+            // Conditional Vision Eye button — ONLY displayed when PC active model confirms vision support
+            if (activeModel?.supportsVision == true) {
+                IconButton(
+                    onClick = onRequestVisionScreen,
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(if (allowRemoteScreen) TropaGreen.copy(alpha = 0.16f) else TropaSurface)
+                        .border(
+                            1.dp,
+                            if (allowRemoteScreen) TropaGreen.copy(alpha = 0.65f) else TropaSurfaceBorder,
+                            CircleShape
+                        )
+                ) {
+                    Icon(
+                        Icons.Default.Visibility,
+                        contentDescription = "Ver tela do PC",
+                        tint = if (allowRemoteScreen) TropaGreen else TropaMuted
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
                 placeholder = { Text("Mensagem ou comando...", color = TropaMuted, fontSize = 13.sp) },
                 singleLine = true,
+                shape = RoundedCornerShape(24.dp),
                 colors = tropaFieldColors(),
                 modifier = Modifier.weight(1f)
             )
@@ -983,7 +1669,7 @@ private fun AiTabScreen(
                     }
                 },
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(46.dp)
                     .clip(CircleShape)
                     .background(TropaRed)
             ) {

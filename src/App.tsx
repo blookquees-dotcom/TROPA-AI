@@ -1254,6 +1254,7 @@ export default function App() {
           activeTaskLabel={activeTaskLabel}
           activeModelMode={activeModelMode}
           activeModelName={activeModelName}
+          activeModelProvider={settings.selectedAiProvider}
           selectedMicDeviceId={settings.selectedMicDeviceId}
           onUpdateSettings={handlePillUpdateSettings}
           onRunCommand={handlePillRunCommand}
@@ -1530,6 +1531,7 @@ export default function App() {
             }}
             onOpenSettings={() => setArea('settings')}
             onStopExecution={handleEmergencyStop}
+            accountId={user?.uid || user?.email || undefined}
             onRunUnifiedRequest={handleRunUnifiedRequest}
           />
         )}
@@ -1618,6 +1620,7 @@ export default function App() {
           activeTaskLabel={activeTaskLabel}
           activeModelMode={activeModelMode}
           activeModelName={activeModelName}
+          activeModelProvider={settings.selectedAiProvider}
           selectedMicDeviceId={settings.selectedMicDeviceId}
           onUpdateSettings={handlePillUpdateSettings}
           onRunCommand={handlePillRunCommand}

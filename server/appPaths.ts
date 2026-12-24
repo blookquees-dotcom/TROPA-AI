@@ -136,3 +136,12 @@ export function getUsageFilePathDefault(): string {
   migrateLegacyFileOnce(path.join(os.tmpdir(), 'tropa-ai-usage.json'), target);
   return target;
 }
+
+export function getModDataDir(): string {
+  const configured = process.env.TROPA_MOD_DIR?.trim();
+  const dir = configured ? path.resolve(configured) : path.join(resolveTropaDataDir(), 'mod');
+  ensureWritableDir(dir);
+  ensureWritableDir(path.join(dir, 'scripts'));
+  return dir;
+}
+

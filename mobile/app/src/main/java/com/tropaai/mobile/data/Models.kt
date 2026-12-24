@@ -7,6 +7,22 @@ data class DeviceLocationFix(
     val updatedAt: String,
 )
 
+data class ActiveModelInfo(
+    val provider: String,
+    val model: String,
+    val displayName: String,
+    val supportsVision: Boolean,
+    val visionEvidence: String = "",
+)
+
+data class TaskStreamChunk(
+    val taskId: String,
+    val delta: String = "",
+    val fullText: String = "",
+    val ttftMs: Int? = null,
+    val done: Boolean = false,
+)
+
 data class PairedDevice(
     val id: String,
     val name: String,
@@ -25,6 +41,7 @@ data class PairedDevice(
     val locationSharingEnabled: Boolean = false,
     val lastLocation: DeviceLocationFix? = null,
     val locationRequestedAt: String? = null,
+    val activeModel: ActiveModelInfo? = null,
 )
 
 data class RemoteTask(

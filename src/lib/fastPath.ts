@@ -35,7 +35,8 @@ const APP_ALIASES: Array<{ match: RegExp; app: string; label: string }> = [
   { match: /\b(calculadora|calc)\b/, app: 'calc', label: 'Calculadora' },
   { match: /\b(vs code|vscode|visual studio code)\b/, app: 'code', label: 'VS Code' },
   { match: /\b(brackets)\b/, app: 'brackets', label: 'Brackets' },
-  { match: /\b(roblox studio|roblox)\b/, app: 'roblox studio', label: 'Roblox Studio' },
+  { match: /\b(roblox studio)\b/, app: 'roblox studio', label: 'Roblox Studio' },
+  { match: /\b(roblox)\b/, app: 'roblox', label: 'Roblox' },
   { match: /\b(spotify|espotifai)\b/, app: 'spotify', label: 'Spotify' },
   { match: /\b(chrome|google chrome|cromi)\b/, app: 'chrome', label: 'Google Chrome' },
   { match: /\b(edge|microsoft edge)\b/, app: 'msedge', label: 'Microsoft Edge' },
@@ -129,11 +130,27 @@ export function matchFastPathIntent(rawInput: string, wakePhrase = 'tropa'): Fas
     return { matched: true, kind: 'instant_reply', reply: 'Sons da barra ativados.', action: 'unmute_sounds' };
   }
 
+  // Ambiguous music requests specifying YouTube or Spotify WITHOUT a track title
+  if (/^(toca|toque|coloca|coloque|abre.*toca).*?\b(uma\s+)?musica\b.*\byoutube\b/.test(text) && text.split(/\s+/).length <= 8) {
+    return {
+      matched: true,
+      kind: 'instant_reply',
+      reply: 'Claro! Qual música você quer que eu abra no YouTube?',
+    };
+  }
+  if (/^(toca|toque|coloca|coloque|abre.*toca).*?\b(uma\s+)?musica\b.*\bspotify\b/.test(text) && text.split(/\s+/).length <= 8) {
+    return {
+      matched: true,
+      kind: 'instant_reply',
+      reply: 'Claro! Qual música, artista ou playlist você quer ouvir no Spotify?',
+    };
+  }
+
   // Quick media controls
-  if (/^(pausa|pause|pausar)(\s+a\s+musica|\s+o\s+video|\s+o\s+youtube)?$/.test(text)) {
+  if (/^(pausa|pause|pausar)(\s+a\s+musica|\s+o\s+video|\s+o\s+youtube|\s+o\s+spotify)?$/.test(text)) {
     return { matched: true, kind: 'quick_desktop_action', desktopAction: 'media_control', target: 'play_pause', reply: 'Alternando pausa da mídia.' };
   }
-  if (/^(continua|continuar|toca|retoma|resume)(\s+a\s+musica|\s+o\s+video|\s+minha\s+musica)?$/.test(text)) {
+  if (/^(continua|continuar|toca|retoma|resume)(\s+a\s+musica|\s+o\s+video|\s+minha\s+musica|\s+o\s+spotify)?$/.test(text)) {
     return { matched: true, kind: 'quick_desktop_action', desktopAction: 'media_control', target: 'play_pause', reply: 'Continuando reprodução.' };
   }
   if (/\b(aumenta|subir|sobe)\s+(o\s+)?volume\b/.test(text) && text.length < 48) {
@@ -147,19 +164,8 @@ export function matchFastPathIntent(rawInput: string, wakePhrase = 'tropa'): Fas
   }
 
   // Quick single-step open app (only when it's NOT a complex multi-step prompt with "e cria", "e faz", etc.)
-  const isSingleOpen = /^(abre|abrir|inicia|iniciar|executa|executar)\s+(o\s+|a\s+)?/.test(text) && !/\b(e\s+cria|e\s+faz|e\s+programa|e\s+escreve|e\s+manda|e\s+envia|e\s+analisa|e\s+pesquisa|e\s+monta|e\s+continua)\b/.test(text);
+  const isSingleOpen = /^(abre|abrir|inicia|iniciar|executa|executar)\s+(o\s+|a\s+)?/.test(text) && !/\b(e\s+cria|e\s+faz|e\s+programa|e\s+escreve|e\s+manda|e\s+envia|e\s+analisa|e\s+pesquisa|e\s+monta|e\s+continua|e\s+entra|e\s+toca)\b/.test(text);
   if (isSingleOpen) {
-    for (const item of APP_ALIASES) {
-      if (item.match.test(text)) {
-        return {
-          matched: true,
-          kind: 'quick_desktop_action',
-          desktopAction: 'launch_app',
-          target: item.app,
-          reply: `Abrindo ${item.label}.`,
-        };
-      }
-    }
     if (/\byoutube\b/.test(text)) {
       return {
         matched: true,
@@ -168,6 +174,17 @@ export function matchFastPathIntent(rawInput: string, wakePhrase = 'tropa'): Fas
         target: 'https://www.youtube.com',
         reply: 'Abrindo o YouTube no seu navegador.',
       };
+    }
+    for (const item of APP_ALIASES) {
+      if (item.match.test(text)) {
+        return {
+          matched: true,
+          kind: 'quick_desktop_action',
+          desktopAction: 'launch_app',
+          target: item.app,
+          reply: `Tentando abrir ${item.label}.`,
+        };
+      }
     }
   }
 

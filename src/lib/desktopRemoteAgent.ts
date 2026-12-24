@@ -7,6 +7,7 @@ import type {
 } from '../types';
 import { sharedApiUrl } from './appConfig';
 import { runUnifiedAgentRequest } from './unifiedAgent';
+import { streamAgentChat } from './streamingChat';
 
 const PC_DEVICE_ID_KEY = 'tropa_pc_device_id';
 const PC_DISPLAY_NAME_KEY = 'tropa_pc_display_name';
@@ -211,6 +212,48 @@ export function startDesktopRemoteAgent(opts: DesktopRemoteAgentOptions): () => 
   let processing = false;
   let pendingSync = false;
 
+  let lastModelKey = '';
+  let cachedActiveModel: {
+    provider: string;
+    model: string;
+    displayName: string;
+    supportsVision: boolean;
+    visionEvidence: string;
+  } | null = null;
+
+  const refreshActiveModelMeta = async () => {
+    const s = opts.getSettings();
+    const provider = s.selectedAiProvider || 'google';
+    const model = s.selectedAiModel || '';
+    const key = `${provider}::${model}`;
+    if (key === lastModelKey && cachedActiveModel) return cachedActiveModel;
+    lastModelKey = key;
+    try {
+      const r = await fetch(
+        `/api/agent/model-capabilities?provider=${encodeURIComponent(provider)}&model=${encodeURIComponent(model)}`
+      );
+      if (r.ok) {
+        const d = await r.json();
+        cachedActiveModel = {
+          provider: String(d.provider || provider),
+          model: String(d.model || model),
+          displayName: String(d.displayName || model),
+          supportsVision: Boolean(d.supportsVision),
+          visionEvidence: String(d.visionEvidence || ''),
+        };
+      }
+    } catch {
+      cachedActiveModel = {
+        provider,
+        model,
+        displayName: model,
+        supportsVision: false,
+        visionEvidence: 'Não verificado (offline).',
+      };
+    }
+    return cachedActiveModel;
+  };
+
   const postHeartbeat = async (
     executionState: 'idle' | 'running' | 'awaiting_confirmation' = 'idle',
     pcState: 'idle' | 'listening' | 'thinking' | 'executing' | 'speaking' = activePcState
@@ -218,6 +261,7 @@ export function startDesktopRemoteAgent(opts: DesktopRemoteAgentOptions): () => 
     if (disposed) return;
     if (!hostInfo) hostInfo = await collectPcHostInfo();
     activePcState = pcState;
+    const activeModel = await refreshActiveModelMeta();
     try {
       await fetch(sharedApiUrl('/api/devices/heartbeat'), {
         method: 'POST',
@@ -233,11 +277,38 @@ export function startDesktopRemoteAgent(opts: DesktopRemoteAgentOptions): () => 
           model: hostInfo.model,
           executionState,
           pcState,
+          activeModel,
         }),
       });
     } catch {
       // Ignore transient offline errors; next heartbeat/reconnect recovers.
     }
+  };
+
+  const emitStreamChunk = async (
+    taskId: string,
+    payload: { delta?: string; fullText?: string; ttftMs?: number; done?: boolean }
+  ) => {
+    try {
+      await fetch(sharedApiUrl(`/api/devices/tasks/${encodeURIComponent(taskId)}/stream`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accountId: opts.accountId, ...payload }),
+      });
+    } catch {
+      // Non-fatal; final task_updated event delivers complete reply
+    }
+  };
+
+  const looksLikeActionTask = (text: string): boolean => {
+    const norm = text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+    return /\b(abr[aei]|abrir|fech[ae]|fechar|toc[ae]|toque|coloc[ae]|coloque|youtube|spotify|roblox|notepad|bloco de notas|calculadora|chrome|edge|vscode|vs code|discord|whatsapp|pasta|arquivo|cri[ae]|criar|escrev[ae]|escrever|execut[ae]|executar|rod[ae]|rodar|comand[oa]|terminal|powershell|print|screenshot|captur[ae]|tela|pesquis[ae]|busc[ae]|alarme|despertador|lembrete|volume|paus[ae]|mut[ae]|deslig[ae]|reinici[ae]|e-?mail|gmail|site|http)\b/.test(
+      norm
+    );
   };
 
   const updateTaskStatus = async (taskId: string, body: Record<string, unknown>) => {
@@ -317,10 +388,72 @@ export function startDesktopRemoteAgent(opts: DesktopRemoteAgentOptions): () => 
       }
 
       const settings = opts.getSettings();
+      const promptText = (task.prompt || task.title || '').trim();
       const executedActions: string[] = [];
 
+      // Fast streaming path for pure conversational prompts so Android displays tokens
+      // AND begins speaking sentence 1 immediately before generation finishes!
+      if ((task.kind === 'chat' || task.kind === 'voice_command') && !looksLikeActionTask(promptText)) {
+        let streamedText = '';
+        let ttftMs: number | undefined;
+        let pendingDelta = '';
+        let flushTimer: number | null = null;
+        const flushDelta = (done = false) => {
+          if (flushTimer !== null) {
+            window.clearTimeout(flushTimer);
+            flushTimer = null;
+          }
+          if (!pendingDelta && !done) return;
+          const chunk = pendingDelta;
+          pendingDelta = '';
+          void emitStreamChunk(task.id, {
+            delta: chunk || undefined,
+            fullText: streamedText,
+            ttftMs,
+            done,
+          });
+        };
+
+        const reply = await streamAgentChat(
+          {
+            message: promptText,
+            aiProvider: settings.selectedAiProvider,
+            aiModel: settings.selectedAiModel,
+            history: sharedHistory,
+            language: settings.language || 'pt-BR',
+          },
+          {
+            onFirstToken: (ms) => {
+              ttftMs = ms;
+              void postHeartbeat('running', task.voiceMode ? 'speaking' : 'thinking');
+            },
+            onDelta: (delta) => {
+              streamedText += delta;
+              pendingDelta += delta;
+              if (flushTimer === null) {
+                flushTimer = window.setTimeout(() => flushDelta(false), 110);
+              }
+            },
+          }
+        );
+        streamedText = reply;
+        flushDelta(true);
+
+        const latencyNote =
+          typeof ttftMs === 'number' ? ` · 1º token em ${ttftMs} ms` : '';
+        await updateTaskStatus(task.id, {
+          status: 'completed',
+          pcState: 'idle',
+          replyText: reply,
+          resultSummary: `Respondido em streaming${latencyNote}.`,
+          executedActions: [],
+        });
+        opts.onAuditLog?.('Resposta em streaming enviada ao celular', task.title || promptText, 'success');
+        return;
+      }
+
       const result = await runUnifiedAgentRequest({
-        message: task.prompt || task.title,
+        message: promptText,
         history: sharedHistory,
         settings,
         bridgeConfig: opts.getBridgeConfig(),
@@ -346,8 +479,9 @@ export function startDesktopRemoteAgent(opts: DesktopRemoteAgentOptions): () => 
       });
 
       const replyText = result.assistantMessage || result.summary || 'Comando processado no computador.';
-      let audioPayload: { audioReplyDataUrl?: string; audioMimeType?: string; voiceNote?: string } = {};
+      await emitStreamChunk(task.id, { delta: replyText, fullText: replyText, done: true });
 
+      let audioPayload: { audioReplyDataUrl?: string; audioMimeType?: string; voiceNote?: string } = {};
       if (task.voiceMode || task.kind === 'voice_command') {
         await postHeartbeat('running', 'speaking');
         audioPayload = await synthesizeConfiguredVoiceReply(result.spokenSummary || replyText, settings);
@@ -454,6 +588,14 @@ export function startDesktopRemoteAgent(opts: DesktopRemoteAgentOptions): () => 
 
   heartbeatTimer = window.setInterval(() => void postHeartbeat(), 20_000);
   pollTimer = window.setInterval(() => void syncQueuedTasks(), 8_000);
+  const modelWatchTimer = window.setInterval(() => {
+    if (disposed) return;
+    const s = opts.getSettings();
+    const key = `${s.selectedAiProvider || 'google'}::${s.selectedAiModel || ''}`;
+    if (key !== lastModelKey) {
+      void postHeartbeat();
+    }
+  }, 3_000);
 
   return () => {
     disposed = true;
@@ -461,5 +603,6 @@ export function startDesktopRemoteAgent(opts: DesktopRemoteAgentOptions): () => 
     if (reconnectTimer) window.clearTimeout(reconnectTimer);
     if (heartbeatTimer) window.clearInterval(heartbeatTimer);
     if (pollTimer) window.clearInterval(pollTimer);
+    window.clearInterval(modelWatchTimer);
   };
 }

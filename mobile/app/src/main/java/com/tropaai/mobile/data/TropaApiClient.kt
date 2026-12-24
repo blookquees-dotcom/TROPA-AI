@@ -264,6 +264,16 @@ class TropaApiClient(private val store: SecureStore) {
                             updatedAt = locObj.optString("updatedAt", ""),
                         )
                     } else null
+                    val amObj = d.optJSONObject("activeModel")
+                    val activeModel = if (amObj != null && amObj.optString("model").isNotBlank()) {
+                        ActiveModelInfo(
+                            provider = amObj.optString("provider", "local"),
+                            model = amObj.optString("model", ""),
+                            displayName = amObj.optString("displayName", amObj.optString("model", "")),
+                            supportsVision = amObj.optBoolean("supportsVision", false),
+                            visionEvidence = amObj.optString("visionEvidence", ""),
+                        )
+                    } else null
                     PairedDevice(
                         id = d.getString("id"),
                         name = d.optString("name", "Dispositivo"),
@@ -282,6 +292,7 @@ class TropaApiClient(private val store: SecureStore) {
                         locationSharingEnabled = d.optBoolean("locationSharingEnabled", false),
                         lastLocation = locFix,
                         locationRequestedAt = optNullableString(d, "locationRequestedAt"),
+                        activeModel = activeModel,
                     )
                 }
 
@@ -434,13 +445,34 @@ class TropaApiClient(private val store: SecureStore) {
         }
     }
 
+    suspend fun clearSharedMessages(accountId: String): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val encoded = URLEncoder.encode(accountId, "UTF-8")
+            val req = authHeader(
+                Request.Builder()
+                    .url("$baseUrl/api/devices/messages?accountId=$encoded")
+                    .delete()
+            ).build()
+            client.newCall(req).execute().use { res ->
+                if (res.code == 401 && refreshSessionIfNeeded()) {
+                    return@runCatching clearSharedMessages(accountId).getOrThrow()
+                }
+                val body = JSONObject(res.body?.string().orEmpty().ifBlank { "{}" })
+                if (!res.isSuccessful || !body.optBoolean("ok", false)) {
+                    error(body.optString("error", "Erro ao limpar histórico compartilhado."))
+                }
+                body.optInt("removed", 0)
+            }
+        }
+    }
+
     /**
      * Subscribes to the real-time SSE stream on the official Railway HTTPS backend.
-     * Caller should run inside a coroutine loop with backoff reconnect.
+     * Forwards both eventType and raw data JSON so task_stream chunks arrive with zero extra round-trips.
      */
     suspend fun listenEvents(
         accountId: String,
-        onEvent: suspend (eventType: String) -> Unit,
+        onEvent: suspend (eventType: String, dataJson: String) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val encoded = URLEncoder.encode(accountId, "UTF-8")
         val req = authHeader(
@@ -462,7 +494,8 @@ class TropaApiClient(private val store: SecureStore) {
                             currentEvent = line.removePrefix("event:").trim()
                         }
                         line.startsWith("data:") -> {
-                            onEvent(currentEvent)
+                            val dataPayload = line.removePrefix("data:").trim()
+                            onEvent(currentEvent, dataPayload)
                         }
                     }
                 }

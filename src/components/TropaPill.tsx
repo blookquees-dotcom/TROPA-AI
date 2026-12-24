@@ -19,6 +19,7 @@ import { companionSounds } from '../lib/companionSounds';
 import { matchFastPathIntent } from '../lib/fastPath';
 import { isSpeechRecognitionSupported, startVoiceRecognition, type SpeechHandle } from '../lib/speech';
 import { universalVoice } from '../lib/universalVoice';
+import { ModPanel } from './ModPanel';
 
 export type PillVisualState = CompanionPillState | 'speaking';
 
@@ -30,6 +31,7 @@ interface TropaPillProps {
   activeTaskLabel: string | null;
   activeModelMode?: 'local' | 'online';
   activeModelName?: string;
+  activeModelProvider?: string;
   selectedMicDeviceId?: string;
   onUpdateSettings: (patch: Partial<DesktopCompanionSettings>) => void;
   onRunCommand: (prompt: string) => Promise<string | void>;
@@ -184,6 +186,7 @@ export function TropaPill({
   activeTaskLabel,
   activeModelMode = 'online',
   activeModelName,
+  activeModelProvider = 'google',
   onRunCommand,
   onStopAll,
   onOpenMainWindow,
@@ -191,6 +194,7 @@ export function TropaPill({
   standaloneMode = false,
 }: TropaPillProps) {
   const [visualState, setVisualState] = useState<PillVisualState>('idle');
+  const [activeTab, setActiveTab] = useState<'ai' | 'mod'>('ai');
   const [expanded, setExpanded] = useState(false);
   const [inputText, setInputText] = useState('');
   const [statusMessage, setStatusMessage] = useState<string>('');
@@ -233,14 +237,17 @@ export function TropaPill({
   // Dynamically resize standalone Electron pill window so shadows/glow/panels NEVER clip
   useEffect(() => {
     if (!standaloneMode || !window.tropaDesktop?.resizePillWindow) return;
-    if (activeAlarm) {
+    if (activeTab === 'mod') {
+      void window.tropaDesktop.resizePillWindow(860, 620);
+      void window.tropaDesktop.setPillIgnoreMouse?.(false);
+    } else if (activeAlarm) {
       void window.tropaDesktop.resizePillWindow(392, 186);
     } else if (expanded) {
-      void window.tropaDesktop.resizePillWindow(392, 300);
+      void window.tropaDesktop.resizePillWindow(392, 320);
     } else {
       void window.tropaDesktop.resizePillWindow(360, 128);
     }
-  }, [standaloneMode, expanded, activeAlarm]);
+  }, [standaloneMode, expanded, activeAlarm, activeTab]);
 
   useEffect(() => {
     if (isExecutingTask) {
@@ -471,7 +478,7 @@ export function TropaPill({
         if (standaloneMode) void window.tropaDesktop?.setPillIgnoreMouse?.(false);
       }}
       onMouseLeave={() => {
-        if (standaloneMode && !expanded && !activeAlarm && !isMicListening) {
+        if (standaloneMode && activeTab === 'ai' && !expanded && !activeAlarm && !isMicListening) {
           void window.tropaDesktop?.setPillIgnoreMouse?.(true);
         }
       }}
@@ -488,7 +495,7 @@ export function TropaPill({
                 ? `0 0 14px ${accentColor}44`
                 : `0 0 22px ${accentColor}88`,
           opacity: Math.min(1, Math.max(0.55, settings.opacity ?? 0.96)),
-          width: expanded || activeAlarm ? 356 : 316,
+          width: activeTab === 'mod' ? 840 : expanded || activeAlarm ? 364 : 332,
           maxWidth: 'calc(100vw - 24px)',
         }}
       >
@@ -538,8 +545,37 @@ export function TropaPill({
               </p>
             </div>
 
-            {/* Compact controls */}
+            {/* Dual AI / MOD Tabs + Compact controls */}
             <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center rounded-xl bg-zinc-950 border border-zinc-800 p-0.5 mr-0.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('ai')}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-colors ${
+                    activeTab === 'ai'
+                      ? 'bg-zinc-800 text-white'
+                      : 'text-zinc-500 hover:text-zinc-200'
+                  }`}
+                >
+                  AI
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('mod');
+                    setExpanded(true);
+                  }}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-colors ${
+                    activeTab === 'mod'
+                      ? 'text-white'
+                      : 'text-zinc-500 hover:text-zinc-200'
+                  }`}
+                  style={activeTab === 'mod' ? { backgroundColor: accentColor } : undefined}
+                >
+                  MOD
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() => (isMicListening ? stopMicCapture() : startSingleVoiceCommand())}
@@ -558,11 +594,17 @@ export function TropaPill({
 
               <button
                 type="button"
-                onClick={() => setExpanded((v) => !v)}
-                title={expanded ? 'Compactar' : 'Digitar comando'}
+                onClick={() => {
+                  if (activeTab === 'mod') {
+                    setActiveTab('ai');
+                  } else {
+                    setExpanded((v) => !v);
+                  }
+                }}
+                title={activeTab === 'mod' ? 'Voltar para AI' : expanded ? 'Compactar' : 'Digitar comando'}
                 className="p-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 transition-colors"
               >
-                {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                {expanded || activeTab === 'mod' ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
               </button>
 
               {standaloneMode && (
@@ -601,8 +643,20 @@ export function TropaPill({
             </div>
           )}
 
-          {/* Expanded Quick Command Area */}
-          {expanded && (
+          {/* MOD Roblox Tab */}
+          {activeTab === 'mod' && (
+            <div className="mt-2 pt-2 border-t border-zinc-800/80">
+              <ModPanel
+                accentColor={accentColor}
+                language={language}
+                aiProvider={activeModelProvider}
+                aiModel={activeModelName}
+              />
+            </div>
+          )}
+
+          {/* Expanded Quick Command Area (AI tab) */}
+          {activeTab === 'ai' && expanded && (
             <div className="mt-2.5 pt-2.5 border-t border-zinc-800/80 space-y-2">
               <form onSubmit={handleSubmit} className="flex items-center gap-1.5">
                 <input

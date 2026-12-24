@@ -23,6 +23,10 @@ import {
   PanelRightOpen,
   Coins,
   Camera,
+  Eye,
+  Square,
+  VolumeX,
+  Volume2,
 } from 'lucide-react';
 import type {
   BackgroundTask,
@@ -45,6 +49,7 @@ import {
   type SpeechHandle,
 } from '../lib/speech';
 import { universalVoice } from '../lib/universalVoice';
+import { streamAgentChat } from '../lib/streamingChat';
 import { FormattedMessage } from './FormattedMessage';
 import { TaskCenterPanel } from './TaskCenterPanel';
 
@@ -65,6 +70,8 @@ export interface SimpleChatMessage {
   summary?: string;
   usage?: TokenUsageBadge;
   warning?: string;
+  streaming?: boolean;
+  metrics?: { ttftMs?: number; totalMs?: number; model?: string };
 }
 
 function loadMessages(): SimpleChatMessage[] {
@@ -108,6 +115,7 @@ interface ChatViewProps {
   onStartLiveCall: () => void;
   onOpenSettings?: () => void;
   onStopExecution?: () => void;
+  accountId?: string;
   onRunUnifiedRequest: (params: {
     message: string;
     attachedPaths: string[];
@@ -115,6 +123,17 @@ interface ChatViewProps {
     history: Array<{ role: 'user' | 'assistant'; text: string }>;
     onStepsUpdate: (steps: TaskProgressStep[]) => void;
   }) => Promise<UnifiedExecutionResult>;
+}
+
+function needsAgentTools(text: string): boolean {
+  const norm = text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  return /\b(abr[aei]|abrir|fech[ae]|fechar|toc[ae]|toque|coloc[ae]|coloque|youtube|spotify|roblox|notepad|bloco de notas|calculadora|chrome|edge|vscode|vs code|discord|whatsapp|pasta|arquivo|zip|cri[ae]|criar|escrev[ae]|escrever|execut[ae]|executar|rod[ae]|rodar|comand[oa]|terminal|powershell|print|screenshot|captur[ae]|pesquis[ae]|busc[ae]|alarme|despertador|lembrete|volume|paus[ae]|mut[ae]|deslig[ae]|reinici[ae]|e-?mail|gmail|http|www\.|\.pdf|\.docx|\.xlsx|\.csv|\.py|\.ts|\.js)\b/.test(
+    norm
+  );
 }
 
 export function ChatView({
@@ -128,6 +147,7 @@ export function ChatView({
   onStartLiveCall,
   onOpenSettings,
   onStopExecution,
+  accountId,
   onRunUnifiedRequest,
 }: ChatViewProps) {
   const [messages, setMessages] = useState<SimpleChatMessage[]>(loadMessages);
@@ -152,6 +172,51 @@ export function ChatView({
   } | null>(null);
   const [localRuntimeStatus, setLocalRuntimeStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [activeLocalMeta, setActiveLocalMeta] = useState<LocalModelEntry | null>(null);
+  const [modelCaps, setModelCaps] = useState<{
+    supportsVision: boolean;
+    visionEvidence: string;
+    displayName: string;
+    provider: string;
+    model: string;
+  } | null>(null);
+  const [capturingScreen, setCapturingScreen] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const activeVoiceSessionRef = useRef<{ cancel: () => void } | null>(null);
+
+  // Dynamically probe REAL model capabilities whenever provider or model changes (never guess by name!)
+  useEffect(() => {
+    let cancelled = false;
+    setModelCaps(null);
+    const provider = settings.selectedAiProvider || 'google';
+    const model = settings.selectedAiModel || '';
+    const loadCaps = async () => {
+      try {
+        const res = await fetch(
+          `/api/agent/model-capabilities?provider=${encodeURIComponent(provider)}&model=${encodeURIComponent(model)}`
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && data?.ok) {
+          setModelCaps({
+            supportsVision: Boolean(data.supportsVision),
+            visionEvidence: String(data.visionEvidence || ''),
+            displayName: String(data.displayName || model),
+            provider: String(data.provider || provider),
+            model: String(data.model || model),
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setModelCaps(null);
+        }
+      }
+    };
+    void loadCaps();
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.selectedAiProvider, settings.selectedAiModel]);
 
   useEffect(() => {
     if (settings.selectedAiProvider !== 'local') {
@@ -198,6 +263,9 @@ export function ChatView({
     return () => {
       speechRef.current?.cancel?.();
       speechRef.current = null;
+      streamAbortRef.current?.abort();
+      activeVoiceSessionRef.current?.cancel();
+      universalVoice.stop();
     };
   }, []);
 
@@ -425,11 +493,124 @@ export function ChatView({
     }
   };
 
-  const sendMessage = (text: string) => {
-    const clean = text.trim();
-    if (!clean && pendingAttachments.length === 0) return;
+  const handleStopSpeaking = () => {
+    activeVoiceSessionRef.current?.cancel();
+    activeVoiceSessionRef.current = null;
+    universalVoice.stop();
+    setIsSpeaking(false);
+  };
 
-    const currentAttachments = [...pendingAttachments];
+  const handleCancelStreaming = () => {
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    handleStopSpeaking();
+    if (streamingMsgId) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === streamingMsgId
+            ? { ...m, streaming: false, text: m.text || 'Geração cancelada.' }
+            : m
+        )
+      );
+      setStreamingMsgId(null);
+    }
+  };
+
+  const handleCaptureScreenWithEye = async () => {
+    if (!modelCaps?.supportsVision) {
+      setFriendlyError({
+        message: 'O modelo selecionado não possui capacidade de visão confirmada. Troque para um modelo com suporte a visão.',
+      });
+      return;
+    }
+    if (capturingScreen) return;
+    setFriendlyError(null);
+    setCapturingScreen(true);
+    try {
+      let dataBase64 = '';
+      const fileName = `tela-${Date.now()}.png`;
+
+      if (window.tropaDesktop?.isDesktopApp && window.tropaDesktop?.captureScreenshot) {
+        const cap = await window.tropaDesktop.captureScreenshot({
+          target: 'screen',
+          label: 'visao-olho',
+        });
+        if (!cap?.ok || !cap?.dataUrl) {
+          throw new Error(cap?.error || 'Não foi possível capturar a tela no Windows.');
+        }
+        const match = cap.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+        dataBase64 = match?.[2] || cap.dataUrl;
+      } else if (navigator.mediaDevices?.getDisplayMedia) {
+        // Explicit browser permission dialog — never captures silently
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { cursor: 'always' } as MediaTrackConstraints,
+          audio: false,
+        });
+        try {
+          const video = document.createElement('video');
+          video.srcObject = stream;
+          video.muted = true;
+          await video.play();
+          await new Promise((r) => window.setTimeout(r, 120));
+          const canvas = document.createElement('canvas');
+          const scale = Math.min(1, 1280 / (video.videoWidth || 1280));
+          canvas.width = Math.max(1, Math.round((video.videoWidth || 1280) * scale));
+          canvas.height = Math.max(1, Math.round((video.videoHeight || 720) * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Falha ao processar o quadro da tela.');
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/png');
+          dataBase64 = dataUrl.replace(/^data:image\/png;base64,/, '');
+        } finally {
+          stream.getTracks().forEach((t) => t.stop());
+        }
+      } else {
+        throw new Error('Captura de tela não suportada neste navegador.');
+      }
+
+      const upRes = await fetch('/api/workspace/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: fileName,
+          dataBase64,
+        }),
+      });
+      const upData = await upRes.json().catch(() => ({}));
+      if (!upRes.ok || !upData?.info?.relativePath) {
+        throw new Error(upData?.error || 'Falha ao enviar captura para análise.');
+      }
+      const att = {
+        name: String(upData.info.name || fileName),
+        relativePath: String(upData.info.relativePath),
+        size: Number(upData.info.size || Math.round((dataBase64.length * 3) / 4)),
+      };
+      sendMessage(
+        input.trim() || 'O que está aparecendo na minha tela agora? Explique de forma direta.',
+        [att]
+      );
+    } catch (err: any) {
+      const msg =
+        err?.name === 'NotAllowedError'
+          ? 'Permissão de captura de tela cancelada pelo usuário.'
+          : err?.message || 'Erro ao capturar tela.';
+      setFriendlyError({ message: msg });
+    } finally {
+      setCapturingScreen(false);
+    }
+  };
+
+  const sendMessage = (
+    text: string,
+    extraAttachments?: Array<{ name: string; relativePath: string; size: number }>
+  ) => {
+    const clean = text.trim();
+    const combinedAttachments = extraAttachments
+      ? [...pendingAttachments, ...extraAttachments]
+      : [...pendingAttachments];
+    if (!clean && combinedAttachments.length === 0) return;
+
+    const currentAttachments = combinedAttachments;
     setFriendlyError(null);
     setInput('');
     setPendingAttachments([]);
@@ -446,7 +627,148 @@ export function ChatView({
     setMessages((prev) => [...prev, userMsg]);
     setInFlightCount((c) => c + 1);
 
-    // Non-blocking background execution: composer remains free for new chat messages
+    const hasImageAttachment = currentAttachments.some((a) =>
+      /\.(png|jpe?g|webp|gif)$/i.test(a.name)
+    );
+    const hasNonImageAttachment = currentAttachments.some(
+      (a) => !/\.(png|jpe?g|webp|gif)$/i.test(a.name)
+    );
+    const canFastStream =
+      !hasNonImageAttachment &&
+      !needsAgentTools(clean) &&
+      (settings.selectedAiProvider === 'local' || !hasImageAttachment);
+
+    if (canFastStream) {
+      // Low-latency SSE streaming + simultaneous sentence-by-sentence TTS
+      const assistantId = `a-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const controller = new AbortController();
+      streamAbortRef.current?.abort();
+      streamAbortRef.current = controller;
+      setStreamingMsgId(assistantId);
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: assistantId,
+          role: 'assistant',
+          text: '',
+          createdAt: new Date().toISOString(),
+          streaming: true,
+        },
+      ]);
+
+      const voiceSession = settings.autoSpeakResponses
+        ? universalVoice.createStreamingSession(
+            {
+              provider: settings.selectedVoiceProvider,
+              voiceId: settings.selectedVoiceId,
+              language: settings.language,
+            },
+            {
+              onStart: () => setIsSpeaking(true),
+              onEnd: () => {
+                setIsSpeaking(false);
+                if (activeVoiceSessionRef.current === voiceSession) {
+                  activeVoiceSessionRef.current = null;
+                }
+              },
+              onError: (msg) => {
+                setIsSpeaking(false);
+                setFriendlyError({
+                  message: `Resposta exibida, mas não foi possível reproduzir em voz: ${msg}`,
+                  needsSettings: true,
+                });
+              },
+            }
+          )
+        : null;
+      if (voiceSession) {
+        activeVoiceSessionRef.current = voiceSession;
+      }
+
+      void (async () => {
+        let accText = '';
+        let ttftMs: number | undefined;
+        let warningMsg: string | undefined;
+        try {
+          const finalReply = await streamAgentChat(
+            {
+              message: clean || 'Descreva a imagem anexada.',
+              aiProvider: settings.selectedAiProvider,
+              aiModel: settings.selectedAiModel,
+              history: nextHistory.slice(0, -1).map((m) => ({ role: m.role, text: m.text })),
+              language: settings.language || 'pt-BR',
+              attachedPaths: currentAttachments.map((a) => a.relativePath),
+              signal: controller.signal,
+            },
+            {
+              onFirstToken: (ms) => {
+                ttftMs = ms;
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === assistantId
+                      ? { ...m, metrics: { ...(m.metrics || {}), ttftMs: ms } }
+                      : m
+                  )
+                );
+              },
+              onDelta: (delta) => {
+                accText += delta;
+                const snapshot = accText;
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === assistantId ? { ...m, text: snapshot } : m))
+                );
+              },
+              onSentence: (sentence) => {
+                voiceSession?.enqueue(sentence);
+              },
+              onMeta: (meta) => {
+                if (meta.warning) warningMsg = meta.warning;
+              },
+              onDone: (full, meta) => {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === assistantId
+                      ? {
+                          ...m,
+                          text: full,
+                          streaming: false,
+                          warning: meta?.warning || warningMsg,
+                          metrics: {
+                            ttftMs: meta?.ttftMs ?? ttftMs,
+                            totalMs: meta?.totalMs,
+                            model: meta?.model || settings.selectedAiModel,
+                          },
+                        }
+                      : m
+                  )
+                );
+              },
+            }
+          );
+          if (finalReply && voiceSession) {
+            void voiceSession.finish();
+          }
+        } catch (err: any) {
+          voiceSession?.cancel();
+          if (err?.name === 'AbortError') return;
+          setMessages((prev) => prev.filter((m) => m.id !== assistantId || m.text.length > 0));
+          setFriendlyError({
+            message: err?.message || 'Não foi possível receber resposta em streaming.',
+            needsSettings: settings.selectedAiProvider !== 'local',
+          });
+        } finally {
+          if (streamAbortRef.current === controller) {
+            streamAbortRef.current = null;
+          }
+          setStreamingMsgId((cur) => (cur === assistantId ? null : cur));
+          setInFlightCount((c) => Math.max(0, c - 1));
+        }
+      })();
+      return;
+    }
+
+    // Non-blocking background execution for tools/actions: composer remains free for new chat messages
     void (async () => {
       try {
         const result = await onRunUnifiedRequest({
@@ -488,7 +810,10 @@ export function ChatView({
               language: settings.language,
             },
             {
+              onStart: () => setIsSpeaking(true),
+              onEnd: () => setIsSpeaking(false),
               onError: (msg) => {
+                setIsSpeaking(false);
                 setFriendlyError({
                   message: `Resposta exibida, mas não foi possível reproduzir em voz: ${msg}`,
                   needsSettings: true,
@@ -610,6 +935,7 @@ export function ChatView({
   };
 
   const handleClear = () => {
+    handleCancelStreaming();
     setMessages([]);
     setFriendlyError(null);
     setPendingAttachments([]);
@@ -617,6 +943,11 @@ export function ChatView({
       window.localStorage.removeItem(CHAT_STORAGE_KEY);
     } catch {
       // Ignore
+    }
+    if (accountId) {
+      void fetch(`/api/devices/messages?accountId=${encodeURIComponent(accountId)}`, {
+        method: 'DELETE',
+      }).catch(() => {});
     }
   };
 
@@ -681,16 +1012,34 @@ export function ChatView({
           </button>
         </div>
 
-        {messages.length > 0 && (
-          <button
-            type="button"
-            onClick={handleClear}
-            className="text-xs text-zinc-500 hover:text-red-400 inline-flex items-center gap-1.5 transition-colors"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Limpar conversa</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {capturingScreen && (
+            <span className="px-2.5 py-1 rounded-full bg-emerald-950/70 border border-emerald-500/60 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1.5 animate-pulse">
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              Capturando tela
+            </span>
+          )}
+          {isSpeaking && (
+            <button
+              type="button"
+              onClick={handleStopSpeaking}
+              className="px-2.5 py-1 rounded-lg border border-red-700/70 bg-red-950/50 hover:bg-red-900/60 text-red-200 text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors"
+            >
+              <VolumeX className="w-3.5 h-3.5" />
+              <span>Parar voz</span>
+            </button>
+          )}
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClear}
+              className="text-xs text-zinc-500 hover:text-red-400 inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Limpar conversa</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {settings.selectedAiProvider === 'local' ? (
@@ -929,7 +1278,14 @@ export function ChatView({
                 >
                   {msg.role === 'assistant' ? (
                     <>
-                      <FormattedMessage text={msg.text} />
+                      {msg.streaming && !msg.text ? (
+                        <div className="inline-flex items-center gap-2 text-xs text-zinc-400 py-0.5">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-red-400" />
+                          <span>Pensando...</span>
+                        </div>
+                      ) : (
+                        <FormattedMessage text={msg.text} />
+                      )}
 
                       {/* Execution Steps Summary */}
                       {msg.steps && msg.steps.length > 0 && (
@@ -1123,19 +1479,57 @@ export function ChatView({
                         </div>
                       )}
 
-                      {/* Cost / Token badge + budget warning */}
-                      {(msg.usage || msg.warning) && (
-                        <div className="pt-1 border-t border-zinc-800/70 flex flex-wrap items-center gap-2 text-[10px] text-zinc-500">
-                          {msg.usage && (
-                            <span className="inline-flex items-center gap-1 font-mono">
-                              <Coins className="w-3 h-3 text-amber-400/80" />
-                              {msg.usage.modelUsed} · {msg.usage.totalTokens.toLocaleString('pt-BR')} tok ·{' '}
-                              ${msg.usage.estimatedCostUsd < 0.001 ? msg.usage.estimatedCostUsd.toFixed(5) : msg.usage.estimatedCostUsd.toFixed(4)}
-                              {msg.usage.fallbackFrom ? ` (fallback de ${msg.usage.fallbackFrom})` : ''}
-                            </span>
-                          )}
-                          {msg.warning && (
-                            <span className="text-amber-300">{msg.warning}</span>
+                      {/* Cost / Token / TTFT latency badge + listen/stop voice control */}
+                      {(msg.usage || msg.metrics || msg.warning || (!msg.streaming && msg.text)) && (
+                        <div className="pt-1 border-t border-zinc-800/70 flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-500">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {msg.usage && (
+                              <span className="inline-flex items-center gap-1 font-mono">
+                                <Coins className="w-3 h-3 text-amber-400/80" />
+                                {msg.usage.modelUsed} · {msg.usage.totalTokens.toLocaleString('pt-BR')} tok ·{' '}
+                                ${msg.usage.estimatedCostUsd < 0.001 ? msg.usage.estimatedCostUsd.toFixed(5) : msg.usage.estimatedCostUsd.toFixed(4)}
+                                {msg.usage.fallbackFrom ? ` (fallback de ${msg.usage.fallbackFrom})` : ''}
+                              </span>
+                            )}
+                            {msg.metrics && (
+                              <span className="inline-flex items-center gap-1 font-mono text-zinc-400">
+                                {msg.metrics.model ? `${msg.metrics.model} · ` : ''}
+                                {typeof msg.metrics.ttftMs === 'number' ? `1º token: ${msg.metrics.ttftMs} ms` : ''}
+                                {typeof msg.metrics.totalMs === 'number' ? ` · total: ${msg.metrics.totalMs} ms` : ''}
+                              </span>
+                            )}
+                            {msg.warning && (
+                              <span className="text-amber-300">{msg.warning}</span>
+                            )}
+                          </div>
+                          {!msg.streaming && msg.text && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isSpeaking) {
+                                  handleStopSpeaking();
+                                  return;
+                                }
+                                void universalVoice.speakWithProvider(
+                                  {
+                                    provider: settings.selectedVoiceProvider,
+                                    voiceId: settings.selectedVoiceId,
+                                    text: msg.text.replace(/```[\s\S]*?```/g, ' ').slice(0, 900),
+                                    language: settings.language,
+                                  },
+                                  {
+                                    onStart: () => setIsSpeaking(true),
+                                    onEnd: () => setIsSpeaking(false),
+                                    onError: () => setIsSpeaking(false),
+                                  }
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 text-zinc-400 hover:text-white transition-colors"
+                              title={isSpeaking ? 'Parar leitura em voz' : 'Ouvir resposta'}
+                            >
+                              {isSpeaking ? <VolumeX className="w-3 h-3 text-red-400" /> : <Volume2 className="w-3 h-3" />}
+                              <span>{isSpeaking ? 'Parar' : 'Ouvir'}</span>
+                            </button>
                           )}
                         </div>
                       )}
@@ -1292,6 +1686,28 @@ export function ChatView({
             )}
           </button>
 
+          {/* Conditional Vision Eye button: ONLY rendered when real model metadata confirms vision support */}
+          {modelCaps?.supportsVision && (
+            <button
+              type="button"
+              disabled={capturingScreen}
+              onClick={() => void handleCaptureScreenWithEye()}
+              className={`p-2.5 rounded-xl transition-colors shrink-0 disabled:opacity-60 ${
+                capturingScreen
+                  ? 'bg-emerald-600 text-white animate-pulse'
+                  : 'text-emerald-400 hover:text-emerald-200 hover:bg-emerald-950/60 border border-emerald-700/40'
+              }`}
+              aria-label="Olhar minha tela (modelo com visão)"
+              title={`Capturar e analisar tela com ${modelCaps.displayName} (${modelCaps.visionEvidence})`}
+            >
+              {capturingScreen ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                <Eye className="w-5 h-5" />
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             disabled={transcribing}
@@ -1341,20 +1757,32 @@ export function ChatView({
                 ? 'Gravando... clique no microfone para parar e transcrever.'
                 : transcribing
                   ? 'Transcrevendo sua fala...'
-                  : 'Converse ou peça uma tarefa (arquivos, ZIP, YouTube, código, apps)...'
+                  : 'Converse ou peça uma tarefa (arquivos, ZIP, YouTube, Spotify, Roblox, apps)...'
             }
             className="flex-1 bg-transparent resize-none text-sm text-white placeholder:text-zinc-500 py-2.5 px-1 focus:outline-none max-h-36"
           />
 
-          <button
-            type="submit"
-            disabled={!input.trim() && pendingAttachments.length === 0}
-            className="p-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white transition-colors shrink-0"
-            aria-label="Enviar"
-            title="Enviar (mesmo durante tarefas em segundo plano)"
-          >
-            <Send className="w-5 h-5" />
-          </button>
+          {streamingMsgId ? (
+            <button
+              type="button"
+              onClick={handleCancelStreaming}
+              className="p-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-red-300 border border-red-700/60 transition-colors shrink-0"
+              aria-label="Cancelar resposta"
+              title="Cancelar resposta em andamento"
+            >
+              <Square className="w-5 h-5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!input.trim() && pendingAttachments.length === 0}
+              className="p-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white transition-colors shrink-0"
+              aria-label="Enviar"
+              title="Enviar (mesmo durante tarefas em segundo plano)"
+            >
+              <Send className="w-5 h-5" />
+            </button>
+          )}
         </div>
       </form>
 

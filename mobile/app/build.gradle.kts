@@ -17,8 +17,8 @@ android {
         applicationId = "com.tropaai.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()) ?: 520
-        versionName = System.getenv("ANDROID_VERSION_NAME") ?: "5.2.0"
+        versionCode = (System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()) ?: 530
+        versionName = System.getenv("ANDROID_VERSION_NAME") ?: "5.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }

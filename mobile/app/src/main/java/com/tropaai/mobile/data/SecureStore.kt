@@ -71,6 +71,16 @@ class SecureStore(context: Context) {
         get() = prefs.getString("account_email", null)
         set(value) = prefs.edit().putString("account_email", value).apply()
 
+    // Opt-in foreground wake word ("Tropa") — NEVER enabled silently without user consent
+    var wakeWordEnabled: Boolean
+        get() = prefs.getBoolean("wake_word_enabled", false)
+        set(value) = prefs.edit().putBoolean("wake_word_enabled", value).apply()
+
+    // Simultaneous sentence-by-sentence streaming voice reply on Android
+    var autoSpeakEnabled: Boolean
+        get() = prefs.getBoolean("auto_speak_enabled", true)
+        set(value) = prefs.edit().putBoolean("auto_speak_enabled", value).apply()
+
     fun clearPairing() {
         prefs.edit()
             .remove("device_id")

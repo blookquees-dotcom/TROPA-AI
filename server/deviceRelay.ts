@@ -39,6 +39,16 @@ export interface DeviceLocationFix {
   updatedAt: string;
 }
 
+export interface ActiveModelMeta {
+  provider: string;
+  model: string;
+  displayName?: string;
+  supportsVision: boolean;
+  visionEvidence?: string;
+  capabilities?: string[];
+  updatedAt?: string;
+}
+
 export interface DeviceTelemetryPatch {
   name?: string;
   osLabel?: string;
@@ -51,6 +61,7 @@ export interface DeviceTelemetryPatch {
   pcState?: PcAgentState;
   role?: 'desktop_host' | 'mobile_controller';
   platform?: DevicePlatform;
+  activeModel?: ActiveModelMeta | null;
 }
 
 export interface PairedDeviceRecord {
@@ -65,6 +76,7 @@ export interface PairedDeviceRecord {
   executionState: 'idle' | 'running' | 'awaiting_confirmation';
   pcState?: PcAgentState;
   allowRemoteScreen: boolean;
+  activeModel?: ActiveModelMeta | null;
   // Real optional telemetry (never fabricated)
   manufacturer?: string;
   model?: string;
@@ -207,7 +219,9 @@ export interface RelayEventPayload {
     | 'device_revoked'
     | 'task_queued'
     | 'task_updated'
+    | 'task_stream'
     | 'message_created'
+    | 'messages_cleared'
     | 'location_requested'
     | 'location_updated'
     | 'alarm_updated';
@@ -993,6 +1007,35 @@ export function getSharedMessages(accountIdRaw: string, limit = 80): SharedMessa
   return store.messages.filter((m) => m.accountId === accountId).slice(-safeLimit);
 }
 
+export function clearSharedMessages(accountIdRaw: string): number {
+  const accountId = sanitizeAccountId(accountIdRaw);
+  const store = loadStore();
+  const before = store.messages.length;
+  store.messages = store.messages.filter((m) => m.accountId !== accountId);
+  const removed = before - store.messages.length;
+  saveStore(store);
+  emitRelayEvent(accountId, 'messages_cleared', { removed });
+  return removed;
+}
+
+export function emitTaskStreamChunk(params: {
+  accountId: string;
+  taskId: string;
+  delta?: string;
+  fullText?: string;
+  ttftMs?: number;
+  done?: boolean;
+}): void {
+  const accountId = sanitizeAccountId(params.accountId);
+  emitRelayEvent(accountId, 'task_stream', {
+    taskId: params.taskId,
+    ...(typeof params.delta === 'string' ? { delta: params.delta } : {}),
+    ...(typeof params.fullText === 'string' ? { fullText: params.fullText.slice(0, 8000) } : {}),
+    ...(typeof params.ttftMs === 'number' ? { ttftMs: Math.round(params.ttftMs) } : {}),
+    done: Boolean(params.done),
+  });
+}
+
 export function enqueueRemoteTask(params: {
   accountId: string;
   sourceDeviceId: string;
@@ -1269,7 +1312,7 @@ export function heartbeatDevice(
   }
   if (!dev) return null;
 
-  const prevState = `${dev.status}|${dev.pcState}|${dev.connectionType}|${dev.batteryPct}|${dev.isCharging}|${dev.manufacturer}|${dev.model}`;
+  const prevState = `${dev.status}|${dev.pcState}|${dev.connectionType}|${dev.batteryPct}|${dev.isCharging}|${dev.manufacturer}|${dev.model}|${dev.activeModel?.provider}:${dev.activeModel?.model}:${dev.activeModel?.supportsVision}`;
   dev.lastSeenAt = new Date().toISOString();
   dev.status = 'online';
   if (normalized.executionState) dev.executionState = normalized.executionState;
@@ -1289,15 +1332,36 @@ export function heartbeatDevice(
   if (typeof normalized.isCharging === 'boolean' || normalized.isCharging === null) {
     dev.isCharging = normalized.isCharging;
   }
+  if (normalized.activeModel !== undefined) {
+    if (normalized.activeModel === null) {
+      dev.activeModel = null;
+    } else if (
+      typeof normalized.activeModel.provider === 'string' &&
+      typeof normalized.activeModel.model === 'string'
+    ) {
+      dev.activeModel = {
+        provider: normalized.activeModel.provider.slice(0, 48),
+        model: normalized.activeModel.model.slice(0, 128),
+        displayName: cleanOptionalText(normalized.activeModel.displayName, 96),
+        supportsVision: Boolean(normalized.activeModel.supportsVision),
+        visionEvidence: cleanOptionalText(normalized.activeModel.visionEvidence, 200),
+        capabilities: Array.isArray(normalized.activeModel.capabilities)
+          ? normalized.activeModel.capabilities.filter((c): c is string => typeof c === 'string').slice(0, 12)
+          : undefined,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+  }
 
   saveStore(store);
 
-  const nextState = `${dev.status}|${dev.pcState}|${dev.connectionType}|${dev.batteryPct}|${dev.isCharging}|${dev.manufacturer}|${dev.model}`;
+  const nextState = `${dev.status}|${dev.pcState}|${dev.connectionType}|${dev.batteryPct}|${dev.isCharging}|${dev.manufacturer}|${dev.model}|${dev.activeModel?.provider}:${dev.activeModel?.model}:${dev.activeModel?.supportsVision}`;
   if (prevState !== nextState) {
     emitRelayEvent(accountId, 'device_updated', {
       deviceId: dev.id,
       status: dev.status,
       pcState: dev.pcState,
+      activeModel: dev.activeModel || null,
     });
   }
   return dev;

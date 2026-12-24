@@ -6,13 +6,25 @@ export interface StreamChatParams {
   aiModel: string;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   language: 'pt-BR' | 'en-US';
+  attachedPaths?: string[];
   signal?: AbortSignal;
+}
+
+export interface StreamChatMeta {
+  ttftMs?: number;
+  totalMs?: number;
+  model?: string;
+  provider?: string;
+  supportsVision?: boolean;
+  warning?: string;
 }
 
 export interface StreamChatCallbacks {
   onDelta?: (delta: string) => void;
   onSentence?: (sentence: string) => void;
-  onDone?: (fullReply: string) => void;
+  onFirstToken?: (ttftMs: number) => void;
+  onMeta?: (meta: StreamChatMeta) => void;
+  onDone?: (fullReply: string, meta?: StreamChatMeta) => void;
 }
 
 /**
@@ -74,6 +86,9 @@ export async function streamAgentChat(
       aiModel: params.aiModel,
       history: params.history,
       language: params.language,
+      ...(params.attachedPaths && params.attachedPaths.length > 0
+        ? { attachedPaths: params.attachedPaths }
+        : {}),
     }),
     signal: params.signal,
   });
@@ -94,6 +109,9 @@ export async function streamAgentChat(
   let sseBuffer = '';
   let sentenceBuffer = '';
   let fullReply = '';
+  let doneMeta: StreamChatMeta | undefined;
+  let sawFirstToken = false;
+  const localStart = performance.now();
 
   while (true) {
     const { done, value } = await reader.read();
@@ -119,7 +137,21 @@ export async function streamAgentChat(
         throw new Error(evt.error || 'Erro ao receber resposta.');
       }
 
+      if (evt.type === 'warning' && typeof evt.text === 'string') {
+        callbacks.onMeta?.({ warning: evt.text });
+      }
+
+      if (evt.type === 'first_token' && !sawFirstToken) {
+        sawFirstToken = true;
+        const ttft = typeof evt.ttftMs === 'number' ? evt.ttftMs : Math.round(performance.now() - localStart);
+        callbacks.onFirstToken?.(ttft);
+      }
+
       if (evt.type === 'delta' && typeof evt.text === 'string') {
+        if (!sawFirstToken && evt.text.trim()) {
+          sawFirstToken = true;
+          callbacks.onFirstToken?.(Math.round(performance.now() - localStart));
+        }
         fullReply += evt.text;
         sentenceBuffer += evt.text;
         callbacks.onDelta?.(evt.text);
@@ -132,10 +164,26 @@ export async function streamAgentChat(
       }
 
       if (evt.type === 'done') {
-        if (typeof evt.reply === 'string' && !fullReply) {
-          fullReply = evt.reply;
-          sentenceBuffer += evt.reply;
+        const doneText =
+          typeof evt.reply === 'string'
+            ? evt.reply
+            : typeof evt.fullText === 'string'
+              ? evt.fullText
+              : '';
+        if (doneText && !fullReply) {
+          fullReply = doneText;
+          sentenceBuffer += doneText;
         }
+        doneMeta = {
+          ttftMs: typeof evt.ttftMs === 'number' ? evt.ttftMs : undefined,
+          totalMs:
+            typeof evt.totalMs === 'number' ? evt.totalMs : Math.round(performance.now() - localStart),
+          model: typeof evt.modelUsed === 'string' ? evt.modelUsed : typeof evt.model === 'string' ? evt.model : undefined,
+          provider: typeof evt.provider === 'string' ? evt.provider : undefined,
+          supportsVision: typeof evt.supportsVision === 'boolean' ? evt.supportsVision : undefined,
+          warning: typeof evt.warning === 'string' ? evt.warning : undefined,
+        };
+        callbacks.onMeta?.(doneMeta);
       }
     }
   }
@@ -149,6 +197,6 @@ export async function streamAgentChat(
   if (!finalReply) {
     throw new Error('A IA não retornou resposta. Verifique sua conexão ou troque o modelo em Configurações.');
   }
-  callbacks.onDone?.(finalReply);
+  callbacks.onDone?.(finalReply, doneMeta);
   return finalReply;
 }
