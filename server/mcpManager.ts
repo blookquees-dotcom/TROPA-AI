@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { getMcpFilePathDefault } from './appPaths.ts';
 
 export interface McpToolRecord {
   name: string;
@@ -93,7 +94,6 @@ export interface McpConnectionSummary {
   updatedAt: string;
 }
 
-const DEFAULT_MCP_FILE = path.join(os.tmpdir(), 'tropa-ai-mcp-connections.json');
 const BLOCKED_META_HOSTS = new Set(['169.254.169.254', 'metadata.google.internal']);
 const MAX_ERROR_HISTORY = 12;
 
@@ -111,7 +111,7 @@ const ALLOWED_WINDOWS_ENV_VARS = new Set([
 ]);
 
 function getMcpFilePath(): string {
-  return process.env.TROPA_MCP_FILE || DEFAULT_MCP_FILE;
+  return getMcpFilePathDefault();
 }
 
 function resolveMcpKey(): Buffer {

@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
+import { getUsageFilePathDefault } from './appPaths.ts';
 
 export interface TokenUsageInput {
   conversationId?: string;
@@ -37,7 +37,6 @@ interface PersistedUsagePayload {
   records: UsageRecord[];
 }
 
-const DEFAULT_USAGE_FILE = path.join(os.tmpdir(), 'tropa-ai-usage.json');
 const MAX_RECORDS = 1500;
 
 export const DEFAULT_BUDGET_SETTINGS: BudgetSettings = {
@@ -49,7 +48,7 @@ export const DEFAULT_BUDGET_SETTINGS: BudgetSettings = {
 };
 
 function getUsageFilePath(): string {
-  return process.env.TROPA_USAGE_FILE || DEFAULT_USAGE_FILE;
+  return getUsageFilePathDefault();
 }
 
 function loadPayload(): PersistedUsagePayload {

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getRelayDataDir, getRelayStoreFile } from './appPaths.ts';
 
 // Server-only signing key (never hardcoded; fallback generated in memory for local dev)
 const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32);
@@ -12,8 +13,9 @@ function getSigningKey(): Buffer {
   return EPHEMERAL_SIGNING_KEY;
 }
 
-const DATA_DIR = path.join(process.cwd(), '.tropa-data', 'relay');
-const STORE_FILE = path.join(DATA_DIR, 'relay-store.json');
+function getStoreFile(): string {
+  return getRelayStoreFile();
+}
 
 const PAIRING_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -135,9 +137,10 @@ const emptyStore = (): RelayStore => ({
 
 function loadStore(): RelayStore {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    if (!fs.existsSync(STORE_FILE)) return emptyStore();
-    const parsed = JSON.parse(fs.readFileSync(STORE_FILE, 'utf-8'));
+    const storeFile = getStoreFile();
+    fs.mkdirSync(path.dirname(storeFile), { recursive: true });
+    if (!fs.existsSync(storeFile)) return emptyStore();
+    const parsed = JSON.parse(fs.readFileSync(storeFile, 'utf-8'));
     return {
       devices: Array.isArray(parsed?.devices) ? parsed.devices : [],
       pairings: Array.isArray(parsed?.pairings) ? parsed.pairings : [],
@@ -152,10 +155,12 @@ function loadStore(): RelayStore {
 }
 
 function saveStore(store: RelayStore): void {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = `${STORE_FILE}.tmp`;
+  const dir = getRelayDataDir();
+  const storeFile = path.join(dir, 'relay-store.json');
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${storeFile}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf-8');
-  fs.renameSync(tmp, STORE_FILE);
+  fs.renameSync(tmp, storeFile);
 }
 
 function hashSecret(raw: string): string {

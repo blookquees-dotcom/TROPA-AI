@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { getVaultFilePath } from './appPaths.ts';
 
 export type ProviderId =
   | 'elevenlabs'
@@ -67,7 +68,7 @@ interface PersistedVaultPayload {
   customProviders?: CustomProviderRecord[];
 }
 
-const VAULT_FILE = process.env.TROPA_VAULT_FILE || '';
+const VAULT_FILE = getVaultFilePath();
 const BLOCKED_META_HOSTS = new Set(['169.254.169.254', 'metadata.google.internal']);
 
 function resolveVaultKey(): Buffer {

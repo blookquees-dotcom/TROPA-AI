@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { getModelsRootDirPath } from './appPaths.ts';
 import { execFile } from 'node:child_process';
 import type {
   LocalHardwareInfo,
@@ -270,10 +271,7 @@ const TEST_RED_PNG_BASE64 =
 
 // ---- Managed Storage Layout ----
 export function getModelsRootDir(): string {
-  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
-    return path.join(process.env.LOCALAPPDATA, 'TROPA AI', 'Models');
-  }
-  return path.join(process.cwd(), '.tropa-data', 'Models');
+  return getModelsRootDirPath();
 }
 
 function getStagingDir(): string {

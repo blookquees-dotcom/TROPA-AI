@@ -1,7 +1,7 @@
 import path from 'path';
 import fs from 'fs';
-import os from 'os';
 import JSZip from 'jszip';
+import { getWorkspaceDataDir } from './appPaths.ts';
 
 export interface WorkspaceFileInfo {
   name: string;
@@ -39,10 +39,7 @@ const DOC_EXTENSIONS = new Set(['.txt', '.csv', '.tsv', '.log', '.rtf', '.doc', 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.bmp']);
 
 export function getWorkspaceRoot(): string {
-  const configured = process.env.TROPA_WORKSPACE_DIR?.trim();
-  const root = configured
-    ? path.resolve(configured)
-    : path.resolve(os.tmpdir(), 'tropa-ai-workspace');
+  const root = getWorkspaceDataDir();
   fs.mkdirSync(root, { recursive: true });
   fs.mkdirSync(path.join(root, 'uploads'), { recursive: true });
   fs.mkdirSync(path.join(root, 'projects'), { recursive: true });

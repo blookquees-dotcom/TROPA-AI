@@ -14,6 +14,7 @@ const {
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { spawn, execFile } = require('child_process');
 const {
   getDesktopOAuthStatus,
@@ -30,10 +31,126 @@ let backendProcess = null;
 let activeCommandProcess = null;
 let isQuitting = false;
 
-const PREFS_FILE = () => path.join(app.getPath('userData'), 'desktop-prefs.json');
-const PERMISSIONS_FILE = () => path.join(app.getPath('userData'), 'permissions.json');
-const AUTH_FOLDERS_FILE = () => path.join(app.getPath('userData'), 'authorized-folders.json');
-const WORKSPACE_DIR = () => path.join(app.getPath('userData'), 'workspace');
+function resolveTropaDataDir() {
+  const configured = (process.env.TROPA_DATA_DIR || '').trim();
+  if (configured) return path.resolve(configured);
+  if (process.platform === 'win32') {
+    const localAppData = (process.env.LOCALAPPDATA || '').trim()
+      || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(localAppData, 'TROPA AI', 'data');
+  }
+  return path.join(app.getPath('userData'), 'data');
+}
+
+function ensureDirSafe(dirPath) {
+  try {
+    fs.mkdirSync(dirPath, { recursive: true });
+  } catch {
+    // Ignore if unavailable; callers handle write failures safely
+  }
+  return dirPath;
+}
+
+function migrateLegacyDesktopFile(legacyPath, targetPath) {
+  try {
+    if (!legacyPath || !targetPath) return false;
+    const resolvedLegacy = path.resolve(legacyPath);
+    const resolvedTarget = path.resolve(targetPath);
+    if (resolvedLegacy === resolvedTarget) return false;
+    if (fs.existsSync(resolvedTarget)) return false;
+    if (!fs.existsSync(resolvedLegacy)) return false;
+    const stat = fs.statSync(resolvedLegacy);
+    if (!stat.isFile()) return false;
+    fs.mkdirSync(path.dirname(resolvedTarget), { recursive: true });
+    fs.copyFileSync(resolvedLegacy, resolvedTarget, fs.constants.COPYFILE_EXCL);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function migrateLegacyDesktopDir(legacyDir, targetDir) {
+  try {
+    if (!legacyDir || !targetDir) return 0;
+    const resolvedLegacy = path.resolve(legacyDir);
+    const resolvedTarget = path.resolve(targetDir);
+    if (resolvedLegacy === resolvedTarget) return 0;
+    if (!fs.existsSync(resolvedLegacy)) return 0;
+    const stat = fs.statSync(resolvedLegacy);
+    if (!stat.isDirectory()) return 0;
+    let migrated = 0;
+    const entries = fs.readdirSync(resolvedLegacy, { withFileTypes: true });
+    for (const entry of entries) {
+      const src = path.join(resolvedLegacy, entry.name);
+      const dst = path.join(resolvedTarget, entry.name);
+      if (entry.isDirectory()) {
+        migrated += migrateLegacyDesktopDir(src, dst);
+      } else if (entry.isFile()) {
+        if (migrateLegacyDesktopFile(src, dst)) migrated += 1;
+      }
+    }
+    return migrated;
+  } catch {
+    return 0;
+  }
+}
+
+const DATA_DIR = () => ensureDirSafe(resolveTropaDataDir());
+const RELAY_DIR = () => ensureDirSafe(path.join(DATA_DIR(), 'relay'));
+const PREFS_FILE = () => path.join(DATA_DIR(), 'desktop-prefs.json');
+const PERMISSIONS_FILE = () => path.join(DATA_DIR(), 'permissions.json');
+const AUTH_FOLDERS_FILE = () => path.join(DATA_DIR(), 'authorized-folders.json');
+const WORKSPACE_DIR = () => ensureDirSafe(path.join(DATA_DIR(), 'workspace'));
+
+function getLocalModelsDirPath() {
+  const configured = (process.env.TROPA_MODELS_DIR || '').trim();
+  if (configured) return path.resolve(configured);
+  const preferred = path.join(DATA_DIR(), 'models');
+  // Preserve multi-GB legacy %LOCALAPPDATA%\TROPA AI\Models without copying if already populated
+  if (process.platform === 'win32' && (process.env.LOCALAPPDATA || '').trim()) {
+    const legacyModelsDir = path.join(process.env.LOCALAPPDATA.trim(), 'TROPA AI', 'Models');
+    try {
+      if (
+        !fs.existsSync(path.join(preferred, 'library.json')) &&
+        fs.existsSync(path.join(legacyModelsDir, 'library.json'))
+      ) {
+        return legacyModelsDir;
+      }
+    } catch {
+      // Ignore probe error and fall back to preferred path
+    }
+  }
+  return preferred;
+}
+
+function migrateAllLegacyDesktopData(installServerDir) {
+  const dataDir = DATA_DIR();
+  const relayDir = RELAY_DIR();
+  const legacyUserData = app.getPath('userData');
+  const legacyFiles = [
+    'desktop-prefs.json',
+    'permissions.json',
+    'authorized-folders.json',
+    'provider-vault.enc',
+    'private-call-history.enc',
+    'mcp-connections.json',
+    'api-usage.json',
+    'windows-cursor-backup.json',
+    'google-oauth-desktop.enc',
+    '.oauth-key',
+  ];
+  for (const name of legacyFiles) {
+    migrateLegacyDesktopFile(path.join(legacyUserData, name), path.join(dataDir, name));
+  }
+  migrateLegacyDesktopDir(path.join(legacyUserData, 'workspace'), path.join(dataDir, 'workspace'));
+  migrateLegacyDesktopDir(path.join(legacyUserData, 'tropa-cursors'), path.join(dataDir, 'tropa-cursors'));
+  if (installServerDir) {
+    migrateLegacyDesktopFile(
+      path.join(installServerDir, '.tropa-data', 'relay', 'relay-store.json'),
+      path.join(relayDir, 'relay-store.json')
+    );
+  }
+}
 
 function readAuthorizedFolders() {
   try {
@@ -50,7 +167,9 @@ function readAuthorizedFolders() {
 
 function writeAuthorizedFolders(list) {
   try {
-    fs.writeFileSync(AUTH_FOLDERS_FILE(), JSON.stringify(list, null, 2), 'utf-8');
+    const file = AUTH_FOLDERS_FILE();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(list, null, 2), 'utf-8');
     return true;
   } catch {
     return false;
@@ -274,7 +393,9 @@ function readPermissions() {
 function writePermissions(data) {
   try {
     if (data && typeof data === 'object') {
-      fs.writeFileSync(PERMISSIONS_FILE(), JSON.stringify(data, null, 2), 'utf-8');
+      const file = PERMISSIONS_FILE();
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf-8');
       return true;
     }
   } catch {
@@ -304,7 +425,9 @@ function readPrefs() {
 
 function writePrefs(next) {
   try {
-    fs.writeFileSync(PREFS_FILE(), JSON.stringify(next, null, 2), 'utf-8');
+    const file = PREFS_FILE();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(next, null, 2), 'utf-8');
   } catch {
     // Ignore write failure
   }
@@ -354,24 +477,35 @@ function startLocalBackend() {
   const distServer = resolveServerEntry();
   if (!fs.existsSync(distServer)) return;
 
-  const vaultFile = path.join(app.getPath('userData'), 'provider-vault.enc');
-  const privateHistoryFile = path.join(app.getPath('userData'), 'private-call-history.enc');
-  const mcpFile = path.join(app.getPath('userData'), 'mcp-connections.json');
-  const usageFile = path.join(app.getPath('userData'), 'api-usage.json');
+  const installServerDir = path.dirname(distServer);
+  const dataDir = DATA_DIR();
+  const relayDir = RELAY_DIR();
+  const modelsDir = ensureDirSafe(getLocalModelsDirPath());
   const workspaceDir = WORKSPACE_DIR();
-  fs.mkdirSync(workspaceDir, { recursive: true });
+  migrateAllLegacyDesktopData(installServerDir);
+
+  const vaultFile = path.join(dataDir, 'provider-vault.enc');
+  const privateHistoryFile = path.join(dataDir, 'private-call-history.enc');
+  const mcpFile = path.join(dataDir, 'mcp-connections.json');
+  const usageFile = path.join(dataDir, 'api-usage.json');
+
   backendProcess = spawn(process.execPath, [distServer], {
-    cwd: path.dirname(distServer),
+    // Never run the backend with cwd inside Program Files / install resources
+    cwd: dataDir,
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
       NODE_ENV: 'production',
       PORT: '3000',
+      TROPA_DATA_DIR: dataDir,
+      TROPA_RELAY_DIR: relayDir,
+      TROPA_MODELS_DIR: modelsDir,
+      TROPA_WORKSPACE_DIR: workspaceDir,
       TROPA_VAULT_FILE: vaultFile,
       TROPA_PRIVATE_HISTORY_FILE: privateHistoryFile,
       TROPA_MCP_FILE: mcpFile,
       TROPA_USAGE_FILE: usageFile,
-      TROPA_WORKSPACE_DIR: workspaceDir,
+      TROPA_LEGACY_INSTALL_DIR: installServerDir,
     },
     stdio: 'ignore',
     windowsHide: true,
@@ -585,6 +719,7 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    migrateAllLegacyDesktopData(path.dirname(resolveServerEntry()));
     const prefs = readPrefs();
     const launchedMinimized = process.argv.includes('--minimized') || prefs.startMinimized;
 
@@ -642,7 +777,7 @@ if (!gotLock) {
       app.isPackaged ? process.resourcesPath : path.join(__dirname, '..', 'build');
 
     ipcMain.handle('tropa:google-oauth-status', () => {
-      return getDesktopOAuthStatus(app.getPath('userData'), safeStorage, getOAuthResourcesDir());
+      return getDesktopOAuthStatus(DATA_DIR(), safeStorage, getOAuthResourcesDir());
     });
 
     ipcMain.handle('tropa:google-oauth-import-json', async () => {
@@ -657,7 +792,7 @@ if (!gotLock) {
       try {
         const selectedFile = result.filePaths[0];
         const raw = fs.readFileSync(selectedFile, 'utf-8');
-        const status = saveDesktopOAuthConfig(app.getPath('userData'), safeStorage, raw);
+        const status = saveDesktopOAuthConfig(DATA_DIR(), safeStorage, raw);
         return { canceled: false, ok: true, status };
       } catch (err) {
         return {
@@ -670,7 +805,7 @@ if (!gotLock) {
     });
 
     ipcMain.handle('tropa:google-oauth-clear-config', () => {
-      return clearDesktopOAuthConfig(app.getPath('userData'), getOAuthResourcesDir());
+      return clearDesktopOAuthConfig(DATA_DIR(), getOAuthResourcesDir());
     });
 
     ipcMain.handle('tropa:google-oauth-signin', async (_event, extraScopes) => {
@@ -682,7 +817,7 @@ if (!gotLock) {
       };
       try {
         const tokens = await startDesktopGoogleOAuth({
-          userDataDir: app.getPath('userData'),
+          userDataDir: DATA_DIR(),
           safeStorage,
           resourcesDir: getOAuthResourcesDir(),
           openExternal: (url) => shell.openExternal(url),
@@ -1520,12 +1655,8 @@ if (!gotLock) {
       'UpArrow',
       'Hand',
     ];
-    const CURSOR_DIR = () => {
-      const dir = path.join(app.getPath('userData'), 'tropa-cursors');
-      fs.mkdirSync(dir, { recursive: true });
-      return dir;
-    };
-    const CURSOR_BACKUP_FILE = () => path.join(app.getPath('userData'), 'windows-cursor-backup.json');
+    const CURSOR_DIR = () => ensureDirSafe(path.join(DATA_DIR(), 'tropa-cursors'));
+    const CURSOR_BACKUP_FILE = () => path.join(DATA_DIR(), 'windows-cursor-backup.json');
 
     const buildWindowsCurFromPng = (pngBuffer, hotspotX = 0, hotspotY = 0, size = 32) => {
       const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -1755,6 +1886,7 @@ if (!gotLock) {
           }
         }
 
+        fs.mkdirSync(path.dirname(backupFile), { recursive: true });
         fs.writeFileSync(
           backupFile,
           JSON.stringify(
@@ -1957,12 +2089,7 @@ Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; pu
     });
 
     // ---- TROPA AI 5.1: Local Models Native Pickers & Storage Dir ----
-    const getLocalModelsDirPath = () => {
-      if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
-        return path.join(process.env.LOCALAPPDATA, 'TROPA AI', 'Models');
-      }
-      return path.join(app.getPath('userData'), 'Models');
-    };
+    // getLocalModelsDirPath() is defined at top-level to match server/appPaths.ts
 
     ipcMain.handle('tropa:get-local-models-dir', () => {
       const dir = getLocalModelsDirPath();

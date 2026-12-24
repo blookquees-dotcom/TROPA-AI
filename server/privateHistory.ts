@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
+import { getPrivateHistoryFilePath } from './appPaths.ts';
 
 export interface PrivateCallMessage {
   role: 'user' | 'assistant';
@@ -44,11 +44,10 @@ interface PersistedPrivateStore {
   entries: SealedEnvelope[];
 }
 
-const DEFAULT_STORE_PATH = path.join(os.tmpdir(), 'tropa-ai-private-calls.enc');
 const SESSION_TTL_MS = 15 * 60 * 1000;
 
 function getStorePath(): string {
-  return process.env.TROPA_PRIVATE_HISTORY_FILE || DEFAULT_STORE_PATH;
+  return getPrivateHistoryFilePath();
 }
 
 const unlockedSessions = new Map<
