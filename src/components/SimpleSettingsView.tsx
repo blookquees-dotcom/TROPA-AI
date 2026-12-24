@@ -274,12 +274,23 @@ declare global {
       }>;
       onCursorVisibility?: (callback: (visible: boolean) => void) => () => void;
       onOpenLiveCall: (cb: () => void) => () => void;
-      setPillVisible?: (visible: boolean) => Promise<{ ok: boolean; visible: boolean }>;
+      setPillVisible?: (
+        visible: boolean,
+        options?: { persist?: boolean }
+      ) => Promise<{ ok: boolean; visible: boolean; loaded?: boolean; error?: string }>;
+      getPillStatus?: () => Promise<{
+        exists: boolean;
+        visible: boolean;
+        loaded: boolean;
+        enabled: boolean;
+        bounds: { x: number; y: number; width: number; height: number } | null;
+      }>;
       movePillWindow?: (x: number, y: number) => Promise<boolean>;
       resizePillWindow?: (width: number, height: number) => Promise<boolean>;
       wakePill?: (reason: string) => Promise<boolean>;
       setPillIgnoreMouse?: (ignore: boolean) => Promise<boolean>;
       onPillWake?: (cb: (payload: { reason: string; at: number }) => void) => () => void;
+      onPillVisibilityChanged?: (cb: (visible: boolean) => void) => () => void;
       alarmsList?: () => Promise<any[]>;
       alarmsUpsert?: (alarm: any) => Promise<{ ok: boolean; alarm?: any }>;
       alarmsSync?: (alarms: any[]) => Promise<{ ok: boolean; count?: number }>;

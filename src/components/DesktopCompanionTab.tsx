@@ -51,6 +51,41 @@ export function DesktopCompanionTab({
   const micEnabled = companion.micEnabled !== false;
 
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
+  const [toggling, setToggling] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<string>('');
+  const [liveError, setLiveError] = useState<string>('');
+
+  useEffect(() => {
+    let cancelled = false;
+    const syncStatus = async () => {
+      if (!window.tropaDesktop?.getPillStatus) return;
+      try {
+        const st = await window.tropaDesktop.getPillStatus();
+        if (!cancelled && st) {
+          setLiveStatus(
+            st.visible
+              ? st.loaded
+                ? 'Visível na tela'
+                : 'Carregando painel...'
+              : 'Ocultado'
+          );
+          setLiveError('');
+        }
+      } catch {
+        // Ignore
+      }
+    };
+    void syncStatus();
+    const offVis = window.tropaDesktop?.onPillVisibilityChanged?.((vis) => {
+      if (!cancelled) {
+        setLiveStatus(vis ? 'Visível na tela' : 'Ocultado');
+      }
+    });
+    return () => {
+      cancelled = true;
+      offVis?.();
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -83,9 +118,27 @@ export function DesktopCompanionTab({
   };
 
   const handleTogglePanel = async (enabled: boolean) => {
+    if (toggling) return;
+    setToggling(true);
+    setLiveError('');
+    setLiveStatus(enabled ? 'Abrindo painel...' : 'Ocultando painel...');
     updateCompanion({ enabled });
-    if (window.tropaDesktop?.setPillVisible) {
-      await window.tropaDesktop.setPillVisible(enabled).catch(() => {});
+    try {
+      if (window.tropaDesktop?.setPillVisible) {
+        const res = await window.tropaDesktop.setPillVisible(enabled, { persist: true });
+        if (!res?.ok) {
+          setLiveError(res?.error || 'Não foi possível exibir o painel flutuante agora.');
+          setLiveStatus(res?.visible ? 'Visível na tela' : 'Ocultado');
+        } else {
+          setLiveStatus(res.visible ? 'Visível na tela' : 'Ocultado');
+        }
+      } else {
+        setLiveStatus(enabled ? 'Ativo no navegador' : 'Ocultado');
+      }
+    } catch (err: any) {
+      setLiveError(err?.message || 'Erro ao comunicar com o aplicativo Windows.');
+    } finally {
+      setToggling(false);
     }
     onAuditLog?.(
       enabled ? 'Painel flutuante ativado' : 'Painel flutuante ocultado',
@@ -164,16 +217,22 @@ export function DesktopCompanionTab({
               <p className="text-xs text-zinc-400">
                 Exibe o painel compacto por cima dos apps e permite mover livremente pela tela.
               </p>
+              {(liveStatus || liveError) && (
+                <p className={`text-[11px] mt-1 font-medium ${liveError ? 'text-rose-400' : 'text-emerald-400'}`}>
+                  {liveError || liveStatus}
+                </p>
+              )}
             </div>
           </div>
           <label className="relative inline-flex items-center cursor-pointer shrink-0">
             <input
               type="checkbox"
               checked={companion.enabled}
+              disabled={toggling}
               onChange={(e) => void handleTogglePanel(e.target.checked)}
               className="sr-only peer"
             />
-            <div className="w-11 h-6 bg-zinc-700 rounded-full peer peer-checked:bg-red-600 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:after:translate-x-5" />
+            <div className={`w-11 h-6 bg-zinc-700 rounded-full peer peer-checked:bg-red-600 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:after:translate-x-5 ${toggling ? 'opacity-60' : ''}`} />
           </label>
         </div>
 

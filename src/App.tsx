@@ -1238,6 +1238,46 @@ export default function App() {
     };
   }, [isPillWindow, pushAudit]);
 
+  // Keep renderer companion.enabled synced with Electron floating pill & ensure startup auto-open
+  useEffect(() => {
+    if (isPillWindow || !window.tropaDesktop?.isDesktopApp) return;
+    let cancelled = false;
+    const ensureStartupPill = async () => {
+      const enabledInSettings = settingsRef.current.companion?.enabled !== false;
+      if (!window.tropaDesktop?.getPillStatus || !window.tropaDesktop?.setPillVisible) return;
+      try {
+        const status = await window.tropaDesktop.getPillStatus();
+        if (cancelled || !status) return;
+        if (enabledInSettings && !status.visible && status.enabled) {
+          await window.tropaDesktop.setPillVisible(true, { persist: true });
+        }
+      } catch {
+        // Ignore IPC startup timing issues
+      }
+    };
+    const timer = window.setTimeout(() => void ensureStartupPill(), 900);
+    const offVis = window.tropaDesktop.onPillVisibilityChanged?.((visible) => {
+      if (cancelled) return;
+      setSettings((prev) => {
+        const currentEnabled = prev.companion?.enabled !== false;
+        if (currentEnabled === visible) return prev;
+        return {
+          ...prev,
+          companion: {
+            ...DEFAULT_COMPANION_SETTINGS,
+            ...(prev.companion || {}),
+            enabled: visible,
+          },
+        };
+      });
+    });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      offVis?.();
+    };
+  }, [isPillWindow]);
+
   const activeModelMode: 'local' | 'online' =
     settings.selectedAiProvider === 'local' ? 'local' : 'online';
   const activeModelName = settings.selectedAiModel || settings.selectedAiProvider;

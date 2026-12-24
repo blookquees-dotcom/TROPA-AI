@@ -237,15 +237,15 @@ export function TropaPill({
   // Dynamically resize standalone Electron pill window so shadows/glow/panels NEVER clip
   useEffect(() => {
     if (!standaloneMode || !window.tropaDesktop?.resizePillWindow) return;
+    void window.tropaDesktop?.setPillIgnoreMouse?.(false);
     if (activeTab === 'mod') {
-      void window.tropaDesktop.resizePillWindow(860, 620);
-      void window.tropaDesktop.setPillIgnoreMouse?.(false);
+      void window.tropaDesktop.resizePillWindow(864, 628);
     } else if (activeAlarm) {
-      void window.tropaDesktop.resizePillWindow(392, 186);
+      void window.tropaDesktop.resizePillWindow(404, 196);
     } else if (expanded) {
-      void window.tropaDesktop.resizePillWindow(392, 320);
+      void window.tropaDesktop.resizePillWindow(404, 336);
     } else {
-      void window.tropaDesktop.resizePillWindow(360, 128);
+      void window.tropaDesktop.resizePillWindow(380, 140);
     }
   }, [standaloneMode, expanded, activeAlarm, activeTab]);
 
@@ -476,11 +476,6 @@ export function TropaPill({
       }`}
       onMouseEnter={() => {
         if (standaloneMode) void window.tropaDesktop?.setPillIgnoreMouse?.(false);
-      }}
-      onMouseLeave={() => {
-        if (standaloneMode && activeTab === 'ai' && !expanded && !activeAlarm && !isMicListening) {
-          void window.tropaDesktop?.setPillIgnoreMouse?.(true);
-        }
       }}
     >
       {/* Outer RGB Glowing Border wrapper */}

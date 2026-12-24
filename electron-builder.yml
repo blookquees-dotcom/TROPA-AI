@@ -19,6 +19,14 @@ extraResources:
     to: dist
   - from: dist-server
     to: dist-server
+  - from: node_modules/fengari
+    to: node_modules/fengari
+  - from: node_modules/readline-sync
+    to: node_modules/readline-sync
+  - from: node_modules/sprintf-js
+    to: node_modules/sprintf-js
+  - from: node_modules/tmp
+    to: node_modules/tmp
   - from: build
     to: .
     filter:
