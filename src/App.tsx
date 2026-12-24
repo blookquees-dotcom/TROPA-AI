@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   MessageSquare,
   Phone,
@@ -94,6 +94,24 @@ const DEV_MODE_KEY = 'tropa_ai_dev_mode_v2';
 
 type PrimaryArea = 'chat' | 'live' | 'settings';
 type DevTab = 'console' | 'vision' | 'gmail' | 'bridge';
+
+class PillErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
+  state = { error: null as string | null };
+  static getDerivedStateFromError(err: Error) {
+    return { error: err?.message || 'Erro inesperado no painel flutuante.' };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="m-3 rounded-2xl border border-red-500/60 bg-[#0B0B0D] px-3 py-2.5 text-xs text-white shadow-xl">
+          <p className="font-bold text-red-400">TROPA — Painel Flutuante</p>
+          <p className="mt-1 text-[11px] text-zinc-300">{this.state.error}</p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 function loadAuditEntries(): AuditEntry[] {
   try {
@@ -1248,20 +1266,20 @@ export default function App() {
       try {
         const status = await window.tropaDesktop.getPillStatus();
         if (cancelled || !status) return;
-        if (enabledInSettings && !status.visible && status.enabled) {
+        if (enabledInSettings && (!status.visible || !status.loaded)) {
           await window.tropaDesktop.setPillVisible(true, { persist: true });
         }
       } catch {
         // Ignore IPC startup timing issues
       }
     };
-    const timer = window.setTimeout(() => void ensureStartupPill(), 900);
+    const timer = window.setTimeout(() => void ensureStartupPill(), 650);
     const offVis = window.tropaDesktop.onPillVisibilityChanged?.((visible) => {
       if (cancelled) return;
       setSettings((prev) => {
         const currentEnabled = prev.companion?.enabled !== false;
         if (currentEnabled === visible) return prev;
-        return {
+        const next = {
           ...prev,
           companion: {
             ...DEFAULT_COMPANION_SETTINGS,
@@ -1269,6 +1287,8 @@ export default function App() {
             enabled: visible,
           },
         };
+        saveTropaSettings(next);
+        return next;
       });
     });
     return () => {
@@ -1285,29 +1305,31 @@ export default function App() {
   if (isPillWindow) {
     return (
       <div className="w-screen h-screen bg-transparent overflow-hidden">
-        <TropaPill
-          standaloneMode
-          settings={companionSettings}
-          wakePhrase={settings.wakeWord.phrase}
-          language={settings.language}
-          isExecutingTask={isExecuting}
-          activeTaskLabel={activeTaskLabel}
-          activeModelMode={activeModelMode}
-          activeModelName={activeModelName}
-          activeModelProvider={settings.selectedAiProvider}
-          selectedMicDeviceId={settings.selectedMicDeviceId}
-          onUpdateSettings={handlePillUpdateSettings}
-          onRunCommand={handlePillRunCommand}
-          onStopAll={() => {
-            handleStopAllTasks();
-            handleEmergencyStop();
-          }}
-          onCaptureScreenshot={handlePillCaptureScreenshot}
-          onAnalyzeScreen={handlePillAnalyzeScreen}
-          onOpenMainWindow={() => {
-            void window.tropaDesktop?.restoreWindow?.();
-          }}
-        />
+        <PillErrorBoundary>
+          <TropaPill
+            standaloneMode
+            settings={companionSettings}
+            wakePhrase={settings.wakeWord.phrase}
+            language={settings.language}
+            isExecutingTask={isExecuting}
+            activeTaskLabel={activeTaskLabel}
+            activeModelMode={activeModelMode}
+            activeModelName={activeModelName}
+            activeModelProvider={settings.selectedAiProvider}
+            selectedMicDeviceId={settings.selectedMicDeviceId}
+            onUpdateSettings={handlePillUpdateSettings}
+            onRunCommand={handlePillRunCommand}
+            onStopAll={() => {
+              handleStopAllTasks();
+              handleEmergencyStop();
+            }}
+            onCaptureScreenshot={handlePillCaptureScreenshot}
+            onAnalyzeScreen={handlePillAnalyzeScreen}
+            onOpenMainWindow={() => {
+              void window.tropaDesktop?.restoreWindow?.();
+            }}
+          />
+        </PillErrorBoundary>
       </div>
     );
   }

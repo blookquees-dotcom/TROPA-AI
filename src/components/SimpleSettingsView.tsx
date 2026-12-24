@@ -276,7 +276,7 @@ declare global {
       onOpenLiveCall: (cb: () => void) => () => void;
       setPillVisible?: (
         visible: boolean,
-        options?: { persist?: boolean }
+        options?: { persist?: boolean; center?: boolean }
       ) => Promise<{ ok: boolean; visible: boolean; loaded?: boolean; error?: string }>;
       getPillStatus?: () => Promise<{
         exists: boolean;

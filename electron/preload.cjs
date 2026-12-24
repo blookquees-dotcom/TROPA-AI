@@ -46,7 +46,8 @@ contextBridge.exposeInMainWorld('tropaDesktop', {
   importCursorFile: () => ipcRenderer.invoke('tropa:import-cursor-file'),
   applyWindowsCursor: (payload) => ipcRenderer.invoke('tropa:apply-windows-cursor', payload),
   restoreWindowsCursor: () => ipcRenderer.invoke('tropa:restore-windows-cursor'),
-  setPillVisible: (visible) => ipcRenderer.invoke('tropa:set-pill-visible', visible),
+  setPillVisible: (visible, options) => ipcRenderer.invoke('tropa:set-pill-visible', visible, options),
+  getPillStatus: () => ipcRenderer.invoke('tropa:get-pill-status'),
   movePillWindow: (x, y) => ipcRenderer.invoke('tropa:move-pill-window', x, y),
   resizePillWindow: (width, height) => ipcRenderer.invoke('tropa:resize-pill-window', width, height),
   wakePill: (reason) => ipcRenderer.invoke('tropa:wake-pill', reason),
@@ -76,6 +77,11 @@ contextBridge.exposeInMainWorld('tropaDesktop', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('tropa:pill-wake', listener);
     return () => ipcRenderer.removeListener('tropa:pill-wake', listener);
+  },
+  onPillVisibilityChanged: (callback) => {
+    const listener = (_event, visible) => callback(Boolean(visible));
+    ipcRenderer.on('tropa:pill-visibility-changed', listener);
+    return () => ipcRenderer.removeListener('tropa:pill-visibility-changed', listener);
   },
   onAlarmFired: (callback) => {
     const listener = (_event, alarm) => callback(alarm);

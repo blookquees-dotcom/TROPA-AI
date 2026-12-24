@@ -117,7 +117,7 @@ export function DesktopCompanionTab({
     broadcastPillSettings(patch as Record<string, unknown>);
   };
 
-  const handleTogglePanel = async (enabled: boolean) => {
+  const handleTogglePanel = async (enabled: boolean, center = false) => {
     if (toggling) return;
     setToggling(true);
     setLiveError('');
@@ -125,7 +125,7 @@ export function DesktopCompanionTab({
     updateCompanion({ enabled });
     try {
       if (window.tropaDesktop?.setPillVisible) {
-        const res = await window.tropaDesktop.setPillVisible(enabled, { persist: true });
+        const res = await window.tropaDesktop.setPillVisible(enabled, { persist: true, center });
         if (!res?.ok) {
           setLiveError(res?.error || 'Não foi possível exibir o painel flutuante agora.');
           setLiveStatus(res?.visible ? 'Visível na tela' : 'Ocultado');
@@ -224,16 +224,27 @@ export function DesktopCompanionTab({
               )}
             </div>
           </div>
-          <label className="relative inline-flex items-center cursor-pointer shrink-0">
-            <input
-              type="checkbox"
-              checked={companion.enabled}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
               disabled={toggling}
-              onChange={(e) => void handleTogglePanel(e.target.checked)}
-              className="sr-only peer"
-            />
-            <div className={`w-11 h-6 bg-zinc-700 rounded-full peer peer-checked:bg-red-600 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:after:translate-x-5 ${toggling ? 'opacity-60' : ''}`} />
-          </label>
+              onClick={() => void handleTogglePanel(true, true)}
+              className="px-2.5 py-1.5 rounded-xl border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-[11px] font-medium text-zinc-200 transition-colors disabled:opacity-50"
+              title="Exibir e centralizar painel flutuante na tela"
+            >
+              Mostrar na tela
+            </button>
+            <label className="relative inline-flex items-center cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={companion.enabled}
+                disabled={toggling}
+                onChange={(e) => void handleTogglePanel(e.target.checked, e.target.checked)}
+                className="sr-only peer"
+              />
+              <div className={`w-11 h-6 bg-zinc-700 rounded-full peer peer-checked:bg-red-600 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:after:translate-x-5 ${toggling ? 'opacity-60' : ''}`} />
+            </label>
+          </div>
         </div>
 
         {/* 2. Permitir microfone */}

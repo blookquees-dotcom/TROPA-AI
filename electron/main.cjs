@@ -27,6 +27,12 @@ const {
 
 let mainWindow = null;
 let pillWindow = null;
+let pillLoaded = false;
+let pillCreatingPromise = null;
+let pillWantVisible = true;
+let pillSavePosTimer = null;
+let pillRetryTimer = null;
+let pillRetryCount = 0;
 let tray = null;
 let backendProcess = null;
 let activeCommandProcess = null;
@@ -197,19 +203,24 @@ function startAlarmScheduler() {
 }
 
 function clampPillBounds(x, y, width, height) {
-  const display = screen.getDisplayNearestPoint({
-    x: Math.round(Number(x) || 0),
-    y: Math.round(Number(y) || 0),
-  }) || screen.getPrimaryDisplay();
+  const numX = Number(x);
+  const numY = Number(y);
+  const primary = screen.getPrimaryDisplay();
+  const display =
+    (Number.isFinite(numX) && Number.isFinite(numY)
+      ? screen.getDisplayNearestPoint({ x: Math.round(numX), y: Math.round(numY) })
+      : null) || primary;
   const area = display?.workArea || { x: 0, y: 0, width: 1280, height: 720 };
-  const safeW = Math.min(Math.max(220, Math.round(Number(width) || 320)), Math.max(220, area.width - 16));
-  const safeH = Math.min(Math.max(84, Math.round(Number(height) || 120)), Math.max(84, area.height - 16));
+  const safeW = Math.min(Math.max(220, Math.round(Number(width) || 380)), Math.max(220, area.width - 16));
+  const safeH = Math.min(Math.max(84, Math.round(Number(height) || 140)), Math.max(84, area.height - 16));
   const minX = area.x + 8;
   const maxX = area.x + Math.max(8, area.width - safeW - 8);
   const minY = area.y + 8;
   const maxY = area.y + Math.max(8, area.height - safeH - 8);
-  const safeX = Math.min(Math.max(Math.round(Number(x) || area.x + Math.round((area.width - safeW) / 2)), minX), maxX);
-  const safeY = Math.min(Math.max(Math.round(Number(y) || area.y + 12), minY), maxY);
+  const fallbackX = area.x + Math.round((area.width - safeW) / 2);
+  const fallbackY = area.y + 12;
+  const safeX = Math.min(Math.max(Math.round(Number.isFinite(numX) ? numX : fallbackX), minX), maxX);
+  const safeY = Math.min(Math.max(Math.round(Number.isFinite(numY) ? numY : fallbackY), minY), maxY);
   return { x: safeX, y: safeY, width: safeW, height: safeH };
 }
 
@@ -520,6 +531,9 @@ const DEFAULT_PREFS = {
   startMinimized: false,
   autoStartWindows: false,
   bridgeAutoStart: false,
+  pillEnabled: true,
+  pillX: null,
+  pillY: null,
 };
 
 function readPrefs() {
@@ -559,18 +573,33 @@ function getAppIcon() {
 
 const http = require('http');
 
-function waitForBackend(url, retries = 30) {
+function waitForBackend(url, retries = 40) {
   return new Promise((resolve) => {
     const attempt = (left) => {
-      http
-        .get(url, (res) => {
-          res.resume();
-          resolve(true);
+      const req = http
+        .get(url, { timeout: 1500 }, (res) => {
+          let raw = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => {
+            if (raw.length < 2048) raw += chunk;
+          });
+          res.on('end', () => {
+            if (res.statusCode === 200 && (!url.includes('/api/health') || raw.includes('TROPA AI'))) {
+              resolve(true);
+            } else if (left <= 0) {
+              resolve(false);
+            } else {
+              setTimeout(() => attempt(left - 1), 220);
+            }
+          });
         })
         .on('error', () => {
           if (left <= 0) return resolve(false);
-          setTimeout(() => attempt(left - 1), 250);
+          setTimeout(() => attempt(left - 1), 220);
         });
+      req.on('timeout', () => {
+        req.destroy();
+      });
     };
     attempt(retries);
   });
@@ -735,13 +764,9 @@ function createTray() {
     },
     {
       label: 'Mostrar / Ocultar TROPA PILL',
-      click: () => {
-        if (pillWindow && !pillWindow.isDestroyed()) {
-          if (pillWindow.isVisible()) pillWindow.hide();
-          else pillWindow.showInactive();
-        } else {
-          void createPillWindow();
-        }
+      click: async () => {
+        const shouldShow = !(pillWindow && !pillWindow.isDestroyed() && pillWindow.isVisible());
+        await setPillVisibility(shouldShow, { persist: true, focus: shouldShow });
       },
     },
     { type: 'separator' },
@@ -766,58 +791,343 @@ function createTray() {
   });
 }
 
-// ---- TROPA AI 5.0: Independent Frameless Always-On-Top TROPA PILL Window ----
-async function createPillWindow() {
-  if (pillWindow && !pillWindow.isDestroyed()) {
-    pillWindow.showInactive();
-    return pillWindow;
+// ---- TROPA AI 5.3.0: Reliable Frameless Always-On-Top TROPA PILL Window ----
+function broadcastPillVisibility(visible) {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('tropa:pill-visibility-changed', Boolean(visible));
+    }
+  } catch {
+    // Ignore if mainWindow already closed
   }
+}
+
+function getPillTargetUrl() {
+  const devUrl = (process.env.TROPA_DEV_URL || '').trim();
+  if (devUrl) {
+    return `${devUrl.replace(/\/$/, '')}/?mode=pill`;
+  }
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const current = mainWindow.webContents.getURL();
+      if (current && (current.startsWith('http://') || current.startsWith('https://'))) {
+        const u = new URL(current);
+        return `${u.origin}/?mode=pill`;
+      }
+    }
+  } catch {
+    // Fallback to default local port
+  }
+  return 'http://127.0.0.1:3000/?mode=pill';
+}
+
+async function ensurePillUrlReady() {
+  const devUrl = (process.env.TROPA_DEV_URL || '').trim();
+  if (devUrl) return true;
+  return waitForBackend('http://127.0.0.1:3000/api/health', 60);
+}
+
+async function loadPillContent(win) {
+  if (!win || win.isDestroyed()) return false;
+  const ready = await ensurePillUrlReady();
+  if (!win || win.isDestroyed()) return false;
+
+  if (ready) {
+    try {
+      await win.loadURL(getPillTargetUrl());
+      pillLoaded = true;
+      pillRetryCount = 0;
+      return true;
+    } catch {
+      pillLoaded = false;
+    }
+  }
+
+  // Fallback to packaged static HTML if local server could not respond
+  const distCandidates = [
+    path.join(process.resourcesPath || '', 'dist', 'index.html'),
+    path.join(__dirname, '..', 'dist', 'index.html'),
+  ];
+  const distIndex = distCandidates.find((p) => p && fs.existsSync(p));
+  if (distIndex) {
+    try {
+      await win.loadFile(distIndex, { query: { mode: 'pill' } });
+      pillLoaded = true;
+      pillRetryCount = 0;
+      return true;
+    } catch {
+      pillLoaded = false;
+    }
+  }
+  return false;
+}
+
+function showPillNow(options = {}) {
+  if (!pillWindow || pillWindow.isDestroyed()) return false;
+  const focus = Boolean(options.focus);
+  const center = Boolean(options.center);
+
   const primary = screen.getPrimaryDisplay();
   const area = primary?.workArea || { x: 0, y: 0, width: 1280, height: 720 };
-  const initBounds = clampPillBounds(
-    area.x + Math.round((area.width - 360) / 2),
-    area.y + 12,
-    360,
-    132
-  );
+  const b = pillWindow.getBounds();
+  const w = Math.max(320, b.width || 380);
+  const h = Math.max(120, b.height || 140);
+  const targetX = center ? area.x + Math.round((area.width - w) / 2) : b.x;
+  const targetY = center ? area.y + 12 : b.y;
+  const clamped = clampPillBounds(targetX, targetY, w, h);
 
-  pillWindow = new BrowserWindow({
-    width: initBounds.width,
-    height: initBounds.height,
-    x: initBounds.x,
-    y: initBounds.y,
-    frame: false,
-    transparent: true,
-    hasShadow: false,
-    resizable: false,
-    movable: true,
-    skipTaskbar: true,
-    alwaysOnTop: true,
-    focusable: true,
-    show: true,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  // Stay above regular apps and borderless games when Windows allows
-  try {
-    pillWindow.setAlwaysOnTop(true, 'screen-saver');
-  } catch {
-    pillWindow.setAlwaysOnTop(true);
+  pillWindow.setBounds(clamped, false);
+  if (center) {
+    writePrefs({ ...readPrefs(), pillX: clamped.x, pillY: clamped.y });
   }
-  pillWindow.setIgnoreMouseEvents(true, { forward: true });
 
-  const baseUrl = process.env.TROPA_DEV_URL || 'http://127.0.0.1:3000';
-  const pillUrl = `${baseUrl.replace(/\/$/, '')}/?mode=pill`;
-  await pillWindow.loadURL(pillUrl).catch(() => {});
+  try {
+    pillWindow.setOpacity(1);
+  } catch {
+    // Ignore
+  }
+  try {
+    pillWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+  } catch {
+    try {
+      pillWindow.setAlwaysOnTop(true);
+    } catch {
+      // Ignore
+    }
+  }
+  try {
+    pillWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  } catch {
+    // Ignore on platforms without full workspace toggle
+  }
+  // Never trap clicks on Windows transparent overlay
+  try {
+    pillWindow.setIgnoreMouseEvents(false);
+  } catch {
+    // Ignore
+  }
 
-  pillWindow.on('closed', () => {
-    pillWindow = null;
-  });
-  return pillWindow;
+  if (focus) {
+    pillWindow.show();
+    try {
+      pillWindow.focus();
+    } catch {
+      // Ignore
+    }
+  } else {
+    pillWindow.showInactive();
+  }
+  try {
+    pillWindow.moveTop();
+  } catch {
+    // Ignore
+  }
+  return pillWindow.isVisible();
+}
+
+function schedulePillReload() {
+  if (pillRetryTimer || pillRetryCount >= 6) return;
+  pillRetryCount += 1;
+  const delayMs = Math.min(3000, 500 * pillRetryCount);
+  pillRetryTimer = setTimeout(async () => {
+    pillRetryTimer = null;
+    if (!pillWindow || pillWindow.isDestroyed() || pillLoaded) return;
+    const ok = await loadPillContent(pillWindow);
+    if (ok && pillWantVisible) {
+      showPillNow({ focus: false });
+      broadcastPillVisibility(true);
+    } else if (!ok) {
+      schedulePillReload();
+    }
+  }, delayMs);
+}
+
+async function createPillWindow(options = {}) {
+  const shouldShow = options.show !== false;
+  const shouldFocus = Boolean(options.focus);
+  const center = Boolean(options.center);
+  if (shouldShow) pillWantVisible = true;
+
+  if (pillWindow && !pillWindow.isDestroyed()) {
+    if (!pillLoaded) {
+      const ok = await loadPillContent(pillWindow);
+      if (!ok) schedulePillReload();
+    }
+    if (shouldShow) {
+      showPillNow({ focus: shouldFocus, center });
+    }
+    return pillWindow;
+  }
+
+  if (pillCreatingPromise) {
+    const win = await pillCreatingPromise;
+    if (win && !win.isDestroyed() && shouldShow) {
+      showPillNow({ focus: shouldFocus, center });
+    }
+    return win;
+  }
+
+  pillCreatingPromise = (async () => {
+    // Wait for local backend BEFORE creating the transparent Windows BrowserWindow
+    // so loadURL succeeds on the very first attempt and DWM paints a real surface immediately.
+    await ensurePillUrlReady();
+
+    const prefs = readPrefs();
+    const primary = screen.getPrimaryDisplay();
+    const area = primary?.workArea || { x: 0, y: 0, width: 1280, height: 720 };
+    const defaultX = area.x + Math.round((area.width - 380) / 2);
+    const defaultY = area.y + 12;
+    const startX = !center && typeof prefs.pillX === 'number' && Number.isFinite(prefs.pillX) ? prefs.pillX : defaultX;
+    const startY = !center && typeof prefs.pillY === 'number' && Number.isFinite(prefs.pillY) ? prefs.pillY : defaultY;
+    const initBounds = clampPillBounds(startX, startY, 380, 140);
+
+    pillLoaded = false;
+    const win = new BrowserWindow({
+      width: initBounds.width,
+      height: initBounds.height,
+      x: initBounds.x,
+      y: initBounds.y,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      hasShadow: false,
+      thickFrame: false,
+      resizable: false,
+      movable: true,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      focusable: true,
+      show: shouldShow,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.cjs'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        paintWhenInitiallyHidden: true,
+      },
+    });
+    pillWindow = win;
+
+    try {
+      win.setAlwaysOnTop(true, 'screen-saver', 1);
+    } catch {
+      try {
+        win.setAlwaysOnTop(true);
+      } catch {
+        // Ignore
+      }
+    }
+    try {
+      win.setIgnoreMouseEvents(false);
+    } catch {
+      // Ignore
+    }
+
+    win.once('ready-to-show', () => {
+      if (!win.isDestroyed() && pillWantVisible) {
+        showPillNow({ focus: shouldFocus });
+      }
+    });
+
+    win.webContents.on('did-finish-load', () => {
+      if (win.isDestroyed()) return;
+      pillLoaded = true;
+      pillRetryCount = 0;
+      if (pillWantVisible) {
+        showPillNow({ focus: shouldFocus });
+      }
+    });
+
+    win.webContents.on('did-fail-load', (_event, errorCode) => {
+      if (errorCode === -3 || win.isDestroyed()) return;
+      pillLoaded = false;
+      schedulePillReload();
+    });
+
+    win.webContents.on('render-process-gone', () => {
+      pillLoaded = false;
+      if (!win.isDestroyed()) {
+        try {
+          win.destroy();
+        } catch {
+          // Ignore
+        }
+      }
+      pillWindow = null;
+      if (!isQuitting && pillWantVisible && readPrefs().pillEnabled !== false) {
+        setTimeout(() => void createPillWindow({ show: true, focus: false }), 400);
+      }
+    });
+
+    win.on('moved', () => {
+      if (win.isDestroyed()) return;
+      if (pillSavePosTimer) clearTimeout(pillSavePosTimer);
+      pillSavePosTimer = setTimeout(() => {
+        if (win.isDestroyed()) return;
+        const b = win.getBounds();
+        writePrefs({ ...readPrefs(), pillX: b.x, pillY: b.y });
+      }, 300);
+    });
+
+    win.on('closed', () => {
+      if (pillSavePosTimer) clearTimeout(pillSavePosTimer);
+      if (pillRetryTimer) clearTimeout(pillRetryTimer);
+      pillSavePosTimer = null;
+      pillRetryTimer = null;
+      pillLoaded = false;
+      pillWindow = null;
+    });
+
+    const loaded = await loadPillContent(win);
+    if (!loaded) {
+      schedulePillReload();
+    } else if (pillWantVisible && !win.isDestroyed()) {
+      showPillNow({ focus: shouldFocus, center });
+    }
+    return win;
+  })();
+
+  try {
+    return await pillCreatingPromise;
+  } finally {
+    pillCreatingPromise = null;
+  }
+}
+
+async function setPillVisibility(visible, options = {}) {
+  const wantVisible = Boolean(visible);
+  const persist = options.persist !== false;
+  const focus = options.focus !== undefined ? Boolean(options.focus) : wantVisible;
+  const center = Boolean(options.center);
+  pillWantVisible = wantVisible;
+
+  if (persist) {
+    writePrefs({ ...readPrefs(), pillEnabled: wantVisible });
+  }
+
+  if (wantVisible) {
+    try {
+      const win = await createPillWindow({ show: true, focus, center });
+      const isVisible = Boolean(win && !win.isDestroyed() && win.isVisible());
+      const bounds = win && !win.isDestroyed() ? win.getBounds() : null;
+      broadcastPillVisibility(isVisible);
+      return { ok: isVisible && pillLoaded, visible: isVisible, loaded: pillLoaded, bounds };
+    } catch (err) {
+      broadcastPillVisibility(false);
+      return {
+        ok: false,
+        visible: false,
+        loaded: false,
+        error: err?.message || 'Falha ao abrir painel flutuante.',
+      };
+    }
+  }
+
+  if (pillWindow && !pillWindow.isDestroyed()) {
+    pillWindow.hide();
+  }
+  broadcastPillVisibility(false);
+  return { ok: true, visible: false, loaded: pillLoaded };
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -830,17 +1140,24 @@ if (!gotLock) {
       mainWindow.show();
       mainWindow.focus();
     }
+    if (readPrefs().pillEnabled !== false) {
+      void createPillWindow({ show: true, focus: false });
+    }
   });
 
   app.whenReady().then(() => {
     migrateAllLegacyDesktopData(path.dirname(resolveServerEntry()));
     const prefs = readPrefs();
     const launchedMinimized = process.argv.includes('--minimized') || prefs.startMinimized;
+    pillWantVisible = prefs.pillEnabled !== false;
 
     startLocalBackend();
     createWindow(launchedMinimized);
     createTray();
-    void createPillWindow();
+    // Auto-open floating panel on startup immediately when enabled in saved settings
+    if (pillWantVisible) {
+      void createPillWindow({ show: true, focus: false });
+    }
     startAlarmScheduler();
 
     const reClampPill = () => {
@@ -2107,14 +2424,23 @@ if (!gotLock) {
       }
     });
 
-    ipcMain.handle('tropa:set-pill-visible', async (_event, visible) => {
-      if (visible) {
-        await createPillWindow();
-        if (pillWindow && !pillWindow.isDestroyed()) pillWindow.showInactive();
-        return { ok: true, visible: true };
-      }
-      if (pillWindow && !pillWindow.isDestroyed()) pillWindow.hide();
-      return { ok: true, visible: false };
+    ipcMain.handle('tropa:set-pill-visible', async (_event, visible, options) => {
+      return setPillVisibility(Boolean(visible), {
+        persist: options?.persist !== false,
+        focus: options?.focus !== undefined ? Boolean(options.focus) : Boolean(visible),
+        center: Boolean(options?.center),
+      });
+    });
+
+    ipcMain.handle('tropa:get-pill-status', () => {
+      const exists = Boolean(pillWindow && !pillWindow.isDestroyed());
+      return {
+        exists,
+        visible: exists && pillWindow.isVisible(),
+        loaded: pillLoaded,
+        enabled: readPrefs().pillEnabled !== false,
+        bounds: exists ? pillWindow.getBounds() : null,
+      };
     });
 
     ipcMain.handle('tropa:move-pill-window', (_event, x, y) => {
@@ -2134,17 +2460,16 @@ if (!gotLock) {
     });
 
     ipcMain.handle('tropa:wake-pill', async (_event, reason) => {
-      await createPillWindow();
-      if (pillWindow && !pillWindow.isDestroyed()) {
-        pillWindow.showInactive();
+      const res = await setPillVisibility(true, { persist: false, focus: false });
+      if (res.ok && pillWindow && !pillWindow.isDestroyed()) {
         pillWindow.webContents.send('tropa:pill-wake', { reason: String(reason || 'wake_word'), at: Date.now() });
       }
-      return true;
+      return Boolean(res.ok);
     });
 
-    ipcMain.handle('tropa:set-pill-ignore-mouse', (_event, ignore) => {
+    ipcMain.handle('tropa:set-pill-ignore-mouse', (_event, _ignore) => {
       if (!pillWindow || pillWindow.isDestroyed()) return false;
-      pillWindow.setIgnoreMouseEvents(Boolean(ignore), { forward: true });
+      pillWindow.setIgnoreMouseEvents(false);
       return true;
     });
 
