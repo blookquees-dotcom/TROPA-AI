@@ -1,0 +1,38 @@
+﻿2026-12-24T04:31:44.3168775Z Post job cleanup.
+2026-12-24T04:31:44.5113429Z In post-action step
+2026-12-24T04:31:44.5124031Z ##[group]Stopping Gradle daemons
+2026-12-24T04:31:44.5124953Z Stopping Gradle daemons for /home/runner/work/_temp/.gradle-actions/gradle-installations/installs/gradle-8.10.2
+2026-12-24T04:31:44.5139652Z [command]/home/runner/work/_temp/.gradle-actions/gradle-installations/installs/gradle-8.10.2/bin/gradle --stop
+2026-12-24T04:31:45.0643306Z No Gradle daemons are running.
+2026-12-24T04:31:45.0741711Z ##[endgroup]
+2026-12-24T04:31:45.0742645Z Not performing cache-cleanup due to build failure
+2026-12-24T04:31:45.0743266Z ##[group]Caching Gradle state
+2026-12-24T04:31:45.0944861Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/TROPA-AI/TROPA-AI --files-from manifest.txt --use-compress-program zstdmt
+2026-12-24T04:31:45.2996664Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/TROPA-AI/TROPA-AI --files-from manifest.txt --use-compress-program zstdmt
+2026-12-24T04:31:45.3406190Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/TROPA-AI/TROPA-AI --files-from manifest.txt --use-compress-program zstdmt
+2026-12-24T04:31:45.3497570Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/TROPA-AI/TROPA-AI --files-from manifest.txt --use-compress-program zstdmt
+2026-12-24T04:31:45.6038368Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/TROPA-AI/TROPA-AI --files-from manifest.txt --use-compress-program zstdmt
+2026-12-24T04:31:45.9492289Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/TROPA-AI/TROPA-AI --files-from manifest.txt --use-compress-program zstdmt
+2026-12-24T04:31:46.0498737Z Sent 71569 of 71569 (100.0%), 0.1 MBs/sec
+2026-12-24T04:31:46.1867936Z Sent 111158 of 111158 (100.0%), 0.2 MBs/sec
+2026-12-24T04:31:46.2266305Z Sent 113424 of 113424 (100.0%), 0.2 MBs/sec
+2026-12-24T04:31:46.3233424Z Saved cache entry with key gradle-instrumented-jars-v1-5c3624ee36672d86f0fbb4ed59cf1fd5 from /home/runner/.gradle/caches/jars-*/*/ in 1034ms
+2026-12-24T04:31:46.4455286Z Saved cache entry with key gradle-groovy-dsl-v1-e1d815a9ff9374b9bbae285da4947b68 from /home/runner/.gradle/caches/*/groovy-dsl/*/ in 1137ms
+2026-12-24T04:31:46.4890976Z Saved cache entry with key gradle-kotlin-dsl-v1-46009d51cf710dd5fa49fcff6bb264c6 from /home/runner/.gradle/caches/*/kotlin-dsl/accessors/*/,/home/runner/.gradle/caches/*/kotlin-dsl/scripts/*/ in 1197ms
+2026-12-24T04:31:46.7656675Z Sent 11468800 of 39709003 (28.9%), 10.9 MBs/sec
+2026-12-24T04:31:47.5417828Z Sent 39709003 of 39709003 (100.0%), 21.3 MBs/sec
+2026-12-24T04:31:47.6697945Z Sent 0 of 249412267 (0.0%), 0.0 MBs/sec
+2026-12-24T04:31:47.7999303Z Saved cache entry with key gradle-generated-gradle-jars-v1-2745217bed79d67c9856a7ed393e27bf from /home/runner/.gradle/caches/8.10.2/generated-gradle-jars/gradle-api-8.10.2.jar in 2715ms
+2026-12-24T04:31:48.6700594Z Sent 48085675 of 249412267 (19.3%), 22.9 MBs/sec
+2026-12-24T04:31:48.9353123Z Sent 0 of 236507144 (0.0%), 0.0 MBs/sec
+2026-12-24T04:31:49.2304467Z Sent 249412267 of 249412267 (100.0%), 92.9 MBs/sec
+2026-12-24T04:31:49.5246308Z Saved cache entry with key gradle-dependencies-v1-189abf3150758e32bae3b414e5b1f2fb from /home/runner/.gradle/caches/modules-*/files-*/*/*/*/* in 4254ms
+2026-12-24T04:31:49.9354146Z Sent 35180552 of 236507144 (14.9%), 16.8 MBs/sec
+2026-12-24T04:31:50.5323015Z Sent 236507144 of 236507144 (100.0%), 86.8 MBs/sec
+2026-12-24T04:31:50.7970048Z Saved cache entry with key gradle-transforms-v1-785ceb95cce7374fa23be3283f02aab9 from /home/runner/.gradle/caches/transforms-4/*/,/home/runner/.gradle/caches/*/transforms/*/ in 5092ms
+2026-12-24T04:31:51.0134792Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/TROPA-AI/TROPA-AI --files-from manifest.txt --use-compress-program zstdmt
+2026-12-24T04:31:52.1060765Z Sent 628135 of 628135 (100.0%), 0.8 MBs/sec
+2026-12-24T04:31:52.3934481Z Saved cache entry with key gradle-home-v1|Linux-X64|build-android[1bf6cd1f881e2914dca51589ed003d97]-bb19be600f3aba547715a865db50fac969359c12 from /home/runner/.gradle/caches,/home/runner/.gradle/notifications,/home/runner/.gradle/.setup-gradle in 1392ms
+2026-12-24T04:31:52.3935714Z ##[endgroup]
+2026-12-24T04:31:52.3941778Z Generating Job Summary
+2026-12-24T04:31:52.3953019Z Completed post-action step

@@ -129,6 +129,7 @@ private enum class MobileTab(val label: String, val icon: ImageVector) {
     SETTINGS("Config.", Icons.Rounded.Settings),
 }
 
+@Composable
 private fun tropaFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = TropaRed,
     unfocusedBorderColor = TropaSurfaceBorder,

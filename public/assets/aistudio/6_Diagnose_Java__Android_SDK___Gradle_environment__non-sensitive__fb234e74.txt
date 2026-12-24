@@ -1,0 +1,186 @@
+﻿2026-12-24T04:29:23.1719829Z ##[group]Run echo "=== OS ==="
+2026-12-24T04:29:23.1720268Z [36;1mecho "=== OS ==="[0m
+2026-12-24T04:29:23.1720601Z [36;1muname -a[0m
+2026-12-24T04:29:23.1720838Z [36;1mecho "=== Java ==="[0m
+2026-12-24T04:29:23.1721118Z [36;1mjava -version[0m
+2026-12-24T04:29:23.1721396Z [36;1mecho "JAVA_HOME=${JAVA_HOME:-<unset>}"[0m
+2026-12-24T04:29:23.1721718Z [36;1mecho "=== Android SDK ==="[0m
+2026-12-24T04:29:23.1722029Z [36;1mecho "ANDROID_HOME=${ANDROID_HOME:-<unset>}"[0m
+2026-12-24T04:29:23.1722402Z [36;1mecho "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"[0m
+2026-12-24T04:29:23.1722846Z [36;1mSDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"[0m
+2026-12-24T04:29:23.1723221Z [36;1mls -la "$SDK_DIR" || true[0m
+2026-12-24T04:29:23.1723525Z [36;1mls -la "$SDK_DIR/cmdline-tools" || true[0m
+2026-12-24T04:29:23.1723873Z [36;1mls -la "$SDK_DIR/platforms" || true[0m
+2026-12-24T04:29:23.1724170Z [36;1mls -la "$SDK_DIR/build-tools" || true[0m
+2026-12-24T04:29:23.1724485Z [36;1mecho "=== Installed SDK Packages ==="[0m
+2026-12-24T04:29:23.1724994Z [36;1mSDKMANAGER="$(command -v sdkmanager || echo "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager")"[0m
+2026-12-24T04:29:23.1725436Z [36;1mif [ -x "$SDKMANAGER" ]; then[0m
+2026-12-24T04:29:23.1725718Z [36;1m  "$SDKMANAGER" --version || true[0m
+2026-12-24T04:29:23.1726034Z [36;1m  "$SDKMANAGER" --list_installed || true[0m
+2026-12-24T04:29:23.1726329Z [36;1melse[0m
+2026-12-24T04:29:23.1726662Z [36;1m  echo "::error::sdkmanager executable not found at $SDKMANAGER"[0m
+2026-12-24T04:29:23.1726995Z [36;1m  exit 1[0m
+2026-12-24T04:29:23.1727209Z [36;1mfi[0m
+2026-12-24T04:29:23.1727420Z [36;1mecho "=== Gradle ==="[0m
+2026-12-24T04:29:23.1727719Z [36;1mgradle --version[0m
+2026-12-24T04:29:23.1727983Z [36;1mecho "=== Disk Space ==="[0m
+2026-12-24T04:29:23.1728247Z [36;1mdf -h .[0m
+2026-12-24T04:29:23.4855136Z shell: /usr/bin/bash -e {0}
+2026-12-24T04:29:23.4855551Z env:
+2026-12-24T04:29:23.4855887Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-24T04:29:23.4856381Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-24T04:29:23.4856807Z   MAVEN_ARGS: -ntp
+2026-12-24T04:29:23.4857055Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-24T04:29:23.4857382Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-24T04:29:23.4857692Z   GRADLE_ACTION_ID: gradle/actions/setup-gradle
+2026-12-24T04:29:23.4858002Z   GRADLE_USER_HOME: /home/runner/.gradle
+2026-12-24T04:29:23.4858303Z   GRADLE_BUILD_ACTION_SETUP_COMPLETED: true
+2026-12-24T04:29:23.4858620Z   GRADLE_BUILD_ACTION_CACHE_RESTORED: true
+2026-12-24T04:29:23.4859200Z   DEVELOCITY_INJECTION_INIT_SCRIPT_NAME: gradle-actions.inject-develocity.init.gradle
+2026-12-24T04:29:23.4859619Z   DEVELOCITY_INJECTION_CUSTOM_VALUE: gradle-actions
+2026-12-24T04:29:23.4860048Z   GITHUB_DEPENDENCY_GRAPH_ENABLED: false
+2026-12-24T04:29:23.4860320Z ##[endgroup]
+2026-12-24T04:29:23.4933856Z === OS ===
+2026-12-24T04:29:23.4954041Z Linux ip-10-0-141-90 7.0.0-1021-aws #22-Ubuntu SMP PREEMPT Wed Dec  2 13:39:49 UTC 2026 x86_64 GNU/Linux
+2026-12-24T04:29:23.4956080Z === Java ===
+2026-12-24T04:29:23.5188109Z openjdk version "17.0.21.1" 2026-11-17
+2026-12-24T04:29:23.5189271Z OpenJDK Runtime Environment Temurin-17.0.21.1+2 (build 17.0.21.1+2)
+2026-12-24T04:29:23.5190103Z OpenJDK 64-Bit Server VM Temurin-17.0.21.1+2 (build 17.0.21.1+2, mixed mode, sharing)
+2026-12-24T04:29:23.5237447Z JAVA_HOME=/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-24T04:29:23.5238070Z === Android SDK ===
+2026-12-24T04:29:23.5238655Z ANDROID_HOME=/usr/local/lib/android/sdk
+2026-12-24T04:29:23.5239313Z ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
+2026-12-24T04:29:23.5265698Z total 76
+2026-12-24T04:29:23.5266377Z drwxrwxrwx 11 root   root    4096 Dec 24 04:29 .
+2026-12-24T04:29:23.5266888Z drwxr-xr-x  3 root   root    4096 Dec 14 21:35 ..
+2026-12-24T04:29:23.5267475Z -rw-r--r--  1 root   root      16 Dec 14 21:38 .knownPackages
+2026-12-24T04:29:23.5268233Z drwxrwxrwx  2 root   root    4096 Dec 14 21:37 .temp
+2026-12-24T04:29:23.5268631Z drwxrwxrwx  8 root   root    4096 Dec 14 21:35 build-tools
+2026-12-24T04:29:23.5269232Z drwxrwxrwx  4 root   root    4096 Dec 14 21:37 cmake
+2026-12-24T04:29:23.5269642Z drwxrwxrwx  4 root   root    4096 Dec 24 04:29 cmdline-tools
+2026-12-24T04:29:23.5270120Z drwxrwxrwx  4 root   root    4096 Dec 14 21:37 extras
+2026-12-24T04:29:23.5270501Z drwxrwxrwx  2 root   root    4096 Dec 24 04:29 licenses
+2026-12-24T04:29:23.5270860Z drwxrwxrwx  5 root   root    4096 Dec 14 21:37 ndk
+2026-12-24T04:29:23.5271294Z -rw-r--r--  1 root   root   24974 Dec 14 21:38 packages-list.txt
+2026-12-24T04:29:23.5271700Z drwxrwxrwx  3 root   root    4096 Dec 14 21:35 platform-tools
+2026-12-24T04:29:23.5272133Z drwxrwxrwx 22 root   root    4096 Dec 14 21:36 platforms
+2026-12-24T04:29:23.5272561Z -rw-r--r--  1 runner runner     0 Dec 24 04:29 repositories.cfg
+2026-12-24T04:29:23.5293723Z total 16
+2026-12-24T04:29:23.5294076Z drwxrwxrwx  4 root   root   4096 Dec 24 04:29 .
+2026-12-24T04:29:23.5294513Z drwxrwxrwx 11 root   root   4096 Dec 24 04:29 ..
+2026-12-24T04:29:23.5294879Z drwxr-xr-x  4 runner runner 4096 Dec 24 04:29 22.0
+2026-12-24T04:29:23.5295215Z drwxrwxrwx  4 root   root   4096 Dec 14 21:35 latest
+2026-12-24T04:29:23.5321104Z total 88
+2026-12-24T04:29:23.5321533Z drwxrwxrwx 22 root root 4096 Dec 14 21:36 .
+2026-12-24T04:29:23.5321962Z drwxrwxrwx 11 root root 4096 Dec 24 04:29 ..
+2026-12-24T04:29:23.5322309Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-34
+2026-12-24T04:29:23.5322750Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-34-ext10
+2026-12-24T04:29:23.5323278Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-34-ext11
+2026-12-24T04:29:23.5323788Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-34-ext12
+2026-12-24T04:29:23.5324264Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-34-ext8
+2026-12-24T04:29:23.5324627Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-35
+2026-12-24T04:29:23.5325009Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-35-ext14
+2026-12-24T04:29:23.5325407Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-35-ext15
+2026-12-24T04:29:23.5325781Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-36
+2026-12-24T04:29:23.5326160Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-36-ext18
+2026-12-24T04:29:23.5326528Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-36-ext19
+2026-12-24T04:29:23.5326919Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-36.1
+2026-12-24T04:29:23.5327288Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-37.0
+2026-12-24T04:29:23.5327626Z drwxrwxrwx  6 root root 4096 Dec 14 21:36 android-37.1
+2026-12-24T04:29:23.5327985Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 android-37.2
+2026-12-24T04:29:23.5328377Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 android-37.2-beta1
+2026-12-24T04:29:23.5328772Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 android-37.2-beta2
+2026-12-24T04:29:23.5329569Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 android-37.2-beta3
+2026-12-24T04:29:23.5330155Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 android-37.2-ext25
+2026-12-24T04:29:23.5330550Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 android-38.0-beta1
+2026-12-24T04:29:23.5345423Z total 32
+2026-12-24T04:29:23.5345788Z drwxrwxrwx  8 root root 4096 Dec 14 21:35 .
+2026-12-24T04:29:23.5346180Z drwxrwxrwx 11 root root 4096 Dec 24 04:29 ..
+2026-12-24T04:29:23.5346504Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 34.0.0
+2026-12-24T04:29:23.5346866Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 35.0.0
+2026-12-24T04:29:23.5347231Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 35.0.1
+2026-12-24T04:29:23.5347710Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 36.0.0
+2026-12-24T04:29:23.5348177Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 36.1.0
+2026-12-24T04:29:23.5348629Z drwxrwxrwx  6 root root 4096 Dec 14 21:35 37.0.0
+2026-12-24T04:29:23.5349290Z === Installed SDK Packages ===
+2026-12-24T04:29:23.6065187Z WARNING: The SDK Manager CLI tool (sdkmanager) is deprecated. Use Android CLI instead.
+2026-12-24T04:29:23.6066682Z The 'android' binary can also be found in the cmdline-tools directory, and 'android sdk' is the replacement for 'sdkmanager'.
+2026-12-24T04:29:23.6068281Z To learn more about the Android CLI and how to use it, see the documentation (https://d.android.com/tools/agents/android-cli)
+2026-12-24T04:29:23.6069181Z 
+2026-12-24T04:29:24.1521740Z 22.0
+2026-12-24T04:29:24.1522078Z 
+2026-12-24T04:29:24.2470865Z WARNING: The SDK Manager CLI tool (sdkmanager) is deprecated. Use Android CLI instead.
+2026-12-24T04:29:24.2472861Z The 'android' binary can also be found in the cmdline-tools directory, and 'android sdk' is the replacement for 'sdkmanager'.
+2026-12-24T04:29:24.2480251Z To learn more about the Android CLI and how to use it, see the documentation (https://d.android.com/tools/agents/android-cli)
+2026-12-24T04:29:24.2481067Z 
+2026-12-24T04:29:24.7855782Z Loading package information...                                                  
+2026-12-24T04:29:24.8508118Z Loading local repository...                                                     
+2026-12-24T04:29:24.8538049Z [=========                              ] 25% Loading local repository...       
+2026-12-24T04:29:24.8538840Z Installed packages:
+2026-12-24T04:29:24.8681945Z   Path                               | Version       | Description                      | Location                          
+2026-12-24T04:29:24.8687897Z   -------                            | -------       | -------                          | -------                           
+2026-12-24T04:29:24.8696924Z   build-tools;34.0.0                 | 34.0.0        | Android SDK Build-Tools 34       | build-tools/34.0.0                
+2026-12-24T04:29:24.8700427Z   build-tools;35.0.0                 | 35.0.0        | Android SDK Build-Tools 35       | build-tools/35.0.0                
+2026-12-24T04:29:24.8703743Z   build-tools;35.0.1                 | 35.0.1        | Android SDK Build-Tools 35.0.1   | build-tools/35.0.1                
+2026-12-24T04:29:24.8706927Z   build-tools;36.0.0                 | 36.0.0        | Android SDK Build-Tools 36       | build-tools/36.0.0                
+2026-12-24T04:29:24.8710136Z   build-tools;36.1.0                 | 36.1.0        | Android SDK Build-Tools 36.1     | build-tools/36.1.0                
+2026-12-24T04:29:24.8713648Z   build-tools;37.0.0                 | 37.0.0        | Android SDK Build-Tools 37       | build-tools/37.0.0                
+2026-12-24T04:29:24.8718248Z   cmake;3.31.5                       | 3.31.5        | CMake 3.31.5                     | cmake/3.31.5                      
+2026-12-24T04:29:24.8722763Z   cmake;4.1.2                        | 4.1.2         | CMake 4.1.2                      | cmake/4.1.2                       
+2026-12-24T04:29:24.8724901Z   extras;android;m2repository        | 47.0.0        | Android Support Repository       | extras/android/m2repository       
+2026-12-24T04:29:24.8734817Z   extras;google;google_play_services | 49            | Google Play services             | extras/google/google_play_services
+2026-12-24T04:29:24.8736489Z   extras;google;m2repository         | 58            | Google Repository                | extras/google/m2repository        
+2026-12-24T04:29:24.8737615Z   ndk;27.3.13750724                  | 27.3.13750724 | NDK (Side by side) 27.3.13750724 | ndk/27.3.13750724                 
+2026-12-24T04:29:24.8738665Z   ndk;29.0.14206865                  | 29.0.14206865 | NDK (Side by side) 29.0.14206865 | ndk/29.0.14206865                 
+2026-12-24T04:29:24.8739937Z   ndk;30.0.16248370                  | 30.0.16248370 | NDK (Side by side) 30.0.16248370 | ndk/30.0.16248370                 
+2026-12-24T04:29:24.8740958Z   platform-tools                     | 37.0.3        | Android SDK Platform-Tools       | platform-tools                    
+2026-12-24T04:29:24.8742008Z   platforms;android-34               | 3             | Android SDK Platform 34          | platforms/android-34              
+2026-12-24T04:29:24.8743109Z   platforms;android-34-ext10         | 1             | Android SDK Platform 34-ext10    | platforms/android-34-ext10        
+2026-12-24T04:29:24.8744485Z   platforms;android-34-ext11         | 1             | Android SDK Platform 34-ext11    | platforms/android-34-ext11        
+2026-12-24T04:29:24.8745904Z   platforms;android-34-ext12         | 1             | Android SDK Platform 34-ext12    | platforms/android-34-ext12        
+2026-12-24T04:29:24.8747657Z   platforms;android-34-ext8          | 1             | Android SDK Platform 34-ext8     | platforms/android-34-ext8         
+2026-12-24T04:29:24.8749910Z   platforms;android-35               | 2             | Android SDK Platform 35          | platforms/android-35              
+2026-12-24T04:29:24.8751692Z   platforms;android-35-ext14         | 1             | Android SDK Platform 35-ext14    | platforms/android-35-ext14        
+2026-12-24T04:29:24.8762482Z   platforms;android-35-ext15         | 1             | Android SDK Platform 35-ext15    | platforms/android-35-ext15        
+2026-12-24T04:29:24.8763841Z   platforms;android-36               | 2             | Android SDK Platform 36          | platforms/android-36              
+2026-12-24T04:29:24.8764895Z   platforms;android-36-ext18         | 1             | Android SDK Platform 36-ext18    | platforms/android-36-ext18        
+2026-12-24T04:29:24.8765962Z   platforms;android-36-ext19         | 1             | Android SDK Platform 36-ext19    | platforms/android-36-ext19        
+2026-12-24T04:29:24.8767056Z   platforms;android-36.1             | 1             | Android SDK Platform 36.1        | platforms/android-36.1            
+2026-12-24T04:29:24.8776539Z   platforms;android-37.0             | 2             | Android SDK Platform 37.0        | platforms/android-37.0            
+2026-12-24T04:29:24.8778001Z   platforms;android-37.1             | 1             | Android SDK Platform 37.1        | platforms/android-37.1            
+2026-12-24T04:29:24.8779185Z   platforms;android-37.2             | 2             | Android SDK Platform 37.2        | platforms/android-37.2            
+2026-12-24T04:29:24.8780202Z   platforms;android-37.2-beta1       | 1             | Android SDK Platform 37.2-beta1  | platforms/android-37.2-beta1      
+2026-12-24T04:29:24.8783572Z   platforms;android-37.2-beta2       | 2             | Android SDK Platform 37.2-beta2  | platforms/android-37.2-beta2      
+2026-12-24T04:29:24.8784350Z   platforms;android-37.2-beta3       | 3             | Android SDK Platform 37.2-beta3  | platforms/android-37.2-beta3      
+2026-12-24T04:29:24.8785089Z   platforms;android-37.2-ext25       | 1             | Android SDK Platform 37.2-ext25  | platforms/android-37.2-ext25      
+2026-12-24T04:29:24.8785832Z   platforms;android-38.0-beta1       | 1             | Android SDK Platform 38.0-beta1  | platforms/android-38.0-beta1      
+2026-12-24T04:29:24.8786233Z 
+2026-12-24T04:29:24.8973308Z === Gradle ===
+2026-12-24T04:29:25.3425828Z 
+2026-12-24T04:29:25.3453007Z Welcome to Gradle 8.10.2!
+2026-12-24T04:29:25.3453397Z 
+2026-12-24T04:29:25.3454171Z Here are the highlights of this release:
+2026-12-24T04:29:25.3454997Z  - Support for Java 23
+2026-12-24T04:29:25.3455475Z  - Faster configuration cache
+2026-12-24T04:29:25.3455986Z  - Better configuration cache reports
+2026-12-24T04:29:25.3456263Z 
+2026-12-24T04:29:25.3456636Z For more details see https://docs.gradle.org/8.10.2/release-notes.html
+2026-12-24T04:29:25.3457005Z 
+2026-12-24T04:29:25.3457016Z 
+2026-12-24T04:29:25.3457338Z ------------------------------------------------------------
+2026-12-24T04:29:25.3457788Z Gradle 8.10.2
+2026-12-24T04:29:25.3458337Z ------------------------------------------------------------
+2026-12-24T04:29:25.3458691Z 
+2026-12-24T04:29:25.3459114Z Build time:    2024-09-23 21:28:39 UTC
+2026-12-24T04:29:25.3459635Z Revision:      415adb9e06a516c44b391edff552fd42139443f7
+2026-12-24T04:29:25.3459994Z 
+2026-12-24T04:29:25.3460194Z Kotlin:        1.9.24
+2026-12-24T04:29:25.3460560Z Groovy:        3.0.22
+2026-12-24T04:29:25.3461092Z Ant:           Apache Ant(TM) version 1.10.14 compiled on August 16 2023
+2026-12-24T04:29:25.3461758Z Launcher JVM:  17.0.21.1 (Eclipse Adoptium 17.0.21.1+2)
+2026-12-24T04:29:25.3462864Z Daemon JVM:    /usr/lib/jvm/temurin-17-jdk-amd64 (no JDK specified, using current Java home)
+2026-12-24T04:29:25.3463606Z OS:            Linux 7.0.0-1021-aws amd64
+2026-12-24T04:29:25.3463895Z 
+2026-12-24T04:29:25.3655256Z === Disk Space ===
+2026-12-24T04:29:25.3667497Z Filesystem            Size  Used Avail Use% Mounted on
+2026-12-24T04:29:25.3668059Z /dev/mapper/cow-root  145G   56G   89G  39% /

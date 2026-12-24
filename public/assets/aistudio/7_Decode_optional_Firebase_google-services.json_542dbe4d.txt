@@ -1,0 +1,24 @@
+﻿2026-12-24T04:29:25.3706457Z ##[group]Run if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
+2026-12-24T04:29:25.3706958Z [36;1mif [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then[0m
+2026-12-24T04:29:25.3707428Z [36;1m  echo "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > mobile/app/google-services.json[0m
+2026-12-24T04:29:25.3707929Z [36;1m  echo "google-services.json configured from GitHub Secret (redacted)."[0m
+2026-12-24T04:29:25.3708311Z [36;1melse[0m
+2026-12-24T04:29:25.3708808Z [36;1m  echo "::warning::ANDROID_GOOGLE_SERVICES_JSON_BASE64 not set. Building without google-services plugin; Firebase Auth & Google Sign-In require this secret."[0m
+2026-12-24T04:29:25.3709702Z [36;1mfi[0m
+2026-12-24T04:29:25.3737347Z shell: /usr/bin/bash -e {0}
+2026-12-24T04:29:25.3737633Z env:
+2026-12-24T04:29:25.3737995Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-24T04:29:25.3738443Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-24T04:29:25.3739086Z   MAVEN_ARGS: -ntp
+2026-12-24T04:29:25.3739397Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-24T04:29:25.3739678Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-24T04:29:25.3740067Z   GRADLE_ACTION_ID: gradle/actions/setup-gradle
+2026-12-24T04:29:25.3740368Z   GRADLE_USER_HOME: /home/runner/.gradle
+2026-12-24T04:29:25.3740670Z   GRADLE_BUILD_ACTION_SETUP_COMPLETED: true
+2026-12-24T04:29:25.3740987Z   GRADLE_BUILD_ACTION_CACHE_RESTORED: true
+2026-12-24T04:29:25.3741375Z   DEVELOCITY_INJECTION_INIT_SCRIPT_NAME: gradle-actions.inject-develocity.init.gradle
+2026-12-24T04:29:25.3741807Z   DEVELOCITY_INJECTION_CUSTOM_VALUE: gradle-actions
+2026-12-24T04:29:25.3742109Z   GITHUB_DEPENDENCY_GRAPH_ENABLED: false
+2026-12-24T04:29:25.3742424Z   ANDROID_GOOGLE_SERVICES_JSON_BASE64: 
+2026-12-24T04:29:25.3742681Z ##[endgroup]
+2026-12-24T04:29:25.3803825Z ##[warning]ANDROID_GOOGLE_SERVICES_JSON_BASE64 not set. Building without google-services plugin; Firebase Auth & Google Sign-In require this secret.

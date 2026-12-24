@@ -1,0 +1,48 @@
+﻿2026-12-24T04:29:13.0412484Z ##[group]Run gradle/actions/setup-gradle@v4
+2026-12-24T04:29:13.0412801Z with:
+2026-12-24T04:29:13.0413069Z   gradle-version: 8.10.2
+2026-12-24T04:29:13.0413318Z   cache-disabled: false
+2026-12-24T04:29:13.0413558Z   cache-read-only: false
+2026-12-24T04:29:13.0413806Z   cache-write-only: false
+2026-12-24T04:29:13.0414061Z   cache-overwrite-existing: false
+2026-12-24T04:29:13.0414387Z   cache-cleanup: on-success
+2026-12-24T04:29:13.0414670Z   gradle-home-cache-includes: caches
+notifications
+
+2026-12-24T04:29:13.0414969Z   add-job-summary: always
+2026-12-24T04:29:13.0415234Z   add-job-summary-as-pr-comment: never
+2026-12-24T04:29:13.0415509Z   dependency-graph: disabled
+2026-12-24T04:29:13.0415810Z   dependency-graph-report-dir: dependency-graph-reports
+2026-12-24T04:29:13.0416165Z   dependency-graph-continue-on-failure: true
+2026-12-24T04:29:13.0416449Z   build-scan-publish: false
+2026-12-24T04:29:13.0416738Z   validate-wrappers: true
+2026-12-24T04:29:13.0416982Z   allow-snapshot-wrappers: false
+2026-12-24T04:29:13.0417347Z   gradle-home-cache-strict-match: false
+2026-12-24T04:29:13.0417669Z   workflow-job-context: null
+2026-12-24T04:29:13.0419631Z   github-token: ***
+2026-12-24T04:29:13.0419890Z env:
+2026-12-24T04:29:13.0420196Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-24T04:29:13.0420654Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-24T04:29:13.0420992Z   MAVEN_ARGS: -ntp
+2026-12-24T04:29:13.0421217Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-24T04:29:13.0421527Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-24T04:29:13.0421812Z ##[endgroup]
+2026-12-24T04:29:13.2823370Z Merged default JDK locations into /home/runner/.m2/toolchains.xml
+2026-12-24T04:29:13.2824249Z Preparing cache for cleanup.
+2026-12-24T04:29:13.2826382Z ##[group]Restore Gradle state from cache
+2026-12-24T04:29:13.5506466Z Gradle User Home cache not found. Will initialize empty.
+2026-12-24T04:29:13.5507795Z ##[endgroup]
+2026-12-24T04:29:13.5554714Z ##[group]All Gradle Wrapper jars are valid
+2026-12-24T04:29:13.5555692Z 
+2026-12-24T04:29:13.5556127Z ##[endgroup]
+2026-12-24T04:29:13.6155712Z ##[group]Provision Gradle 8.10.2
+2026-12-24T04:29:17.8532863Z Gradle distribution 8.10.2 not found in cache. Will download.
+2026-12-24T04:29:18.9901095Z Downloaded https://services.gradle.org/distributions/gradle-8.10.2-bin.zip to /home/runner/work/_temp/.gradle-actions/gradle-installations/downloads/gradle-8.10.2-bin.zip (size 136715430)
+2026-12-24T04:29:19.0065681Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/TROPA-AI/TROPA-AI --files-from manifest.txt --use-compress-program zstdmt
+2026-12-24T04:29:20.3956030Z Sent 2276288 of 136494016 (1.7%), 2.2 MBs/sec
+2026-12-24T04:29:21.3959968Z Sent 2276288 of 136494016 (1.7%), 1.1 MBs/sec
+2026-12-24T04:29:21.9905602Z Sent 136494016 of 136494016 (100.0%), 50.2 MBs/sec
+2026-12-24T04:29:22.3297053Z [command]/usr/bin/unzip -o -q /home/runner/work/_temp/.gradle-actions/gradle-installations/downloads/gradle-8.10.2-bin.zip
+2026-12-24T04:29:23.1603047Z Extracted Gradle 8.10.2 to /home/runner/work/_temp/.gradle-actions/gradle-installations/installs/gradle-8.10.2
+2026-12-24T04:29:23.1604216Z Provisioned Gradle executable /home/runner/work/_temp/.gradle-actions/gradle-installations/installs/gradle-8.10.2/bin/gradle
+2026-12-24T04:29:23.1605331Z ##[endgroup]
