@@ -165,6 +165,7 @@ export async function runUnifiedAgentRequest(
         message: ctx.message,
         aiProvider: 'local',
         aiModel: modelId,
+        attachedPaths: ctx.attachedPaths || [],
         history: ctx.history,
         language: ctx.settings.language,
       }),
@@ -172,13 +173,17 @@ export async function runUnifiedAgentRequest(
     });
     if (!res.ok || !res.body) {
       const errData = await res.json().catch(() => ({}));
-      throw new Error(errData?.error || 'Erro ao comunicar com o runtime local (Ollama).');
+      const err: any = new Error(errData?.error || 'Erro ao comunicar com o runtime local (Ollama).');
+      if (errData?.code) err.code = errData.code;
+      err.status = res.status;
+      throw err;
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let sseBuf = '';
     let reply = '';
     let usedModel = modelId;
+    let warningMsg: string | undefined;
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -190,9 +195,19 @@ export async function runUnifiedAgentRequest(
         if (!trimmed.startsWith('data:')) continue;
         try {
           const evt = JSON.parse(trimmed.slice(5).trim());
-          if (evt.type === 'error') throw new Error(evt.error || 'Erro no modelo local.');
+          if (evt.type === 'error') {
+            const err: any = new Error(evt.error || 'Erro no modelo local.');
+            if (evt.code) err.code = evt.code;
+            throw err;
+          }
+          if (evt.type === 'warning' && typeof evt.text === 'string') {
+            warningMsg = warningMsg ? `${warningMsg} · ${evt.text}` : evt.text;
+          }
           if (evt.type === 'delta' && typeof evt.text === 'string') reply += evt.text;
-          if (evt.type === 'done' && evt.model) usedModel = String(evt.model);
+          if (evt.type === 'done') {
+            if (evt.model) usedModel = String(evt.model);
+            if (typeof evt.warning === 'string' && !warningMsg) warningMsg = evt.warning;
+          }
         } catch (parseErr: any) {
           if (parseErr instanceof SyntaxError) continue;
           throw parseErr;
@@ -217,6 +232,7 @@ export async function runUnifiedAgentRequest(
       openedUrls: [],
       aborted: false,
       summary: 'Processado localmente no computador.',
+      ...(warningMsg ? { warning: warningMsg } : {}),
       usage: {
         promptTokens: 0,
         completionTokens: 0,

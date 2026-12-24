@@ -27,6 +27,7 @@ import {
 import type {
   BackgroundTask,
   GeneratedArtifact,
+  LocalModelEntry,
   TaskProgressStep,
   TaskScreenshot,
   TokenUsageBadge,
@@ -150,19 +151,32 @@ export function ChatView({
     needsSettings?: boolean;
   } | null>(null);
   const [localRuntimeStatus, setLocalRuntimeStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [activeLocalMeta, setActiveLocalMeta] = useState<LocalModelEntry | null>(null);
 
   useEffect(() => {
-    if (settings.selectedAiProvider !== 'local') return;
+    if (settings.selectedAiProvider !== 'local') {
+      setActiveLocalMeta(null);
+      return;
+    }
     let cancelled = false;
     const probe = async () => {
       try {
-        const res = await fetch('/api/local-models/runtime');
+        const res = await fetch('/api/local-models/overview');
         const data = await res.json().catch(() => ({}));
         if (!cancelled) {
-          setLocalRuntimeStatus(res.ok && data?.runtime?.ollamaRunning ? 'online' : 'offline');
+          const online = Boolean(res.ok && data?.runtime?.ollamaRunning);
+          setLocalRuntimeStatus(online ? 'online' : 'offline');
+          const lib: LocalModelEntry[] = Array.isArray(data?.library) ? data.library : [];
+          const match = lib.find(
+            (m) => m.id === settings.selectedAiModel || m.ollamaTag === settings.selectedAiModel
+          );
+          setActiveLocalMeta(match || null);
         }
       } catch {
-        if (!cancelled) setLocalRuntimeStatus('offline');
+        if (!cancelled) {
+          setLocalRuntimeStatus('offline');
+          setActiveLocalMeta(null);
+        }
       }
     };
     setLocalRuntimeStatus('checking');
@@ -172,7 +186,7 @@ export function ChatView({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [settings.selectedAiProvider]);
+  }, [settings.selectedAiProvider, settings.selectedAiModel]);
 
   const speechRef = useRef<SpeechHandle | null>(null);
   const inputBaseRef = useRef<string>('');
@@ -228,6 +242,19 @@ export function ChatView({
           setFriendlyError({ message: `"${file.name}" excede o limite de 15 MB.` });
           continue;
         }
+        const isImageFile = /^image\//i.test(file.type) || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+        if (
+          settings.selectedAiProvider === 'local' &&
+          isImageFile &&
+          activeLocalMeta &&
+          !activeLocalMeta.supportsVision
+        ) {
+          setFriendlyError({
+            message: `O modelo local "${activeLocalMeta.ollamaTag || activeLocalMeta.name}" é somente texto/código e não suporta imagens (${file.name}). Ative um modelo com badge VISÃO em Modelos Grátis.`,
+            needsSettings: true,
+          });
+          continue;
+        }
         const dataBase64 = await fileToBase64(file);
         const res = await fetch('/api/workspace/upload', {
           method: 'POST',
@@ -265,6 +292,19 @@ export function ChatView({
       setUploading(true);
       try {
         for (const f of picked.files) {
+          const isImageFile = /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(f.name || ''));
+          if (
+            settings.selectedAiProvider === 'local' &&
+            isImageFile &&
+            activeLocalMeta &&
+            !activeLocalMeta.supportsVision
+          ) {
+            setFriendlyError({
+              message: `O modelo local "${activeLocalMeta.ollamaTag || activeLocalMeta.name}" é somente texto/código e não suporta imagens (${f.name}). Ative um modelo com badge VISÃO em Modelos Grátis.`,
+              needsSettings: true,
+            });
+            continue;
+          }
           const res = await fetch('/api/workspace/upload', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -661,7 +701,7 @@ export function ChatView({
               : 'border-emerald-800/70 bg-emerald-950/25 text-emerald-100'
           }`}
         >
-          <span className="inline-flex items-center gap-2 font-semibold">
+          <span className="inline-flex flex-wrap items-center gap-2 font-semibold">
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
                 localRuntimeStatus === 'online'
@@ -679,9 +719,14 @@ export function ChatView({
                   ? 'Ollama desconectado (inicie o runtime local)'
                   : 'Verificando conexão local...'}
             </span>
+            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-black/30 border border-emerald-700/40">
+              Texto · Docs
+              {activeLocalMeta?.supportsVision ? ' · VISÃO' : ' · Sem visão'}
+              {activeLocalMeta?.capabilities?.includes('tools') ? ' · Ferramentas' : ''}
+            </span>
           </span>
-          <span className="text-[10px] font-mono opacity-90 truncate max-w-[200px]">
-            {settings.selectedAiModel || 'Sem modelo selecionado'}
+          <span className="text-[10px] font-mono opacity-90 truncate max-w-[240px]">
+            {activeLocalMeta?.ollamaTag || activeLocalMeta?.name || settings.selectedAiModel || 'Sem modelo selecionado'}
           </span>
         </div>
       ) : (
@@ -1232,7 +1277,13 @@ export function ChatView({
             onClick={() => void handleAttachClick()}
             className="p-2.5 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-800/80 disabled:opacity-50 transition-colors shrink-0"
             aria-label="Anexar arquivo"
-            title="Anexar arquivo (PDF, imagem, código, doc, ZIP)"
+            title={
+              settings.selectedAiProvider === 'local'
+                ? activeLocalMeta?.supportsVision
+                  ? 'Anexar imagem, documento de texto ou código (modelo local com VISÃO)'
+                  : 'Anexar documento de texto ou código (modelo local atual não suporta imagens)'
+                : 'Anexar arquivo (PDF, imagem, código, doc, ZIP)'
+            }
           >
             {uploading ? (
               <Loader2 className="w-5 h-5 animate-spin text-red-400" />

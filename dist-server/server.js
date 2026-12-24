@@ -84256,8 +84256,224 @@ import fs7 from "node:fs";
 import os2 from "node:os";
 import path6 from "node:path";
 import { execFile } from "node:child_process";
-var OLLAMA_ENDPOINT = "http://127.0.0.1:11434";
+function getOllamaEndpoint() {
+  const configured = (process.env.OLLAMA_HOST || process.env.TROPA_OLLAMA_ENDPOINT || "").trim();
+  if (!configured) return "http://127.0.0.1:11434";
+  const normalized = /^https?:\/\//i.test(configured) ? configured : `http://${configured}`;
+  return normalized.replace(/\/+$/, "");
+}
+var OLLAMA_ENDPOINT = getOllamaEndpoint();
 var OLLAMA_INSTALL_URL = "https://ollama.com/download/windows";
+function validateOllamaTag(raw) {
+  const tag = String(raw || "").trim();
+  if (!tag) return { ok: false, error: "Informe o nome do modelo Ollama (ex.: mistral:7b, llava:7b, gemma3:4b)." };
+  if (tag.length > 140) return { ok: false, error: "Nome de modelo muito longo." };
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]*(?::[a-zA-Z0-9._-]+)?$/.test(tag)) {
+    return {
+      ok: false,
+      error: `Nome de modelo inv\xE1lido ("${tag}"). Use o formato oficial do Ollama (ex.: modelo ou modelo:tag).`
+    };
+  }
+  return { ok: true, tag };
+}
+function parseParameterCountBillions(parameterSize) {
+  if (!parameterSize) return null;
+  const m2 = String(parameterSize).trim().match(/^([\d.]+)\s*([bmkt])/i);
+  if (!m2) return null;
+  const num = Number(m2[1]);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const unit = m2[2].toLowerCase();
+  if (unit === "b") return num;
+  if (unit === "m") return num / 1e3;
+  if (unit === "k") return num / 1e6;
+  if (unit === "t") return num * 1e3;
+  return null;
+}
+function estimateRuntimeRamBytes(params) {
+  const disk = Math.max(0, Number(params.sizeBytes) || 0);
+  const visionOverhead = params.supportsVision ? 900 * 1024 ** 2 : 0;
+  const ctx = Math.min(Math.max(2048, Number(params.contextLength) || 4096), 32768);
+  const kvCacheOverhead = Math.round(ctx / 4096 * 550 * 1024 ** 2);
+  const baseOsBuffer = 750 * 1024 ** 2;
+  if (disk > 0) {
+    return Math.round(disk * 1.28 + visionOverhead + kvCacheOverhead + baseOsBuffer);
+  }
+  const paramB = parseParameterCountBillions(params.parameterSize);
+  if (paramB !== null) {
+    return Math.round(paramB * 0.72 * 1024 ** 3 + visionOverhead + kvCacheOverhead + baseOsBuffer);
+  }
+  if (params.approxRamGbHint && params.approxRamGbHint > 0) {
+    return Math.round(params.approxRamGbHint * 1024 ** 3);
+  }
+  return Math.round(4 * 1024 ** 3);
+}
+function evaluateModelCompatibility(params, hardware) {
+  const estimatedRuntimeRamBytes = estimateRuntimeRamBytes(params);
+  const estimatedDiskBytes = Math.round(Math.max(params.sizeBytes || 0, 500 * 1024 ** 2) * 1.15);
+  const risks = [];
+  const vramTotal = hardware.gpuVramTotalBytes || 0;
+  const vramFree = hardware.gpuVramFreeBytes || 0;
+  const ramTotal = hardware.ramTotalBytes || 0;
+  const ramFree = hardware.ramFreeBytes || 0;
+  const diskFree = hardware.diskFreeBytes || 0;
+  const hasGpu = Boolean(hardware.gpuName && vramTotal > 0);
+  const fitsInGpu = hasGpu && vramTotal >= estimatedRuntimeRamBytes * 0.92;
+  const usesGpu = hasGpu && (vramFree >= params.sizeBytes * 0.7 || vramTotal >= params.sizeBytes * 0.8);
+  if (diskFree > 0 && diskFree < estimatedDiskBytes) {
+    risks.push(
+      `Espa\xE7o em disco insuficiente: precisa de ~${formatBytesHuman(estimatedDiskBytes)}, dispon\xEDvel ${formatBytesHuman(diskFree)}.`
+    );
+  }
+  if (!hasGpu) {
+    risks.push("Sem GPU NVIDIA com VRAM detectada \u2014 execu\xE7\xE3o em CPU pode ser mais lenta.");
+  } else if (!fitsInGpu && vramTotal > 0) {
+    risks.push(
+      `VRAM total (${formatBytesHuman(vramTotal)}) abaixo do ideal (~${formatBytesHuman(estimatedRuntimeRamBytes)}): parte do modelo usar\xE1 RAM do sistema.`
+    );
+  }
+  let level = "green";
+  let label = "Adequado para testar";
+  let explanation = "";
+  if (diskFree > 0 && diskFree < params.sizeBytes) {
+    level = "red";
+    label = "Espa\xE7o insuficiente";
+    explanation = `O disco livre (${formatBytesHuman(diskFree)}) parece menor que o tamanho do modelo (${formatBytesHuman(params.sizeBytes)}).`;
+  } else if (estimatedRuntimeRamBytes > ramTotal * 0.95 && !fitsInGpu) {
+    level = "red";
+    label = "Recursos insuficientes";
+    explanation = `Execu\xE7\xE3o estimada em ~${formatBytesHuman(estimatedRuntimeRamBytes)}, acima da RAM total dispon\xEDvel (${formatBytesHuman(ramTotal)}). Pode falhar ao carregar ou travar o sistema.`;
+    risks.push("Risco alto de falta de mem\xF3ria (OOM) ou lentid\xE3o extrema por pagina\xE7\xE3o em disco.");
+  } else if (fitsInGpu || ramFree >= estimatedRuntimeRamBytes && ramTotal >= estimatedRuntimeRamBytes * 1.15) {
+    level = "green";
+    label = "Adequado para testar";
+    explanation = fitsInGpu ? `GPU ${hardware.gpuName} (${formatBytesHuman(vramTotal)} VRAM) comporta bem a execu\xE7\xE3o estimada (~${formatBytesHuman(estimatedRuntimeRamBytes)}).` : `RAM total (${formatBytesHuman(ramTotal)}) e livre (${formatBytesHuman(ramFree)}) atendem \xE0 execu\xE7\xE3o estimada (~${formatBytesHuman(estimatedRuntimeRamBytes)}).`;
+  } else {
+    level = "yellow";
+    label = "Pode funcionar com limita\xE7\xF5es";
+    explanation = `Mem\xF3ria apertada: execu\xE7\xE3o estimada em ~${formatBytesHuman(estimatedRuntimeRamBytes)} vs RAM livre ${formatBytesHuman(ramFree)} (${formatBytesHuman(ramTotal)} total). Pode apresentar lentid\xE3o.`;
+    risks.push("Feche programas pesados ou reduza o tamanho do contexto para melhor desempenho.");
+  }
+  return {
+    level,
+    label,
+    explanation,
+    estimatedRuntimeRamBytes,
+    estimatedDiskBytes,
+    usesGpu,
+    risks,
+    allowUserTest: true
+    // Never hard-block models purely on heuristic estimates!
+  };
+}
+async function inspectOllamaModelShow(tag) {
+  try {
+    const res = await fetch(`${OLLAMA_ENDPOINT}/api/show`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: tag }),
+      signal: AbortSignal.timeout(4500)
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    if (!data || typeof data !== "object") return null;
+    const details = data.details || {};
+    const modelInfo = data.model_info && typeof data.model_info === "object" ? data.model_info : {};
+    const rawCaps = Array.isArray(data.capabilities) ? data.capabilities.map((c) => String(c || "").toLowerCase()).filter(Boolean) : [];
+    const families = Array.isArray(details.families) ? details.families.map((f3) => String(f3 || "").toLowerCase()).filter(Boolean) : details.family ? [String(details.family).toLowerCase()] : [];
+    const architecture = String(
+      modelInfo["general.architecture"] || details.family || families[0] || "ollama"
+    ).trim();
+    const family = String(details.family || families[0] || architecture || "Ollama").trim();
+    const parameterSize = typeof details.parameter_size === "string" && details.parameter_size.trim() ? details.parameter_size.trim() : null;
+    const quantization = typeof details.quantization_level === "string" && details.quantization_level.trim() ? details.quantization_level.trim() : "Gerenciada pelo Ollama";
+    const license = typeof data.license === "string" && data.license.trim() ? data.license.trim().slice(0, 140) : void 0;
+    let contextLength = null;
+    for (const [k, v] of Object.entries(modelInfo)) {
+      if (/context_length$/i.test(k) && typeof v === "number" && Number.isFinite(v) && v > 0) {
+        contextLength = v;
+        break;
+      }
+    }
+    const hasCapVision = rawCaps.includes("vision");
+    const hasProjectorInfo = Boolean(
+      data.projector_info && typeof data.projector_info === "object" && Object.keys(data.projector_info).length > 0
+    );
+    const hasModelInfoVision = Object.keys(modelInfo).some(
+      (k) => /(\.vision\.|^clip\.|vision_tower|mm_projector|image_token)/i.test(k)
+    );
+    const hasVisionFamily = families.some(
+      (f3) => VISION_ARCHITECTURES.has(f3) || /vision|vl|llava|clip|pixtral|moondream|minicpm|gemma3/i.test(f3)
+    );
+    const evidenceParts = [];
+    if (hasCapVision) evidenceParts.push('capabilities inclui "vision"');
+    if (hasProjectorInfo) evidenceParts.push("projector_info multimodal presente");
+    if (hasModelInfoVision) evidenceParts.push("metadados de vis\xE3o presentes em model_info");
+    if (hasVisionFamily && (hasCapVision || hasProjectorInfo || hasModelInfoVision || /clip|mllama|llava|vl/i.test(families.join(" ")))) {
+      evidenceParts.push(`fam\xEDlia multimodal (${families.join(", ")})`);
+    }
+    const supportsVision = hasCapVision || hasProjectorInfo || hasModelInfoVision || families.some((f3) => f3 === "clip" || f3 === "mllama" || f3 === "llava" || /vl$/i.test(f3));
+    const visionEvidence = supportsVision ? `Confirmado via Ollama /api/show: ${evidenceParts.join(" + ") || "metadados multimodais detectados"}.` : "Metadados do /api/show n\xE3o indicam suporte a vis\xE3o (modelo textual).";
+    const caps = /* @__PURE__ */ new Set();
+    if (rawCaps.includes("embedding") || /embed/i.test(architecture)) {
+      caps.add("embedding");
+    } else {
+      caps.add("text");
+    }
+    if (supportsVision) {
+      caps.add("vision");
+      caps.add("multimodal");
+    }
+    const hasCapTools = rawCaps.includes("tools");
+    const templateStr = typeof data.template === "string" ? data.template : "";
+    const templateHasTools = /(\.Tools\b|<tool_call>|tool_calls)/i.test(templateStr);
+    if (hasCapTools || templateHasTools) {
+      caps.add("tools");
+    }
+    if (rawCaps.includes("thinking") || /think/i.test(templateStr) || /\br1\b|qwq|thinking/i.test(tag)) {
+      caps.add("thinking");
+    }
+    if (rawCaps.includes("audio") || Object.keys(modelInfo).some((k) => /\.audio\./i.test(k))) {
+      caps.add("audio");
+      caps.add("multimodal");
+    }
+    if (/coder|codellama|codegemma|starcoder|deepseek-coder|qwen.*coder|devstral/i.test(`${tag} ${family}`)) {
+      caps.add("code");
+    }
+    return {
+      ok: true,
+      family,
+      families,
+      parameterSize,
+      quantization,
+      architecture,
+      contextLength,
+      license,
+      rawCapabilities: rawCaps,
+      capabilities: Array.from(caps),
+      supportsVision,
+      visionEvidence,
+      metadataSource: "ollama_show"
+    };
+  } catch {
+    return null;
+  }
+}
+async function probeOllamaTagsFull() {
+  try {
+    const tagsRes = await fetch(`${OLLAMA_ENDPOINT}/api/tags`, { signal: AbortSignal.timeout(3e3) });
+    if (!tagsRes.ok) return [];
+    const data = await tagsRes.json().catch(() => ({}));
+    if (!Array.isArray(data?.models)) return [];
+    return data.models.map((m2) => ({
+      name: String(m2?.name || m2?.model || "").trim(),
+      size: Number(m2?.size || 0),
+      modifiedAt: typeof m2?.modified_at === "string" ? m2.modified_at : void 0,
+      details: m2?.details && typeof m2.details === "object" ? m2.details : void 0
+    })).filter((m2) => Boolean(m2.name));
+  } catch {
+    return [];
+  }
+}
 var DANGEROUS_EXTENSIONS = /* @__PURE__ */ new Set([
   ".bat",
   ".cmd",
@@ -84665,6 +84881,7 @@ async function getHardwareInfo() {
   } catch {
   }
   const gpu = await probeNvidiaGpu();
+  const cpus = os2.cpus() || [];
   return {
     platform: process.platform,
     arch: process.arch,
@@ -84675,7 +84892,8 @@ async function getHardwareInfo() {
     gpuName: gpu?.name || null,
     gpuVramTotalBytes: gpu?.totalBytes ?? null,
     gpuVramFreeBytes: gpu?.freeBytes ?? null,
-    cpuCores: os2.cpus()?.length || 1
+    cpuCores: cpus.length || 1,
+    cpuModel: cpus[0]?.model ? String(cpus[0].model).trim() : null
   };
 }
 async function detectLocalRuntime() {
@@ -85601,29 +85819,59 @@ async function startCatalogDownloadJob(catalogId) {
   if (!item) {
     return { ok: false, error: "Modelo n\xE3o encontrado no cat\xE1logo oficial." };
   }
+  return startOllamaPullJob({
+    ollamaTag: item.ollamaTag,
+    displayName: item.name,
+    catalogId: item.id,
+    approxSizeBytes: item.approxSizeBytes,
+    approxRamGb: item.approxRamGb,
+    officialUrl: item.officialUrl,
+    license: item.license
+  });
+}
+async function startOllamaPullJob(params) {
+  const validated = validateOllamaTag(params.ollamaTag);
+  if (!validated.ok) return { ok: false, error: validated.error };
+  const tag = validated.tag;
+  const cat = params.catalogId ? OFFICIAL_LOCAL_CATALOG.find((c) => c.id === params.catalogId) : OFFICIAL_LOCAL_CATALOG.find((c) => c.ollamaTag === tag);
+  const displayName = (params.displayName || cat?.name || tag).trim();
   const runtime = await detectLocalRuntime();
-  if (item.downloadMode === "ollama_pull" && !runtime.ollamaRunning) {
+  if (!runtime.ollamaRunning) {
     return {
       ok: false,
-      error: `Para baixar "${item.name}" diretamente, o Ollama precisa estar instalado e rodando (${OLLAMA_INSTALL_URL}).`
+      error: `Para baixar "${displayName}" (${tag}), o Ollama precisa estar instalado e rodando (${OLLAMA_INSTALL_URL}).`
     };
+  }
+  const hardware = await getHardwareInfo();
+  const approxSize = params.approxSizeBytes || cat?.approxSizeBytes || 0;
+  if (hardware.diskFreeBytes > 0 && approxSize > 0 && hardware.diskFreeBytes < approxSize) {
+    return {
+      ok: false,
+      error: `Espa\xE7o livre insuficiente em disco: dispon\xEDvel ${formatBytesHuman(hardware.diskFreeBytes)}, estimado para "${displayName}": ${formatBytesHuman(approxSize)}.`
+    };
+  }
+  for (const existing of activeJobs.values()) {
+    if (existing.ollamaTag === tag && (existing.status === "running" || existing.status === "verifying")) {
+      return { ok: true, job: existing };
+    }
   }
   const jobId = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const job = {
     id: jobId,
     kind: "download",
-    modelName: item.name,
+    modelName: displayName,
+    ollamaTag: tag,
     status: "running",
     progressPct: 0,
     bytesDone: 0,
-    bytesTotal: item.approxSizeBytes,
+    bytesTotal: approxSize,
     speedBytesPerSec: 0,
-    message: `Iniciando download oficial (${item.ollamaTag})...`,
+    message: `Conectando ao Ollama para baixar "${tag}"...`,
     startedAt: (/* @__PURE__ */ new Date()).toISOString(),
     updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
     canPause: true,
     canResume: true,
-    catalogId: item.id
+    catalogId: params.catalogId || cat?.id
   };
   activeJobs.set(jobId, job);
   persistJobs();
@@ -85638,11 +85886,14 @@ async function startCatalogDownloadJob(catalogId) {
       const res = await fetch(`${OLLAMA_ENDPOINT}/api/pull`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: item.ollamaTag, stream: true }),
+        body: JSON.stringify({ model: tag, stream: true }),
         signal: abortCtrl.signal
       });
       if (!res.ok || !res.body) {
-        throw new Error(`Erro HTTP ${res.status} ao iniciar download no Ollama.`);
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(
+          errBody?.error || `Erro HTTP ${res.status} ao iniciar download de "${tag}" no Ollama.`
+        );
       }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -85673,47 +85924,84 @@ async function startCatalogDownloadJob(catalogId) {
             job.speedBytesPerSec = Math.round(evt.completed / elapsed);
           }
           job.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-          if (Date.now() - lastPersist > 800) {
+          if (Date.now() - lastPersist > 650) {
             lastPersist = Date.now();
             persistJobs();
           }
         }
       }
-      const modelId = `ollama-${sanitizeId(item.ollamaTag)}`;
+      job.status = "verifying";
+      job.progressPct = 99;
+      job.message = `Confirmando instala\xE7\xE3o real de "${tag}" no Ollama...`;
+      job.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      persistJobs();
+      const tagsNow = await probeOllamaTagsFull();
+      const normalizedTarget = tag.includes(":") ? tag : `${tag}:latest`;
+      const installedTagObj = tagsNow.find((t2) => t2.name === tag || t2.name === normalizedTarget);
+      if (!installedTagObj) {
+        throw new Error(
+          `O download terminou, mas "${tag}" n\xE3o apareceu em /api/tags do Ollama. Verifique espa\xE7o em disco ou tente novamente.`
+        );
+      }
+      const realTag = installedTagObj.name;
+      const showInfo = await inspectOllamaModelShow(realTag);
+      const sizeBytes = installedTagObj.size || job.bytesTotal || approxSize;
+      const supportsVision = showInfo ? showInfo.supportsVision : Boolean(cat?.supportsVision);
+      const capabilities = showInfo ? showInfo.capabilities : cat?.capabilities || ["text"];
+      const compat = evaluateModelCompatibility(
+        {
+          sizeBytes,
+          supportsVision,
+          parameterSize: showInfo?.parameterSize || installedTagObj.details?.parameter_size || null,
+          contextLength: showInfo?.contextLength || null,
+          approxRamGbHint: params.approxRamGb || cat?.approxRamGb
+        },
+        await getHardwareInfo()
+      );
+      const modelId = `ollama-${sanitizeId(realTag)}`;
       const entry = {
         id: modelId,
-        name: item.name,
-        family: item.developer,
-        version: item.ollamaTag,
-        quantization: "Gerenciada pelo Ollama",
-        architecture: "ollama",
+        name: cat?.name || realTag,
+        family: showInfo?.family || installedTagObj.details?.family || cat?.developer || "Ollama",
+        families: showInfo?.families || installedTagObj.details?.families || void 0,
+        version: realTag,
+        quantization: showInfo?.quantization || installedTagObj.details?.quantization_level || "Gerenciada pelo Ollama",
+        architecture: showInfo?.architecture || installedTagObj.details?.family || "ollama",
+        parameterSize: showInfo?.parameterSize || installedTagObj.details?.parameter_size || null,
+        contextLength: showInfo?.contextLength || null,
+        rawCapabilities: showInfo?.rawCapabilities || void 0,
+        metadataSource: showInfo ? "ollama_show" : "catalog_fallback",
         format: "ollama_managed",
         runtime: "ollama",
-        ollamaTag: item.ollamaTag,
-        capabilities: item.capabilities,
-        supportsVision: item.supportsVision,
-        visionEvidence: item.supportsVision ? "Suporte multimodal oficial confirmado no cat\xE1logo Ollama." : "Modelo somente texto.",
-        sizeBytes: job.bytesTotal || item.approxSizeBytes,
-        estimatedRamBytes: Math.round(item.approxRamGb * 1024 ** 3),
+        ollamaTag: realTag,
+        capabilities,
+        supportsVision,
+        visionEvidence: showInfo ? showInfo.visionEvidence : supportsVision ? "Suporte multimodal informado pelo cat\xE1logo (execute /api/show ou teste para confirmar)." : "Metadados ainda n\xE3o confirmados.",
+        sizeBytes,
+        estimatedRamBytes: compat.estimatedRuntimeRamBytes,
+        compatibility: compat,
         managedPath: path6.join(getModelsRootDir(), modelId),
         entryFileRelative: null,
         mmprojRelativePath: null,
         sha256: null,
         integrityStatus: "structural_only",
-        integrityNote: "Baixado e verificado pelo gerenciador oficial do Ollama.",
+        integrityNote: "Baixado e confirmado em /api/tags do Ollama local.",
         status: "ready",
         sourceOrigin: "download_ollama",
-        sourceUrl: item.officialUrl,
-        license: item.license,
-        installedAt: (/* @__PURE__ */ new Date()).toISOString()
+        sourceUrl: params.officialUrl || cat?.officialUrl || `https://ollama.com/library/${realTag.split(":")[0]}`,
+        license: showInfo?.license || params.license || cat?.license,
+        installedAt: installedTagObj.modifiedAt || (/* @__PURE__ */ new Date()).toISOString()
       };
-      const lib = readLibrary().filter((m2) => m2.id !== entry.id);
+      const lib = readLibrary().filter((m2) => m2.id !== entry.id && m2.ollamaTag !== realTag);
       lib.unshift(entry);
       writeLibrary(lib);
       job.status = "completed";
       job.progressPct = 100;
+      job.bytesDone = sizeBytes;
+      job.bytesTotal = sizeBytes;
       job.resultModelId = entry.id;
-      job.message = "Download conclu\xEDdo e modelo pronto para uso offline!";
+      job.ollamaTag = realTag;
+      job.message = `Instalado e confirmado no Ollama (${realTag}).`;
       job.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
       persistJobs();
     } catch (err) {
@@ -85755,10 +86043,17 @@ function controlTransferJob(jobId, action) {
     return { ok: true, job };
   }
   if (action === "resume") {
-    if (job.kind === "download" && job.catalogId) {
+    if (job.kind === "download" && (job.catalogId || job.ollamaTag)) {
+      const catId = job.catalogId;
+      const tag = job.ollamaTag;
+      const name = job.modelName;
       activeJobs.delete(jobId);
       persistJobs();
-      void startCatalogDownloadJob(job.catalogId);
+      if (catId) {
+        void startCatalogDownloadJob(catId);
+      } else if (tag) {
+        void startOllamaPullJob({ ollamaTag: tag, displayName: name });
+      }
       return { ok: true, job };
     }
     if (job.kind === "import" && job.sourcePath) {
@@ -85793,29 +86088,76 @@ async function unloadLocalModel(modelId) {
 }
 async function removeLocalModel(modelId) {
   const lib = readLibrary();
-  const idx = lib.findIndex((m2) => m2.id === modelId);
-  if (idx === -1) return { ok: false, error: "Modelo n\xE3o encontrado." };
+  const idx = lib.findIndex((m2) => m2.id === modelId || m2.ollamaTag === modelId);
+  if (idx === -1) return { ok: false, error: "Modelo n\xE3o encontrado na biblioteca." };
   const model = lib[idx];
+  let ollamaConfirmedRemoved = true;
   if (model.ollamaTag) {
-    await unloadLocalModel(model.id).catch(() => {
-    });
-    await fetch(`${OLLAMA_ENDPOINT}/api/delete`, {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: model.ollamaTag }),
-      signal: AbortSignal.timeout(1e4)
-    }).catch(() => {
-    });
+    const runtime = await detectLocalRuntime();
+    const tagPresentBefore = runtime.ollamaRunning && runtime.installedTags.includes(model.ollamaTag);
+    if (runtime.ollamaRunning && tagPresentBefore) {
+      await unloadLocalModel(model.id).catch(() => {
+      });
+      try {
+        const delRes = await fetch(`${OLLAMA_ENDPOINT}/api/delete`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: model.ollamaTag }),
+          signal: AbortSignal.timeout(15e3)
+        });
+        if (!delRes.ok && delRes.status !== 404) {
+          const errBody = await delRes.json().catch(() => ({}));
+          return {
+            ok: false,
+            error: `Ollama recusou excluir "${model.ollamaTag}": ${errBody?.error || `HTTP ${delRes.status}`}.`
+          };
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          error: `N\xE3o foi poss\xEDvel remover "${model.ollamaTag}" do Ollama: ${err?.message || "falha de comunica\xE7\xE3o"}.`
+        };
+      }
+      const tagsAfter = await probeOllamaTagsFull();
+      if (tagsAfter.some((t2) => t2.name === model.ollamaTag)) {
+        return {
+          ok: false,
+          error: `A exclus\xE3o foi solicitada, mas "${model.ollamaTag}" ainda consta instalado no Ollama.`
+        };
+      }
+      ollamaConfirmedRemoved = true;
+    } else if (!runtime.ollamaRunning && (model.sourceOrigin === "ollama_detected" || model.sourceOrigin === "download_ollama")) {
+      return {
+        ok: false,
+        error: `Para remover "${model.ollamaTag}" completamente do disco, inicie o Ollama em 127.0.0.1:11434 e tente novamente.`
+      };
+    }
   }
   const root = getModelsRootDir();
-  if (model.managedPath && isConfinedToDir(model.managedPath, root) && model.managedPath !== root) {
+  const remaining = lib.filter((_, i2) => i2 !== idx);
+  const pathSharedByOther = remaining.some((other) => other.managedPath && other.managedPath === model.managedPath);
+  if (!pathSharedByOther && model.managedPath && isConfinedToDir(model.managedPath, root) && model.managedPath !== root) {
     if (fs7.existsSync(model.managedPath)) {
       fs7.rmSync(model.managedPath, { recursive: true, force: true });
     }
   }
-  lib.splice(idx, 1);
-  writeLibrary(lib);
-  return { ok: true };
+  for (const [jid, job] of activeJobs.entries()) {
+    const matchesModel = job.resultModelId === model.id || model.ollamaTag && job.ollamaTag === model.ollamaTag || job.modelName === model.name;
+    if (matchesModel && job.status !== "running") {
+      if (job.stagingPath && isConfinedToDir(job.stagingPath, getStagingDir()) && fs7.existsSync(job.stagingPath)) {
+        fs7.rmSync(job.stagingPath, { recursive: true, force: true });
+      }
+      activeJobs.delete(jid);
+    }
+  }
+  persistJobs();
+  writeLibrary(remaining);
+  return {
+    ok: true,
+    removedId: model.id,
+    removedTag: model.ollamaTag,
+    ollamaConfirmedRemoved
+  };
 }
 async function testLocalModel(modelId) {
   const testedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -85946,46 +86288,120 @@ function resolveLocalModelByIdOrTag(idOrTag) {
   return lib.find((m2) => m2.id === idOrTag || m2.ollamaTag === idOrTag);
 }
 async function syncOllamaModelsIntoLibrary() {
-  const runtime = await detectLocalRuntime();
-  const lib = readLibrary();
-  if (!runtime.ollamaRunning) return lib;
+  const [runtime, hardware] = await Promise.all([detectLocalRuntime(), getHardwareInfo()]);
+  let lib = readLibrary();
+  if (!runtime.ollamaRunning) {
+    return lib.map((m2) => ({
+      ...m2,
+      compatibility: evaluateModelCompatibility(
+        {
+          sizeBytes: m2.sizeBytes,
+          supportsVision: m2.supportsVision,
+          parameterSize: m2.parameterSize,
+          contextLength: m2.contextLength
+        },
+        hardware
+      )
+    }));
+  }
+  const tagInfos = await probeOllamaTagsFull();
+  const installedSet = new Set(tagInfos.map((t2) => t2.name));
   let changed = false;
-  for (const tag of runtime.installedTags) {
-    if (!lib.some((m2) => m2.ollamaTag === tag)) {
-      const cat = OFFICIAL_LOCAL_CATALOG.find((c) => c.ollamaTag === tag);
-      lib.push({
+  const beforeLen = lib.length;
+  lib = lib.filter((m2) => {
+    if ((m2.sourceOrigin === "ollama_detected" || m2.sourceOrigin === "download_ollama") && m2.ollamaTag) {
+      return installedSet.has(m2.ollamaTag);
+    }
+    return true;
+  });
+  if (lib.length !== beforeLen) changed = true;
+  for (const info of tagInfos) {
+    const tag = info.name;
+    const cat = OFFICIAL_LOCAL_CATALOG.find((c) => c.ollamaTag === tag);
+    const isLoaded = runtime.loadedModels.some((lm) => lm.name === tag);
+    let existing = lib.find((m2) => m2.ollamaTag === tag);
+    const needsMetadataRefresh = !existing || existing.metadataSource !== "ollama_show" || existing.sizeBytes !== info.size;
+    const showInfo = needsMetadataRefresh ? await inspectOllamaModelShow(tag) : null;
+    if (!existing) {
+      const sizeBytes = info.size || cat?.approxSizeBytes || 0;
+      const supportsVision = showInfo ? showInfo.supportsVision : Boolean(cat?.supportsVision);
+      const capabilities = showInfo ? showInfo.capabilities : cat?.capabilities || ["text"];
+      const compat = evaluateModelCompatibility(
+        {
+          sizeBytes,
+          supportsVision,
+          parameterSize: showInfo?.parameterSize || info.details?.parameter_size || null,
+          contextLength: showInfo?.contextLength || null,
+          approxRamGbHint: cat?.approxRamGb
+        },
+        hardware
+      );
+      existing = {
         id: `ollama-${sanitizeId(tag)}`,
         name: cat?.name || tag,
-        family: cat?.developer || "Ollama",
+        family: showInfo?.family || info.details?.family || cat?.developer || "Ollama",
+        families: showInfo?.families || info.details?.families || void 0,
         version: tag,
-        quantization: "Gerenciada pelo Ollama",
-        architecture: "ollama",
+        quantization: showInfo?.quantization || info.details?.quantization_level || "Gerenciada pelo Ollama",
+        architecture: showInfo?.architecture || info.details?.family || "ollama",
+        parameterSize: showInfo?.parameterSize || info.details?.parameter_size || null,
+        contextLength: showInfo?.contextLength || null,
+        rawCapabilities: showInfo?.rawCapabilities || void 0,
+        metadataSource: showInfo ? "ollama_show" : "catalog_fallback",
         format: "ollama_managed",
         runtime: "ollama",
         ollamaTag: tag,
-        capabilities: cat?.capabilities || ["text"],
-        supportsVision: Boolean(cat?.supportsVision),
-        visionEvidence: cat?.supportsVision ? "Suporte multimodal oficial confirmado." : "N\xE3o identificado (execute um teste de vis\xE3o se o modelo for multimodal).",
-        sizeBytes: cat?.approxSizeBytes || 0,
-        estimatedRamBytes: Math.round((cat?.approxRamGb || 4) * 1024 ** 3),
+        capabilities,
+        supportsVision,
+        visionEvidence: showInfo ? showInfo.visionEvidence : "Aguardando verifica\xE7\xE3o de metadados via /api/show.",
+        sizeBytes,
+        estimatedRamBytes: compat.estimatedRuntimeRamBytes,
+        compatibility: compat,
         managedPath: path6.join(getModelsRootDir(), `ollama-${sanitizeId(tag)}`),
         entryFileRelative: null,
         mmprojRelativePath: null,
         sha256: null,
         integrityStatus: "structural_only",
-        integrityNote: "Detectado automaticamente no Ollama local.",
-        status: runtime.loadedModels.some((lm) => lm.name === tag) ? "loaded" : "ready",
+        integrityNote: "Detectado dinamicamente no Ollama local.",
+        status: isLoaded ? "loaded" : "ready",
         sourceOrigin: "ollama_detected",
-        license: cat?.license,
-        installedAt: (/* @__PURE__ */ new Date()).toISOString()
-      });
+        license: showInfo?.license || cat?.license,
+        installedAt: info.modifiedAt || (/* @__PURE__ */ new Date()).toISOString()
+      };
+      lib.push(existing);
       changed = true;
+    } else {
+      if (showInfo) {
+        existing.family = showInfo.family || existing.family;
+        existing.families = showInfo.families;
+        existing.architecture = showInfo.architecture || existing.architecture;
+        existing.quantization = showInfo.quantization || existing.quantization;
+        existing.parameterSize = showInfo.parameterSize || info.details?.parameter_size || existing.parameterSize || null;
+        existing.contextLength = showInfo.contextLength ?? existing.contextLength ?? null;
+        existing.rawCapabilities = showInfo.rawCapabilities;
+        existing.capabilities = showInfo.capabilities;
+        existing.supportsVision = showInfo.supportsVision;
+        existing.visionEvidence = showInfo.visionEvidence;
+        existing.metadataSource = "ollama_show";
+        if (showInfo.license) existing.license = showInfo.license;
+        changed = true;
+      }
+      if (info.size > 0 && existing.sizeBytes !== info.size) {
+        existing.sizeBytes = info.size;
+        changed = true;
+      }
+      const nextStatus = isLoaded ? "loaded" : "ready";
+      if (existing.status !== nextStatus) {
+        existing.status = nextStatus;
+        changed = true;
+      }
     }
   }
   for (const m2 of lib) {
-    if (m2.ollamaTag) {
+    if (m2.ollamaTag && m2.sourceOrigin !== "ollama_detected" && m2.sourceOrigin !== "download_ollama") {
       const isLoaded = runtime.loadedModels.some((lm) => lm.name === m2.ollamaTag);
-      const nextStatus = isLoaded ? "loaded" : runtime.installedTags.includes(m2.ollamaTag) ? "ready" : "needs_runtime";
+      const present = installedSet.has(m2.ollamaTag);
+      const nextStatus = isLoaded ? "loaded" : present ? "ready" : "needs_runtime";
       if (m2.status !== nextStatus) {
         m2.status = nextStatus;
         changed = true;
@@ -85993,7 +86409,18 @@ async function syncOllamaModelsIntoLibrary() {
     }
   }
   if (changed) writeLibrary(lib);
-  return lib;
+  return lib.map((m2) => {
+    const compat = evaluateModelCompatibility(
+      {
+        sizeBytes: m2.sizeBytes,
+        supportsVision: m2.supportsVision,
+        parameterSize: m2.parameterSize,
+        contextLength: m2.contextLength
+      },
+      hardware
+    );
+    return { ...m2, estimatedRamBytes: compat.estimatedRuntimeRamBytes, compatibility: compat };
+  });
 }
 async function streamLocalOllamaChat(params) {
   const res = await fetch(`${OLLAMA_ENDPOINT}/api/chat`, {
@@ -86046,12 +86473,23 @@ function getLocalModelsOverviewPayload() {
       detectLocalRuntime(),
       syncOllamaModelsIntoLibrary()
     ]);
+    const catalog = OFFICIAL_LOCAL_CATALOG.map((item) => ({
+      ...item,
+      compatibility: evaluateModelCompatibility(
+        {
+          sizeBytes: item.approxSizeBytes,
+          supportsVision: item.supportsVision,
+          approxRamGbHint: item.approxRamGb
+        },
+        hardware
+      )
+    }));
     return {
       modelsRootDir: getModelsRootDir(),
       hardware,
       runtime,
       library,
-      catalog: OFFICIAL_LOCAL_CATALOG,
+      catalog,
       jobs: getAllJobs(),
       recoverableStaging: getRecoverableStagingJobs()
     };
@@ -88253,7 +88691,8 @@ var ALLOWED_AI_PROVIDERS = /* @__PURE__ */ new Set([
   "deepseek",
   "mistral",
   "qwen",
-  "openrouter"
+  "openrouter",
+  "local"
 ]);
 var ALLOWED_THINKING = /* @__PURE__ */ new Set(["low", "medium", "high"]);
 function getGeminiClient() {
@@ -88384,6 +88823,7 @@ function formatProviderError(error, providerLabel, model) {
   return { status: 500, code: "PROVIDER_ERROR", message: rawMessage };
 }
 function getProviderDisplayLabel(provider) {
+  if (provider === "local") return "Ollama Local";
   if (isCustomProviderId(provider)) {
     return getCustomProviderInternal(provider)?.record.name || provider;
   }
@@ -88395,6 +88835,17 @@ function isValidAiProviderInput(provider) {
 function validateAiRequestConfig(aiProvider, aiModel) {
   const label = getProviderDisplayLabel(aiProvider);
   let resolvedModel = (aiModel || "").trim();
+  if (aiProvider === "local") {
+    if (!resolvedModel) {
+      return {
+        ok: false,
+        status: 400,
+        code: "LOCAL_MODEL_MISSING",
+        error: "Nenhum modelo local selecionado."
+      };
+    }
+    return { ok: true, model: resolvedModel };
+  }
   if (isCustomProviderId(aiProvider)) {
     const entry = getCustomProviderInternal(aiProvider);
     if (!entry) {
@@ -89119,24 +89570,92 @@ Usu\xE1rio: ${message}` : message;
         });
         return;
       }
+      let supportsVision = Boolean(localEntry?.supportsVision);
+      let modelCapabilities = Array.isArray(localEntry?.capabilities) ? [...localEntry.capabilities] : ["text"];
+      if (!localEntry || localEntry.metadataSource !== "ollama_show") {
+        const liveShow = await inspectOllamaModelShow(modelTag).catch(() => null);
+        if (liveShow) {
+          supportsVision = liveShow.supportsVision;
+          modelCapabilities = liveShow.capabilities;
+        }
+      }
+      const attachedPaths = Array.isArray(req.body?.attachedPaths) ? req.body.attachedPaths.filter((p) => typeof p === "string" && p.trim().length > 0).slice(0, 8) : [];
+      const textAttachmentBlocks = [];
+      const imageBase64List = [];
+      const unsupportedNotes = [];
+      const imageNames = [];
+      for (const relPath of attachedPaths) {
+        try {
+          const ctx = readWorkspaceFileForContext(relPath, 1e4);
+          if (ctx.kind === "image" && ctx.base64Data) {
+            imageBase64List.push(ctx.base64Data);
+            imageNames.push(ctx.name);
+          } else if (ctx.textContent) {
+            textAttachmentBlocks.push(
+              `### Anexo: ${ctx.relativePath}
+\`\`\`
+${ctx.textContent}
+\`\`\``
+            );
+          } else if (ctx.kind === "pdf") {
+            unsupportedNotes.push(
+              `"${ctx.name}" (PDF bin\xE1rio n\xE3o \xE9 suportado nativamente pelo runtime local Ollama \u2014 converta para texto/TXT/MD ou use um modelo online)`
+            );
+          } else if (ctx.note) {
+            unsupportedNotes.push(`"${ctx.name}": ${ctx.note}`);
+          } else {
+            unsupportedNotes.push(`"${ctx.name}" (tipo ${ctx.mimeType} n\xE3o suportado diretamente pelo modelo local)`);
+          }
+        } catch (err) {
+          unsupportedNotes.push(`"${relPath}": ${err?.message || "arquivo indispon\xEDvel"}`);
+        }
+      }
+      if (imageBase64List.length > 0 && !supportsVision) {
+        res.status(400).json({
+          code: "MODEL_NO_VISION",
+          error: `O modelo local ativo "${localEntry?.name || modelTag}" n\xE3o possui suporte real a vis\xE3o (imagem ignorada com seguran\xE7a). Troque para um modelo multimodal com badge VIS\xC3O (ex.: llava:7b, gemma3:4b, qwen2.5vl) para analisar ${imageNames.join(", ")}.`,
+          capabilities: modelCapabilities,
+          supportsVision: false
+        });
+        return;
+      }
       const rawLocalHistory = Array.isArray(req.body?.history) ? req.body.history.filter((h2) => h2 && typeof (h2.text || h2.content) === "string" && String(h2.text || h2.content).trim()).slice(-12).map((h2) => ({
         role: h2.role === "assistant" ? "assistant" : "user",
         content: String(h2.text || h2.content).trim().slice(0, 1600)
       })) : [];
       const language2 = req.body?.language === "en-US" ? "en-US" : "pt-BR";
+      const composedUserContent = [
+        ...textAttachmentBlocks,
+        unsupportedNotes.length > 0 ? `### Observa\xE7\xF5es sobre anexos
+${unsupportedNotes.map((n) => `- ${n}`).join("\n")}` : "",
+        message
+      ].filter(Boolean).join("\n\n");
       res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
       res.setHeader("Cache-Control", "no-cache, no-transform");
       res.setHeader("Connection", "keep-alive");
       res.setHeader("X-Accel-Buffering", "no");
       res.flushHeaders?.();
       const sendLocal = (payload) => {
-        res.write(`data: ${JSON.stringify(payload)}
+        if (!res.writableEnded) {
+          res.write(`data: ${JSON.stringify(payload)}
 
 `);
+        }
       };
+      const warningText = unsupportedNotes.length > 0 ? unsupportedNotes.join(" \xB7 ") : void 0;
+      if (warningText) {
+        sendLocal({ type: "warning", text: warningText });
+      }
       const localAbort = new AbortController();
-      req.on("close", () => localAbort.abort());
+      res.on("close", () => {
+        if (!res.writableEnded) localAbort.abort();
+      });
       try {
+        const userMessagePayload = {
+          role: "user",
+          content: composedUserContent,
+          ...imageBase64List.length > 0 ? { images: imageBase64List } : {}
+        };
         const reply = await streamLocalOllamaChat({
           modelTag,
           messages: [
@@ -89145,12 +89664,21 @@ Usu\xE1rio: ${message}` : message;
               content: language2 === "en-US" ? "You are TROPA AI running 100% locally on the user computer. Be direct, helpful and honest." : "Voc\xEA \xE9 a TROPA AI rodando 100% localmente no computador do usu\xE1rio. Responda em portugu\xEAs do Brasil, de forma direta e \xFAtil."
             },
             ...rawLocalHistory,
-            { role: "user", content: message }
+            userMessagePayload
           ],
           signal: localAbort.signal,
           onDelta: (delta) => sendLocal({ type: "delta", text: delta })
         });
-        sendLocal({ type: "done", fullText: reply, local: true, model: modelTag });
+        sendLocal({
+          type: "done",
+          fullText: reply,
+          local: true,
+          provider: "local",
+          model: modelTag,
+          supportsVision,
+          capabilities: modelCapabilities,
+          ...warningText ? { warning: warningText } : {}
+        });
       } catch (err) {
         if (err?.name !== "AbortError") {
           sendLocal({
@@ -90586,11 +91114,34 @@ ${message || "Analise os arquivos anexados."}`
   });
   app.post("/api/local-models/download", async (req, res) => {
     try {
+      const ollamaTag = typeof req.body?.ollamaTag === "string" ? req.body.ollamaTag.trim() : "";
+      const displayName = typeof req.body?.displayName === "string" ? req.body.displayName.trim() : void 0;
       const catalogId = typeof req.body?.catalogId === "string" ? req.body.catalogId.trim() : "";
-      const result = await startCatalogDownloadJob(catalogId);
+      const result = ollamaTag ? await startOllamaPullJob({ ollamaTag, displayName, catalogId: catalogId || void 0 }) : await startCatalogDownloadJob(catalogId);
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(err?.message || "Erro ao iniciar download.") });
+    }
+  });
+  app.post("/api/local-models/inspect-tag", async (req, res) => {
+    try {
+      const rawTag = typeof req.body?.ollamaTag === "string" ? req.body.ollamaTag : "";
+      const check = validateOllamaTag(rawTag);
+      if (!check.ok) {
+        res.status(400).json({ ok: false, error: check.error });
+        return;
+      }
+      const info = await inspectOllamaModelShow(check.tag);
+      if (!info) {
+        res.status(404).json({
+          ok: false,
+          error: `Modelo "${check.tag}" n\xE3o encontrado no Ollama local (/api/show).`
+        });
+        return;
+      }
+      res.json({ ok: true, tag: check.tag, info });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || "Erro ao inspecionar tag no Ollama.") });
     }
   });
   app.post("/api/local-models/:id/register-runtime", async (req, res) => {

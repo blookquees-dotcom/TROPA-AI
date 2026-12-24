@@ -784,8 +784,21 @@ export interface UsageSummaryResponse {
 
 // ---- TROPA AI: Local Models & Free Library ----
 export type LocalModelFormat = 'gguf' | 'safetensors' | 'ollama_managed' | 'unknown';
-export type LocalModelCapability = 'text' | 'vision' | 'audio' | 'code' | 'multimodal';
+export type LocalModelCapability = 'text' | 'vision' | 'audio' | 'code' | 'multimodal' | 'tools' | 'thinking' | 'embedding';
 export type LocalModelRuntimeId = 'ollama' | 'safetensors_adapter' | 'none';
+export type LocalCompatibilityLevel = 'green' | 'yellow' | 'red';
+
+export interface LocalCompatibilityReport {
+  level: LocalCompatibilityLevel;
+  label: string;
+  explanation: string;
+  estimatedRuntimeRamBytes: number;
+  estimatedDiskBytes: number;
+  usesGpu: boolean;
+  risks: string[];
+  allowUserTest: boolean;
+}
+
 export type LocalModelStatus =
   | 'installed'
   | 'ready'
@@ -813,6 +826,7 @@ export interface LocalHardwareInfo {
   gpuVramTotalBytes: number | null;
   gpuVramFreeBytes: number | null;
   cpuCores: number;
+  cpuModel?: string | null;
 }
 
 export interface LocalRuntimeStatus {
@@ -870,9 +884,14 @@ export interface LocalModelEntry {
   id: string;
   name: string;
   family: string;
+  families?: string[];
   version: string;
   quantization: string;
   architecture: string;
+  parameterSize?: string | null;
+  contextLength?: number | null;
+  rawCapabilities?: string[];
+  metadataSource?: 'ollama_show' | 'gguf_header' | 'safetensors_config' | 'catalog_fallback';
   format: LocalModelFormat;
   runtime: LocalModelRuntimeId;
   ollamaTag: string | null;
@@ -881,6 +900,7 @@ export interface LocalModelEntry {
   visionEvidence: string;
   sizeBytes: number;
   estimatedRamBytes: number;
+  compatibility?: LocalCompatibilityReport;
   managedPath: string;
   entryFileRelative: string | null;
   mmprojRelativePath: string | null;
@@ -918,12 +938,14 @@ export interface LocalModelCatalogItem {
   downloadMode: 'ollama_pull' | 'direct_https';
   directDownloadUrl?: string;
   expectedSha256?: string;
+  compatibility?: LocalCompatibilityReport;
 }
 
 export interface LocalTransferJob {
   id: string;
   kind: 'import' | 'download';
   modelName: string;
+  ollamaTag?: string;
   status: 'queued' | 'running' | 'paused' | 'verifying' | 'registering' | 'completed' | 'failed' | 'canceled';
   progressPct: number;
   bytesDone: number;

@@ -73,16 +73,19 @@ import {
   getLocalModelsOverviewPayload,
   getModelsRootDir,
   inspectLocalModelSource,
+  inspectOllamaModelShow,
   readLibrary,
   registerGgufWithOllama,
   removeLocalModel,
   resolveLocalModelByIdOrTag,
   startCatalogDownloadJob,
   startImportJob,
+  startOllamaPullJob,
   streamLocalOllamaChat,
   syncOllamaModelsIntoLibrary,
   testLocalModel,
   unloadLocalModel,
+  validateOllamaTag,
   writeLibrary,
 } from './server/localModels.ts';
 import {
@@ -174,6 +177,7 @@ const ALLOWED_AI_PROVIDERS = new Set([
   'mistral',
   'qwen',
   'openrouter',
+  'local',
 ]);
 const ALLOWED_THINKING = new Set(['low', 'medium', 'high']);
 
@@ -360,6 +364,7 @@ function formatProviderError(
 }
 
 function getProviderDisplayLabel(provider: string): string {
+  if (provider === 'local') return 'Ollama Local';
   if (isCustomProviderId(provider)) {
     return getCustomProviderInternal(provider)?.record.name || provider;
   }
@@ -381,6 +386,18 @@ function validateAiRequestConfig(
   | { ok: false; status: number; code: string; error: string } {
   const label = getProviderDisplayLabel(aiProvider);
   let resolvedModel = (aiModel || '').trim();
+
+  if (aiProvider === 'local') {
+    if (!resolvedModel) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'LOCAL_MODEL_MISSING',
+        error: 'Nenhum modelo local selecionado.',
+      };
+    }
+    return { ok: true, model: resolvedModel };
+  }
 
   if (isCustomProviderId(aiProvider)) {
     const entry = getCustomProviderInternal(aiProvider);
@@ -1248,6 +1265,63 @@ async function createApp() {
         });
         return;
       }
+
+      // Dynamically determine real capabilities from library or live Ollama /api/show
+      let supportsVision = Boolean(localEntry?.supportsVision);
+      let modelCapabilities = Array.isArray(localEntry?.capabilities) ? [...localEntry.capabilities] : ['text'];
+      if (!localEntry || localEntry.metadataSource !== 'ollama_show') {
+        const liveShow = await inspectOllamaModelShow(modelTag).catch(() => null);
+        if (liveShow) {
+          supportsVision = liveShow.supportsVision;
+          modelCapabilities = liveShow.capabilities;
+        }
+      }
+
+      const attachedPaths: string[] = Array.isArray(req.body?.attachedPaths)
+        ? req.body.attachedPaths
+            .filter((p: unknown): p is string => typeof p === 'string' && p.trim().length > 0)
+            .slice(0, 8)
+        : [];
+      const textAttachmentBlocks: string[] = [];
+      const imageBase64List: string[] = [];
+      const unsupportedNotes: string[] = [];
+      const imageNames: string[] = [];
+
+      for (const relPath of attachedPaths) {
+        try {
+          const ctx = readWorkspaceFileForContext(relPath, 10_000);
+          if (ctx.kind === 'image' && ctx.base64Data) {
+            imageBase64List.push(ctx.base64Data);
+            imageNames.push(ctx.name);
+          } else if (ctx.textContent) {
+            textAttachmentBlocks.push(
+              `### Anexo: ${ctx.relativePath}\n\`\`\`\n${ctx.textContent}\n\`\`\``
+            );
+          } else if (ctx.kind === 'pdf') {
+            unsupportedNotes.push(
+              `"${ctx.name}" (PDF binário não é suportado nativamente pelo runtime local Ollama — converta para texto/TXT/MD ou use um modelo online)`
+            );
+          } else if (ctx.note) {
+            unsupportedNotes.push(`"${ctx.name}": ${ctx.note}`);
+          } else {
+            unsupportedNotes.push(`"${ctx.name}" (tipo ${ctx.mimeType} não suportado diretamente pelo modelo local)`);
+          }
+        } catch (err: any) {
+          unsupportedNotes.push(`"${relPath}": ${err?.message || 'arquivo indisponível'}`);
+        }
+      }
+
+      // Strictly block sending images to text-only local models
+      if (imageBase64List.length > 0 && !supportsVision) {
+        res.status(400).json({
+          code: 'MODEL_NO_VISION',
+          error: `O modelo local ativo "${localEntry?.name || modelTag}" não possui suporte real a visão (imagem ignorada com segurança). Troque para um modelo multimodal com badge VISÃO (ex.: llava:7b, gemma3:4b, qwen2.5vl) para analisar ${imageNames.join(', ')}.`,
+          capabilities: modelCapabilities,
+          supportsVision: false,
+        });
+        return;
+      }
+
       const rawLocalHistory: Array<{ role: 'user' | 'assistant'; content: string }> = Array.isArray(req.body?.history)
         ? req.body.history
             .filter((h: any) => h && typeof (h.text || h.content) === 'string' && String(h.text || h.content).trim())
@@ -1258,17 +1332,41 @@ async function createApp() {
             }))
         : [];
       const language = req.body?.language === 'en-US' ? 'en-US' : 'pt-BR';
+
+      const composedUserContent = [
+        ...textAttachmentBlocks,
+        unsupportedNotes.length > 0
+          ? `### Observações sobre anexos\n${unsupportedNotes.map((n) => `- ${n}`).join('\n')}`
+          : '',
+        message,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
       res.setHeader('X-Accel-Buffering', 'no');
       res.flushHeaders?.();
       const sendLocal = (payload: Record<string, any>) => {
-        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        if (!res.writableEnded) {
+          res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        }
       };
+      const warningText = unsupportedNotes.length > 0 ? unsupportedNotes.join(' · ') : undefined;
+      if (warningText) {
+        sendLocal({ type: 'warning', text: warningText });
+      }
       const localAbort = new AbortController();
-      req.on('close', () => localAbort.abort());
+      res.on('close', () => {
+        if (!res.writableEnded) localAbort.abort();
+      });
       try {
+        const userMessagePayload: { role: 'user'; content: string; images?: string[] } = {
+          role: 'user',
+          content: composedUserContent,
+          ...(imageBase64List.length > 0 ? { images: imageBase64List } : {}),
+        };
         const reply = await streamLocalOllamaChat({
           modelTag,
           messages: [
@@ -1280,12 +1378,21 @@ async function createApp() {
                   : 'Você é a TROPA AI rodando 100% localmente no computador do usuário. Responda em português do Brasil, de forma direta e útil.',
             },
             ...rawLocalHistory,
-            { role: 'user', content: message },
+            userMessagePayload,
           ],
           signal: localAbort.signal,
           onDelta: (delta) => sendLocal({ type: 'delta', text: delta }),
         });
-        sendLocal({ type: 'done', fullText: reply, local: true, model: modelTag });
+        sendLocal({
+          type: 'done',
+          fullText: reply,
+          local: true,
+          provider: 'local',
+          model: modelTag,
+          supportsVision,
+          capabilities: modelCapabilities,
+          ...(warningText ? { warning: warningText } : {}),
+        });
       } catch (err: any) {
         if (err?.name !== 'AbortError') {
           sendLocal({
@@ -2942,11 +3049,37 @@ async function createApp() {
 
   app.post('/api/local-models/download', async (req: Request, res: Response) => {
     try {
+      const ollamaTag = typeof req.body?.ollamaTag === 'string' ? req.body.ollamaTag.trim() : '';
+      const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : undefined;
       const catalogId = typeof req.body?.catalogId === 'string' ? req.body.catalogId.trim() : '';
-      const result = await startCatalogDownloadJob(catalogId);
+      const result = ollamaTag
+        ? await startOllamaPullJob({ ollamaTag, displayName, catalogId: catalogId || undefined })
+        : await startCatalogDownloadJob(catalogId);
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err: any) {
       res.status(500).json({ ok: false, error: redactSecrets(err?.message || 'Erro ao iniciar download.') });
+    }
+  });
+
+  app.post('/api/local-models/inspect-tag', async (req: Request, res: Response) => {
+    try {
+      const rawTag = typeof req.body?.ollamaTag === 'string' ? req.body.ollamaTag : '';
+      const check = validateOllamaTag(rawTag);
+      if (!check.ok) {
+        res.status(400).json({ ok: false, error: check.error });
+        return;
+      }
+      const info = await inspectOllamaModelShow(check.tag);
+      if (!info) {
+        res.status(404).json({
+          ok: false,
+          error: `Modelo "${check.tag}" não encontrado no Ollama local (/api/show).`,
+        });
+        return;
+      }
+      res.json({ ok: true, tag: check.tag, info });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || 'Erro ao inspecionar tag no Ollama.') });
     }
   });
 

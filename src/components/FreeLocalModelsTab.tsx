@@ -30,6 +30,7 @@ import {
   Cloud,
 } from 'lucide-react';
 import type {
+  LocalCompatibilityReport,
   LocalHardwareInfo,
   LocalModelCapability,
   LocalModelCatalogItem,
@@ -61,7 +62,32 @@ const CAPABILITY_LABELS: Record<LocalModelCapability, string> = {
   audio: 'Áudio',
   code: 'Código',
   multimodal: 'Multimodal',
+  tools: 'Ferramentas',
+  thinking: 'Pensamento',
+  embedding: 'Embeddings',
 };
+
+function getCompatibilityStyle(level: LocalCompatibilityReport['level']) {
+  if (level === 'green') {
+    return {
+      dot: 'bg-emerald-400',
+      badge: 'border-emerald-700/70 bg-emerald-950/40 text-emerald-200',
+      shortLabel: 'Adequado',
+    };
+  }
+  if (level === 'yellow') {
+    return {
+      dot: 'bg-amber-400',
+      badge: 'border-amber-700/70 bg-amber-950/40 text-amber-200',
+      shortLabel: 'Com limitações',
+    };
+  }
+  return {
+    dot: 'bg-red-400',
+    badge: 'border-red-700/80 bg-red-950/45 text-red-200',
+    shortLabel: 'Risco alto',
+  };
+}
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -116,6 +142,8 @@ export function FreeLocalModelsTab({
   const [diagnosticText, setDiagnosticText] = useState<string | null>(null);
   const [copiedDiag, setCopiedDiag] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [customOllamaTag, setCustomOllamaTag] = useState('');
+  const [startingCustomPull, setStartingCustomPull] = useState(false);
 
   const webFileInputRef = useRef<HTMLInputElement | null>(null);
   const webFolderInputRef = useRef<HTMLInputElement | null>(null);
@@ -391,24 +419,60 @@ export function FreeLocalModelsTab({
       const res = await fetch('/api/local-models/download', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ catalogId: item.id }),
+        body: JSON.stringify({ catalogId: item.id, ollamaTag: item.ollamaTag, displayName: item.name }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         setFeedback({ ok: false, text: data?.error || 'Não foi possível iniciar o download.' });
         setDiagnosticText(
-          `=== TROPA AI 5.0 — Download local ===\nModelo: ${item.name} (${item.ollamaTag})\nErro: ${data?.error || 'Falha desconhecida'}\nOllama: ${runtime?.ollamaRunning ? 'Rodando' : 'Indisponível em 127.0.0.1:11434'}`
+          `=== TROPA AI 5.2 — Download local ===\nModelo: ${item.name} (${item.ollamaTag})\nErro: ${data?.error || 'Falha desconhecida'}\nOllama: ${runtime?.ollamaRunning ? 'Rodando' : 'Indisponível em 127.0.0.1:11434'}`
         );
         return;
       }
       setFeedback({
         ok: true,
-        text: `Download de "${item.name}" iniciado em segundo plano.`,
+        text: `BAIXANDO "${item.name}" (${item.ollamaTag}). Acompanhe o progresso abaixo.`,
       });
       onAuditLog?.('Download iniciado', `${item.name} (${item.ollamaTag})`, 'info');
       await loadOverview(true);
     } catch (err: any) {
       setFeedback({ ok: false, text: err?.message || 'Erro ao iniciar download.' });
+    }
+  };
+
+  const handleDownloadCustomTag = async () => {
+    const tag = customOllamaTag.trim();
+    if (!tag) {
+      setFeedback({ ok: false, text: 'Informe uma tag Ollama válida (ex.: mistral:7b, deepseek-r1:8b, llava:7b).' });
+      return;
+    }
+    setStartingCustomPull(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/local-models/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ollamaTag: tag }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setFeedback({ ok: false, text: data?.error || `Falha ao baixar "${tag}".` });
+        setDiagnosticText(
+          `=== TROPA AI 5.2 — Download universal Ollama ===\nTag: ${tag}\nErro: ${data?.error || 'Falha desconhecida'}\nOllama: ${runtime?.ollamaRunning ? 'Rodando' : 'Indisponível em 127.0.0.1:11434'}`
+        );
+        return;
+      }
+      setCustomOllamaTag('');
+      setFeedback({
+        ok: true,
+        text: `BAIXANDO "${tag}". A confirmação só aparecerá como INSTALADO após validação real no Ollama.`,
+      });
+      onAuditLog?.('Download universal iniciado', tag, 'info');
+      await loadOverview(true);
+    } catch (err: any) {
+      setFeedback({ ok: false, text: err?.message || `Erro ao iniciar download de "${tag}".` });
+    } finally {
+      setStartingCustomPull(false);
     }
   };
 
@@ -485,12 +549,36 @@ export function FreeLocalModelsTab({
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
-        if (settings.selectedAiProvider === 'local' && settings.selectedAiModel === target.id) {
-          switchBackToOnline();
+        const matchesTarget = (val?: string) =>
+          Boolean(val && (val === target.id || (target.ollamaTag && val === target.ollamaTag)));
+        const nextLocalDefaults = {
+          ...localDefaults,
+          defaultChatModelId: matchesTarget(localDefaults.defaultChatModelId) ? '' : localDefaults.defaultChatModelId,
+          defaultVisionModelId: matchesTarget(localDefaults.defaultVisionModelId) ? '' : localDefaults.defaultVisionModelId,
+          defaultCodingModelId: matchesTarget(localDefaults.defaultCodingModelId) ? '' : localDefaults.defaultCodingModelId,
+        };
+        const activeWasDeleted =
+          settings.selectedAiProvider === 'local' && matchesTarget(settings.selectedAiModel);
+        if (activeWasDeleted) {
+          onChangeSettings({
+            ...settings,
+            selectedAiProvider: 'google',
+            selectedAiModel: 'gemini-helium',
+            localModels: { ...nextLocalDefaults, activeMode: 'online' },
+          });
+        } else if (
+          nextLocalDefaults.defaultChatModelId !== localDefaults.defaultChatModelId ||
+          nextLocalDefaults.defaultVisionModelId !== localDefaults.defaultVisionModelId ||
+          nextLocalDefaults.defaultCodingModelId !== localDefaults.defaultCodingModelId
+        ) {
+          onChangeSettings({
+            ...settings,
+            localModels: nextLocalDefaults,
+          });
         }
         setFeedback({
           ok: true,
-          text: `"${target.name}" removido da pasta gerenciada. Arquivos originais do computador não foram alterados.`,
+          text: `"${target.name}" removido do Ollama e da biblioteca do TROPA AI. Suas conversas e configurações gerais foram preservadas.`,
         });
         onAuditLog?.('Modelo local removido', target.name, 'warning');
       } else {
@@ -671,20 +759,47 @@ export function FreeLocalModelsTab({
       )}
 
       {/* Active / Recoverable Transfer Jobs Strip */}
-      {jobs.some((j) => j.status === 'running' || j.status === 'verifying' || j.status === 'registering' || j.status === 'paused') && (
+      {jobs.some((j) => j.status === 'running' || j.status === 'verifying' || j.status === 'registering' || j.status === 'paused' || j.status === 'failed') && (
         <section className="rounded-2xl border border-red-900/60 bg-[#0E0E10] p-4 space-y-3">
           <h4 className="text-xs font-semibold text-white uppercase tracking-wide">
-            Operações em andamento / recuperáveis
+            Downloads e operações em andamento
           </h4>
           {jobs
-            .filter((j) => j.status === 'running' || j.status === 'verifying' || j.status === 'registering' || j.status === 'paused')
+            .filter((j) => j.status === 'running' || j.status === 'verifying' || j.status === 'registering' || j.status === 'paused' || j.status === 'failed')
             .slice(0, 4)
             .map((job) => (
-              <div key={job.id} className="space-y-1.5 border border-zinc-800/80 rounded-xl p-3 bg-[#060607]">
+              <div
+                key={job.id}
+                className={`space-y-1.5 border rounded-xl p-3 bg-[#060607] ${
+                  job.status === 'failed' ? 'border-red-800/80' : 'border-zinc-800/80'
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-white">
-                    {job.kind === 'download' ? 'Baixando' : 'Importando'}: {job.modelName}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${
+                        job.status === 'failed'
+                          ? 'bg-red-950/70 text-red-300 border border-red-800/70'
+                          : job.status === 'paused'
+                            ? 'bg-amber-950/70 text-amber-300 border border-amber-800/70'
+                            : 'bg-sky-950/70 text-sky-200 border border-sky-700/70'
+                      }`}
+                    >
+                      {job.status === 'failed'
+                        ? 'FALHOU'
+                        : job.status === 'paused'
+                          ? 'PAUSADO'
+                          : job.status === 'verifying'
+                            ? 'VALIDANDO'
+                            : 'BAIXANDO'}
+                    </span>
+                    <span className="font-medium text-white">
+                      {job.modelName}
+                      {job.ollamaTag && job.ollamaTag !== job.modelName ? (
+                        <code className="ml-1.5 text-[11px] font-mono text-zinc-400">({job.ollamaTag})</code>
+                      ) : null}
+                    </span>
+                  </div>
                   <div className="flex items-center gap-1.5">
                     <span className="text-zinc-400 tabular-nums">{job.progressPct}%</span>
                     {job.status === 'running' && job.canPause && (
@@ -917,15 +1032,20 @@ export function FreeLocalModelsTab({
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="space-y-1 min-w-0">
+                      <div className="space-y-1.5 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="text-sm sm:text-base font-bold text-white">{m.name}</h4>
+                          <h4 className="text-sm sm:text-base font-bold text-white break-all">
+                            {m.ollamaTag || m.name}
+                          </h4>
                           <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
                             {m.format}
                           </span>
                           {m.supportsVision && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-950/70 border border-red-800/60 text-red-300 inline-flex items-center gap-1">
-                              <Eye className="w-3 h-3" /> Visão
+                            <span
+                              title={m.visionEvidence || 'Suporte a visão confirmado via /api/show'}
+                              className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-950/70 border border-red-700/70 text-red-200 inline-flex items-center gap-1"
+                            >
+                              <Eye className="w-3 h-3" /> VISÃO
                             </span>
                           )}
                           <span
@@ -938,32 +1058,69 @@ export function FreeLocalModelsTab({
                             }`}
                           >
                             {m.status === 'loaded'
-                              ? 'Carregado'
+                              ? 'EM EXECUÇÃO'
                               : m.status === 'ready'
-                                ? 'Pronto'
+                                ? 'INSTALADO'
                                 : m.status === 'needs_conversion'
                                   ? 'Requer conversão'
                                   : m.status === 'needs_runtime'
                                     ? 'Aguardando Ollama'
                                     : m.status}
                           </span>
+                          {m.compatibility && (() => {
+                            const cs = getCompatibilityStyle(m.compatibility.level);
+                            return (
+                              <span
+                                title={`${m.compatibility.label} — ${m.compatibility.explanation}`}
+                                className={`text-[10px] font-semibold px-2 py-0.5 rounded border inline-flex items-center gap-1.5 ${cs.badge}`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${cs.dot}`} />
+                                <span>{cs.shortLabel}</span>
+                              </span>
+                            );
+                          })()}
                         </div>
-                        <p className="text-[11px] text-zinc-400">
-                          {formatBytes(m.sizeBytes)} · Família: {m.family} · Arquitetura: {m.architecture} · Runtime:{' '}
-                          {m.runtime} · Instalado em {new Date(m.installedAt).toLocaleDateString('pt-BR')}
+                        <p className="text-[11px] text-zinc-400 leading-relaxed">
+                          Disco: <strong className="text-zinc-200">{formatBytes(m.sizeBytes)}</strong>
+                          {m.parameterSize ? ` · Parâmetros: ${m.parameterSize}` : ''}
+                          {' · '}Família: {m.family || 'desconhecida'}
+                          {m.quantization && m.quantization !== 'Não identificada' ? ` · Quantização: ${m.quantization}` : ''}
+                          {m.contextLength ? ` · Contexto: ${m.contextLength.toLocaleString('pt-BR')} tokens` : ''}
+                          {' · '}Arquitetura: {m.architecture || 'não informada'}
+                          {m.metadataSource === 'ollama_show' ? ' · Metadados: /api/show' : ''}
                         </p>
-                        <div className="flex flex-wrap gap-1.5 pt-1">
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
                           {m.capabilities.map((cap) => (
                             <span
                               key={cap}
-                              className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-300"
+                              className={`text-[10px] px-2 py-0.5 rounded-full border ${
+                                cap === 'vision'
+                                  ? 'bg-red-950/50 border-red-800/70 text-red-200 font-semibold'
+                                  : 'bg-zinc-900 border-zinc-800 text-zinc-300'
+                              }`}
                             >
                               {CAPABILITY_LABELS[cap] || cap}
                             </span>
                           ))}
                         </div>
+                        {m.compatibility && (
+                          <div className="text-[11px] rounded-xl border border-zinc-800/80 bg-[#060607] px-3 py-2 text-zinc-300 space-y-0.5">
+                            <p>
+                              <strong className="text-white">{m.compatibility.label}:</strong>{' '}
+                              {m.compatibility.explanation}
+                            </p>
+                            {m.compatibility.risks.length > 0 && (
+                              <p className="text-[10px] text-amber-300/90">
+                                {m.compatibility.risks.join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        {m.visionEvidence && m.supportsVision && (
+                          <p className="text-[10px] text-zinc-500">Evidência de visão: {m.visionEvidence}</p>
+                        )}
                         {m.lastError && (
-                          <p className="text-[11px] text-red-400 pt-1">Último aviso: {m.lastError}</p>
+                          <p className="text-[11px] text-red-400 pt-0.5">Último aviso: {m.lastError}</p>
                         )}
                       </div>
 
@@ -1269,7 +1426,7 @@ export function FreeLocalModelsTab({
         </div>
       )}
 
-      {/* ---- SUB-TAB 4: OFFICIAL DOWNLOAD CATALOG ---- */}
+      {/* ---- SUB-TAB 4: UNIVERSAL OLLAMA DOWNLOAD + SUGGESTIONS ---- */}
       {!loading && subTab === 'download' && (
         <div className="space-y-4">
           {!runtime?.ollamaRunning && (
@@ -1277,7 +1434,7 @@ export function FreeLocalModelsTab({
               <div className="space-y-0.5">
                 <p className="font-semibold text-amber-200">Runtime local Ollama não está rodando</p>
                 <p className="text-amber-100/80">
-                  Para baixar e rodar modelos diretamente com 1 clique, instale ou inicie o Ollama oficial para Windows.
+                  Para baixar e executar qualquer modelo local com 1 clique, instale ou inicie o Ollama oficial para Windows.
                 </p>
               </div>
               <a
@@ -1292,85 +1449,148 @@ export function FreeLocalModelsTab({
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {catalog.map((item) => {
-              const alreadyInstalled = library.some((m) => m.ollamaTag === item.ollamaTag);
-              const activeJob = jobs.find((j) => j.catalogId === item.id && j.status === 'running');
-              return (
-                <div
-                  key={item.id}
-                  className="rounded-2xl border border-zinc-800 bg-[#0E0E10] p-5 flex flex-col justify-between gap-4"
-                >
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <h4 className="text-sm font-bold text-white">{item.name}</h4>
-                        <p className="text-[11px] text-zinc-400">
-                          {item.developer} · <code className="font-mono">{item.ollamaTag}</code>
-                        </p>
+          {/* Universal Arbitrary Tag Download Box */}
+          <div className="rounded-2xl border border-red-800/60 bg-gradient-to-br from-red-950/25 to-[#0E0E10] p-5 space-y-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-white">Baixar qualquer modelo compatível com Ollama</h3>
+              <p className="text-xs text-zinc-400">
+                O TROPA AI não limita você ao catálogo abaixo. Digite qualquer tag da biblioteca Ollama (ex.:{' '}
+                <code className="text-zinc-200 font-mono">llama3.2:1b</code>,{' '}
+                <code className="text-zinc-200 font-mono">mistral-nemo:12b</code>,{' '}
+                <code className="text-zinc-200 font-mono">deepseek-r1:8b</code>,{' '}
+                <code className="text-zinc-200 font-mono">llava:7b</code>,{' '}
+                <code className="text-zinc-200 font-mono">codellama:7b</code>).
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={customOllamaTag}
+                onChange={(e) => setCustomOllamaTag(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleDownloadCustomTag();
+                  }
+                }}
+                placeholder="Ex.: qwen2.5-coder:7b ou usuario/modelo:tag"
+                className="flex-1 bg-[#060607] border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono focus:outline-none focus:border-red-600"
+              />
+              <button
+                type="button"
+                disabled={startingCustomPull || !customOllamaTag.trim()}
+                onClick={() => void handleDownloadCustomTag()}
+                className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 shrink-0"
+              >
+                {startingCustomPull ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                <span>BAIXAR MODELO</span>
+              </button>
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              Modelos são sempre testáveis por sua conta e risco — o indicador de compatibilidade apenas orienta sobre RAM, VRAM e disco.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="text-xs font-semibold text-zinc-400 uppercase tracking-wide px-1">
+              Sugestões rápidas (referência)
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {catalog.map((item) => {
+                const alreadyInstalled = library.some((m) => m.ollamaTag === item.ollamaTag);
+                const activeJob = jobs.find(
+                  (j) =>
+                    (j.catalogId === item.id || j.ollamaTag === item.ollamaTag) &&
+                    (j.status === 'running' || j.status === 'verifying')
+                );
+                const cs = item.compatibility ? getCompatibilityStyle(item.compatibility.level) : null;
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-2xl border border-zinc-800 bg-[#0E0E10] p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <h4 className="text-sm font-bold text-white">{item.name}</h4>
+                          <p className="text-[11px] text-zinc-400">
+                            {item.developer} · <code className="font-mono">{item.ollamaTag}</code>
+                          </p>
+                        </div>
+                        <span className="text-xs font-semibold text-zinc-200 tabular-nums">{item.sizeLabel}</span>
                       </div>
-                      <span className="text-xs font-semibold text-zinc-200 tabular-nums">{item.sizeLabel}</span>
-                    </div>
 
-                    <p className="text-xs text-zinc-400 leading-relaxed">{item.description}</p>
+                      <p className="text-xs text-zinc-400 leading-relaxed">{item.description}</p>
 
-                    <div className="flex flex-wrap gap-1.5">
-                      <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300">
-                        {item.supportsVision ? 'Suporta imagens (Visão)' : 'Somente texto'}
-                      </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
-                        {item.requirements}
-                      </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
-                        {item.license}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-zinc-800/80">
-                    <a
-                      href={item.officialUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[11px] text-zinc-400 hover:text-white inline-flex items-center gap-1"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>Origem oficial</span>
-                    </a>
-
-                    <button
-                      type="button"
-                      disabled={Boolean(activeJob)}
-                      onClick={() =>
-                        alreadyInstalled ? setSubTab('installed') : void handleDownloadCatalogModel(item)
-                      }
-                      className={`px-4 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
-                        alreadyInstalled
-                          ? 'bg-emerald-950/60 border border-emerald-700/60 text-emerald-300'
-                          : 'bg-red-600 hover:bg-red-500 text-white'
-                      } disabled:opacity-50`}
-                    >
-                      {activeJob ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>{activeJob.progressPct}%</span>
-                        </>
-                      ) : alreadyInstalled ? (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Instalado</span>
-                        </>
-                      ) : (
-                        <>
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Baixar</span>
-                        </>
+                      <div className="flex flex-wrap gap-1.5">
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300">
+                          {item.supportsVision ? 'Suporta imagens (VISÃO)' : 'Somente texto'}
+                        </span>
+                        {item.compatibility && cs && (
+                          <span
+                            title={item.compatibility.explanation}
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded border inline-flex items-center gap-1.5 ${cs.badge}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${cs.dot}`} />
+                            <span>{cs.shortLabel}</span>
+                          </span>
+                        )}
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
+                          {item.license}
+                        </span>
+                      </div>
+                      {item.compatibility && (
+                        <p className="text-[11px] text-zinc-400">
+                          {item.compatibility.explanation}
+                        </p>
                       )}
-                    </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-zinc-800/80">
+                      <a
+                        href={item.officialUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] text-zinc-400 hover:text-white inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Origem oficial</span>
+                      </a>
+
+                      <button
+                        type="button"
+                        disabled={Boolean(activeJob)}
+                        onClick={() =>
+                          alreadyInstalled ? setSubTab('installed') : void handleDownloadCatalogModel(item)
+                        }
+                        className={`px-4 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
+                          alreadyInstalled
+                            ? 'bg-emerald-950/60 border border-emerald-700/60 text-emerald-300'
+                            : 'bg-red-600 hover:bg-red-500 text-white'
+                        } disabled:opacity-50`}
+                      >
+                        {activeJob ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>BAIXANDO {activeJob.progressPct}%</span>
+                          </>
+                        ) : alreadyInstalled ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>INSTALADO</span>
+                          </>
+                        ) : (
+                          <>
+                            <Download className="w-3.5 h-3.5" />
+                            <span>BAIXAR MODELO</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -1463,14 +1683,20 @@ export function FreeLocalModelsTab({
                   </span>
                 </div>
                 <div className="rounded-xl bg-[#060607] border border-zinc-800 p-3">
-                  <span className="text-zinc-500 block">GPU detectada</span>
-                  <span className="text-white font-semibold">
+                  <span className="text-zinc-500 block">GPU / VRAM</span>
+                  <span className="text-white font-semibold break-words">
                     {hardware.gpuName || 'Somente CPU'}
+                    {hardware.gpuVramTotalBytes
+                      ? ` (${hardware.gpuVramFreeBytes ? `${formatBytes(hardware.gpuVramFreeBytes)} / ` : ''}${formatBytes(hardware.gpuVramTotalBytes)})`
+                      : ''}
                   </span>
                 </div>
                 <div className="rounded-xl bg-[#060607] border border-zinc-800 p-3">
-                  <span className="text-zinc-500 block">Núcleos de CPU</span>
-                  <span className="text-white font-semibold">{hardware.cpuCores}</span>
+                  <span className="text-zinc-500 block">CPU</span>
+                  <span className="text-white font-semibold break-words">
+                    {hardware.cpuModel ? `${hardware.cpuModel} · ` : ''}
+                    {hardware.cpuCores} núcleos ({hardware.arch})
+                  </span>
                 </div>
               </div>
               <p className="text-[11px] text-zinc-500">
