@@ -629,6 +629,18 @@ export function ChatView({
         )}
       </div>
 
+      {settings.selectedAiProvider === 'local' && (
+        <div className="mt-1.5 rounded-xl border border-emerald-800/60 bg-emerald-950/25 px-3 py-1.5 flex items-center justify-between gap-2 text-xs text-emerald-200 shrink-0">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+            <span>Modelo local ativo — processamento no computador.</span>
+          </span>
+          <span className="text-[10px] text-emerald-300/80 font-mono truncate max-w-[180px]">
+            {settings.selectedAiModel}
+          </span>
+        </div>
+      )}
+
       {/* Compact Running Background Tasks Strip */}
       {tasks.some((t) => t.status === 'running') && (
         <div className="mt-1.5 rounded-xl border border-red-900/70 bg-red-950/25 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">

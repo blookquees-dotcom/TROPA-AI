@@ -1,0 +1,20 @@
+[
+  {
+    "id": "imp-1798085807607-1ohv",
+    "kind": "import",
+    "modelName": "Demo Llama Test",
+    "status": "completed",
+    "progressPct": 100,
+    "bytesDone": 213,
+    "bytesTotal": 213,
+    "speedBytesPerSec": 2130,
+    "message": "Arquivos importados com segurança. Inicie/instale o Ollama para ativar o modelo.",
+    "startedAt": "2026-12-24T04:16:47.607Z",
+    "updatedAt": "2026-12-24T04:16:47.624Z",
+    "canPause": false,
+    "canResume": true,
+    "sourcePath": "/tmp/tropa-test-PCi7sX/demo-q4.gguf",
+    "stagingPath": "/app/applet/.tropa-data/Models/.staging/imp-1798085807607-1ohv",
+    "resultModelId": "demo-llama-test-my11v4l3"
+  }
+]

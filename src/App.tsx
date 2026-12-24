@@ -27,6 +27,7 @@ import {
 import { universalVoice } from './lib/universalVoice';
 import {
   DEFAULT_BACKGROUND_SETTINGS,
+  DEFAULT_COMPANION_SETTINGS,
   DEFAULT_CURSOR_SETTINGS,
   loadTropaSettings,
   saveTropaSettings,
@@ -74,6 +75,7 @@ import { ActivityTimeline } from './components/ActivityTimeline';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { InteractiveBackground } from './components/InteractiveBackground';
 import { CustomCursorOverlay } from './components/CustomCursorOverlay';
+import { TropaPill } from './components/TropaPill';
 
 const TROPA_ICON = '/src/assets/images/tropa_app_icon_1797724086505.jpg';
 const AUDIT_STORAGE_KEY = 'tropa_ai_audit_v2';
@@ -1002,6 +1004,165 @@ export default function App() {
     }
   };
 
+  const isPillWindow =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mode') === 'pill';
+
+  const companionSettings = {
+    ...DEFAULT_COMPANION_SETTINGS,
+    ...(settings.companion || {}),
+    sounds: {
+      ...DEFAULT_COMPANION_SETTINGS.sounds,
+      ...(settings.companion?.sounds || {}),
+      events: {
+        ...DEFAULT_COMPANION_SETTINGS.sounds.events,
+        ...(settings.companion?.sounds?.events || {}),
+      },
+    },
+    powerPrefs: {
+      ...DEFAULT_COMPANION_SETTINGS.powerPrefs,
+      ...(settings.companion?.powerPrefs || {}),
+    },
+  };
+
+  const handlePillUpdateSettings = useCallback(
+    (patch: Partial<typeof DEFAULT_COMPANION_SETTINGS>) => {
+      handleUpdateSettings({
+        ...settings,
+        companion: {
+          ...companionSettings,
+          ...patch,
+          sounds: patch.sounds
+            ? {
+                ...companionSettings.sounds,
+                ...patch.sounds,
+                events: {
+                  ...companionSettings.sounds.events,
+                  ...(patch.sounds.events || {}),
+                },
+              }
+            : companionSettings.sounds,
+          powerPrefs: patch.powerPrefs
+            ? { ...companionSettings.powerPrefs, ...patch.powerPrefs }
+            : companionSettings.powerPrefs,
+        },
+      });
+    },
+    [companionSettings, handleUpdateSettings, settings]
+  );
+
+  const handlePillRunCommand = useCallback(
+    async (prompt: string): Promise<string | void> => {
+      const result = await handleRunUnifiedRequest({
+        message: prompt,
+        attachedPaths: [],
+        history,
+      });
+      setHistory((prev) => [
+        ...prev.slice(-14),
+        { role: 'user', text: prompt },
+        { role: 'assistant', text: result.assistantMessage },
+      ]);
+      return result.spokenSummary || result.summary || result.assistantMessage;
+    },
+    [handleRunUnifiedRequest, history]
+  );
+
+  const handlePillCaptureScreenshot = useCallback(async () => {
+    if (window.tropaDesktop?.captureScreenshot) {
+      return window.tropaDesktop.captureScreenshot({ target: 'screen', label: 'TROPA PILL' });
+    }
+    return {
+      ok: false,
+      error:
+        'Captura real de desktop requer o app Windows (Electron). No navegador use a aba Visão em Ferramentas Desenvolvedor.',
+    };
+  }, []);
+
+  const handlePillAnalyzeScreen = useCallback(
+    async (dataUrl: string, question?: string) => {
+      try {
+        const localVisionId =
+          settings.localModels?.defaultVisionModelId ||
+          (settings.selectedAiProvider === 'local' ? settings.selectedAiModel : '');
+
+        if (localVisionId) {
+          const res = await fetch('/api/local-models/analyze-vision', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              modelId: localVisionId,
+              imageBase64: dataUrl,
+              question: question || 'Descreva brevemente o que está visível na tela e possíveis ações úteis.',
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            return { ok: false, error: data?.error || 'Falha ao analisar tela localmente.' };
+          }
+          return {
+            ok: true,
+            analysis: `[Local · ${data.model || 'Ollama'}] ${data.analysis || 'Análise concluída.'}`,
+          };
+        }
+
+        const res = await fetch('/api/agent/analyze-screen', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageBase64: dataUrl,
+            question: question || 'Descreva brevemente o que está visível na tela e possíveis ações úteis.',
+            thinkingLevel: settings.thinkingLevel,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return { ok: false, error: data?.error || 'Falha ao analisar captura.' };
+        return { ok: true, analysis: data?.analysis || data?.summary || 'Análise concluída.' };
+      } catch (err: any) {
+        return { ok: false, error: err?.message || 'Erro ao enviar captura para análise.' };
+      }
+    },
+    [settings.localModels?.defaultVisionModelId, settings.selectedAiModel, settings.selectedAiProvider, settings.thinkingLevel]
+  );
+
+  useEffect(() => {
+    if (!isPillWindow) return;
+    const prevHtmlBg = document.documentElement.style.background;
+    const prevBodyBg = document.body.style.background;
+    document.documentElement.style.background = 'transparent';
+    document.body.style.background = 'transparent';
+    return () => {
+      document.documentElement.style.background = prevHtmlBg;
+      document.body.style.background = prevBodyBg;
+    };
+  }, [isPillWindow]);
+
+  if (isPillWindow) {
+    return (
+      <div className="w-screen h-screen bg-transparent overflow-hidden">
+        <TropaPill
+          standaloneMode
+          settings={companionSettings}
+          wakePhrase={settings.wakeWord.phrase}
+          language={settings.language}
+          isExecutingTask={isExecuting}
+          activeTaskLabel={activeTaskLabel}
+          onUpdateSettings={handlePillUpdateSettings}
+          onRunCommand={handlePillRunCommand}
+          onStopAll={() => {
+            handleStopAllTasks();
+            handleEmergencyStop();
+          }}
+          onCaptureScreenshot={handlePillCaptureScreenshot}
+          onAnalyzeScreen={handlePillAnalyzeScreen}
+          onOpenMainWindow={() => {
+            void window.tropaDesktop?.restoreWindow?.();
+          }}
+        />
+      </div>
+    );
+  }
+
   if (isCheckingAuth) {
     return (
       <div className="min-h-screen bg-[#000000] flex items-center justify-center">
@@ -1321,6 +1482,25 @@ export default function App() {
         request={activePermissionRequest}
         onResolve={(res) => activePermissionRequest?.onResolve(res)}
       />
+
+      {!window.tropaDesktop?.isDesktopApp && (
+        <TropaPill
+          settings={companionSettings}
+          wakePhrase={settings.wakeWord.phrase}
+          language={settings.language}
+          isExecutingTask={isExecuting}
+          activeTaskLabel={activeTaskLabel}
+          onUpdateSettings={handlePillUpdateSettings}
+          onRunCommand={handlePillRunCommand}
+          onStopAll={() => {
+            handleStopAllTasks();
+            handleEmergencyStop();
+          }}
+          onCaptureScreenshot={handlePillCaptureScreenshot}
+          onAnalyzeScreen={handlePillAnalyzeScreen}
+          onOpenMainWindow={() => setArea('chat')}
+        />
+      )}
     </div>
   );
 }

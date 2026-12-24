@@ -147,6 +147,7 @@ export type AiProviderId =
   | 'mistral'
   | 'qwen'
   | 'openrouter'
+  | 'local'
   | `custom-${string}`;
 export type ProviderId = VoiceProviderId | Exclude<AiProviderId, `custom-${string}`>;
 
@@ -309,6 +310,28 @@ export type CursorPresetId =
   | 'electric'
   | 'space'
   | 'minimal_white'
+  // TROPA AI 5.0 — 21 new distinct cursor styles
+  | 'neon_green'
+  | 'neon_purple'
+  | 'neon_gold'
+  | 'cyber_arrow'
+  | 'laser_crimson'
+  | 'holo_triangle'
+  | 'plasma_sword'
+  | 'lightsaber_red'
+  | 'scythe_shadow'
+  | 'trident_cyber'
+  | 'plasma_orb'
+  | 'void_sphere'
+  | 'solar_flare'
+  | 'phoenix_flame'
+  | 'storm_bolt'
+  | 'pixel_sword'
+  | 'pixel_heart'
+  | 'radar_crosshair'
+  | 'diamond_sharp'
+  | 'rocket_cursor'
+  | 'phantom_claw'
   | 'custom';
 
 export type CursorScopeMode = 'app_only' | 'windows_global';
@@ -366,6 +389,47 @@ export interface BackgroundSettings {
   mouseEffects: MouseEffectSettings;
 }
 
+export type CompanionPillState =
+  | 'idle'
+  | 'activating'
+  | 'listening'
+  | 'thinking'
+  | 'executing'
+  | 'awaiting_auth'
+  | 'done'
+  | 'error';
+
+export interface CompanionSoundSettings {
+  enabled: boolean;
+  volume: number;         // 0.0 .. 1.0
+  activityTicks: boolean;
+  events: Record<Exclude<CompanionPillState, 'idle'>, boolean>;
+}
+
+export interface PowerPreferences {
+  skipRestartConfirmation: boolean;
+  skipShutdownConfirmation: boolean;
+  countdownSeconds: number; // 5 .. 60
+}
+
+export interface DesktopCompanionSettings {
+  enabled: boolean;
+  alwaysOnTop: boolean;
+  autoCollapseIdle: boolean;
+  scale: number;            // 0.8 .. 1.35
+  opacity: number;          // 0.45 .. 1.0
+  positionX: number | null; // null = centered
+  positionY: number | null; // null = top edge (16px)
+  visionEnabled: boolean;
+  pushToTalkMode: boolean;
+  pushToTalkHotkey: string;
+  selectedOutputDeviceId: string;
+  lockedScreenBehavior: 'pause' | 'limited';
+  gameOverlayMode: 'borderless_top' | 'hide_fullscreen';
+  sounds: CompanionSoundSettings;
+  powerPrefs: PowerPreferences;
+}
+
 export interface TropaPersistentSettings {
   selectedVoiceProvider: VoiceProviderId;
   selectedVoiceId: string;
@@ -388,11 +452,13 @@ export interface TropaPersistentSettings {
   orb: OrbCustomSettings;
   cursor?: CursorSettings;
   background?: BackgroundSettings;
+  companion?: DesktopCompanionSettings;
   wakeWord: WakeWordSettings;
   thinkingLevel: ThinkingDepth;
   autonomyMode: AutonomyMode;
   language: 'pt-BR' | 'en-US';
   lowRamMode: boolean;
+  localModels?: LocalModelDefaults;
 }
 
 export interface WorkspaceFileInfo {
@@ -515,7 +581,7 @@ export interface TokenUsageBadge {
   completionTokens: number;
   totalTokens: number;
   estimatedCostUsd: number;
-  tier: 'free_tier' | 'paid' | 'custom';
+  tier: 'free_tier' | 'paid' | 'custom' | 'local';
   modelUsed: string;
   provider: string;
   warning?: string;
@@ -711,3 +777,177 @@ export interface UsageSummaryResponse {
     taskLabel?: string;
   }>;
 }
+
+// ---- TROPA AI: Local Models & Free Library ----
+export type LocalModelFormat = 'gguf' | 'safetensors' | 'ollama_managed' | 'unknown';
+export type LocalModelCapability = 'text' | 'vision' | 'audio' | 'code' | 'multimodal';
+export type LocalModelRuntimeId = 'ollama' | 'safetensors_adapter' | 'none';
+export type LocalModelStatus =
+  | 'installed'
+  | 'ready'
+  | 'loaded'
+  | 'needs_runtime'
+  | 'needs_conversion'
+  | 'incomplete'
+  | 'error';
+
+export interface LocalModelDefaults {
+  activeMode: 'online' | 'local';
+  defaultChatModelId: string;
+  defaultVisionModelId: string;
+  defaultCodingModelId: string;
+}
+
+export interface LocalHardwareInfo {
+  platform: string;
+  arch: string;
+  ramTotalBytes: number;
+  ramFreeBytes: number;
+  diskTotalBytes: number;
+  diskFreeBytes: number;
+  gpuName: string | null;
+  gpuVramTotalBytes: number | null;
+  gpuVramFreeBytes: number | null;
+  cpuCores: number;
+}
+
+export interface LocalRuntimeStatus {
+  ollamaInstalled: boolean;
+  ollamaRunning: boolean;
+  ollamaVersion: string | null;
+  ollamaEndpoint: string;
+  installedTags: string[];
+  loadedModels: Array<{ name: string; sizeBytes: number; sizeVramBytes: number; expiresAt?: string }>;
+  installUrl: string;
+  checkedAt: string;
+  error?: string;
+}
+
+export interface LocalModelInspectionResult {
+  ok: boolean;
+  sourcePath: string;
+  isDirectory: boolean;
+  exists: boolean;
+  empty: boolean;
+  format: LocalModelFormat;
+  formatRecognized: boolean;
+  complete: boolean;
+  runtimeCompatible: boolean;
+  compatibleRuntime: LocalModelRuntimeId;
+  runtimeNote: string;
+  name: string;
+  family: string;
+  version: string;
+  quantization: string;
+  architecture: string;
+  capabilities: LocalModelCapability[];
+  supportsVision: boolean;
+  visionEvidence: string;
+  totalSizeBytes: number;
+  estimatedRamBytes: number;
+  hasEnoughDisk: boolean;
+  hasEnoughRam: boolean;
+  memoryWarning: string | null;
+  filesFound: Array<{ relativePath: string; sizeBytes: number }>;
+  missingFiles: string[];
+  dangerousFilesIgnored: string[];
+  sha256: string | null;
+  sha256MatchesExpected: boolean | null;
+  integrityStatus: 'verified_sha256' | 'mismatch_sha256' | 'structural_only' | 'invalid';
+  integrityNote: string;
+  mmprojRelativePath: string | null;
+  duplicateOf: { id: string; name: string; installedAt: string; sizeBytes: number } | null;
+  errors: string[];
+  warnings: string[];
+  diagnosticText: string;
+}
+
+export interface LocalModelEntry {
+  id: string;
+  name: string;
+  family: string;
+  version: string;
+  quantization: string;
+  architecture: string;
+  format: LocalModelFormat;
+  runtime: LocalModelRuntimeId;
+  ollamaTag: string | null;
+  capabilities: LocalModelCapability[];
+  supportsVision: boolean;
+  visionEvidence: string;
+  sizeBytes: number;
+  estimatedRamBytes: number;
+  managedPath: string;
+  entryFileRelative: string | null;
+  mmprojRelativePath: string | null;
+  sha256: string | null;
+  integrityStatus: 'verified_sha256' | 'mismatch_sha256' | 'structural_only' | 'invalid';
+  integrityNote: string;
+  status: LocalModelStatus;
+  sourceOrigin: 'import_file' | 'import_folder' | 'download_ollama' | 'download_direct' | 'ollama_detected';
+  sourceUrl?: string;
+  license?: string;
+  installedAt: string;
+  lastTestedAt?: string;
+  lastTestOk?: boolean;
+  lastTestMessage?: string;
+  lastError?: string;
+}
+
+export interface LocalModelCatalogItem {
+  id: string;
+  name: string;
+  developer: string;
+  ollamaTag: string;
+  sizeLabel: string;
+  approxSizeBytes: number;
+  format: LocalModelFormat;
+  supportsVision: boolean;
+  capabilities: LocalModelCapability[];
+  requirements: string;
+  approxRamGb: number;
+  license: string;
+  runtimeCompatible: boolean;
+  runtime: LocalModelRuntimeId;
+  officialUrl: string;
+  description: string;
+  downloadMode: 'ollama_pull' | 'direct_https';
+  directDownloadUrl?: string;
+  expectedSha256?: string;
+}
+
+export interface LocalTransferJob {
+  id: string;
+  kind: 'import' | 'download';
+  modelName: string;
+  status: 'queued' | 'running' | 'paused' | 'verifying' | 'registering' | 'completed' | 'failed' | 'canceled';
+  progressPct: number;
+  bytesDone: number;
+  bytesTotal: number;
+  speedBytesPerSec: number;
+  message: string;
+  error?: string;
+  diagnosticText?: string;
+  startedAt: string;
+  updatedAt: string;
+  resultModelId?: string;
+  canPause: boolean;
+  canResume: boolean;
+  sourcePath?: string;
+  catalogId?: string;
+  stagingPath?: string;
+  recoverable?: boolean;
+}
+
+export interface LocalModelTestResult {
+  ok: boolean;
+  modelId: string;
+  kind: 'text' | 'vision';
+  prompt: string;
+  responseText: string;
+  latencyMs: number;
+  error?: string;
+  diagnosticText: string;
+  testedAt: string;
+}
+

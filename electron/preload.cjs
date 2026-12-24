@@ -45,6 +45,15 @@ contextBridge.exposeInMainWorld('tropaDesktop', {
   importCursorFile: () => ipcRenderer.invoke('tropa:import-cursor-file'),
   applyWindowsCursor: (payload) => ipcRenderer.invoke('tropa:apply-windows-cursor', payload),
   restoreWindowsCursor: () => ipcRenderer.invoke('tropa:restore-windows-cursor'),
+  setPillVisible: (visible) => ipcRenderer.invoke('tropa:set-pill-visible', visible),
+  movePillWindow: (x, y) => ipcRenderer.invoke('tropa:move-pill-window', x, y),
+  setPillIgnoreMouse: (ignore) => ipcRenderer.invoke('tropa:set-pill-ignore-mouse', ignore),
+  findInstalledApps: (query) => ipcRenderer.invoke('tropa:find-installed-apps', query),
+  visualAutomate: (payload) => ipcRenderer.invoke('tropa:visual-automate', payload),
+  getLocalModelsDir: () => ipcRenderer.invoke('tropa:get-local-models-dir'),
+  openLocalModelsDir: () => ipcRenderer.invoke('tropa:open-local-models-dir'),
+  pickModelFile: () => ipcRenderer.invoke('tropa:pick-model-file'),
+  pickModelFolder: () => ipcRenderer.invoke('tropa:pick-model-folder'),
   onCursorVisibility: (callback) => {
     const listener = (_event, visible) => callback(Boolean(visible));
     ipcRenderer.on('tropa:cursor-visibility', listener);

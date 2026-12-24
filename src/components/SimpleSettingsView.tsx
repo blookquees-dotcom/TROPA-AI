@@ -29,6 +29,9 @@ import {
   Loader2,
   Lock,
   MousePointer2,
+  Sparkles,
+  HardDrive,
+  Smartphone,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
@@ -59,6 +62,9 @@ import { McpConnectionsPanel } from './McpConnectionsPanel';
 import { PrivateCallHistoryPanel } from './PrivateCallHistoryPanel';
 import { AiModelsCostTab } from './AiModelsCostTab';
 import { CursorBackgroundTab } from './CursorBackgroundTab';
+import { DesktopCompanionTab } from './DesktopCompanionTab';
+import { FreeLocalModelsTab } from './FreeLocalModelsTab';
+import { ConnectedDevicesTab } from './ConnectedDevicesTab';
 
 declare global {
   interface Window {
@@ -260,6 +266,29 @@ declare global {
       }>;
       onCursorVisibility?: (callback: (visible: boolean) => void) => () => void;
       onOpenLiveCall: (cb: () => void) => () => void;
+      setPillVisible?: (visible: boolean) => Promise<{ ok: boolean; visible: boolean }>;
+      movePillWindow?: (x: number, y: number) => Promise<boolean>;
+      setPillIgnoreMouse?: (ignore: boolean) => Promise<boolean>;
+      findInstalledApps?: (query: string) => Promise<{
+        ok: boolean;
+        unsupported?: boolean;
+        ambiguous?: boolean;
+        matches: Array<{ name: string; path: string; score: number }>;
+        error?: string;
+      }>;
+      visualAutomate?: (payload: {
+        kind: 'click' | 'type' | 'hotkey' | 'scroll';
+        confirmedByUser: boolean;
+        x?: number;
+        y?: number;
+        text?: string;
+        keys?: string;
+        delta?: number;
+      }) => Promise<{ ok: boolean; unsupported?: boolean; kind?: string; error?: string }>;
+      getLocalModelsDir?: () => Promise<string>;
+      openLocalModelsDir?: () => Promise<{ ok: boolean; path?: string; error?: string }>;
+      pickModelFile?: () => Promise<{ canceled: boolean; path?: string }>;
+      pickModelFolder?: () => Promise<{ canceled: boolean; path?: string }>;
     };
   }
 }
@@ -291,9 +320,12 @@ interface SimpleSettingsViewProps {
 
 type SettingsTabId =
   | 'general'
+  | 'companion'
   | 'appearance'
   | 'cursor_bg'
+  | 'free_local_models'
   | 'ai_models'
+  | 'devices'
   | 'voice'
   | 'privacy'
   | 'mcp'
@@ -301,8 +333,8 @@ type SettingsTabId =
   | 'workspace'
   | 'about';
 
-const SETTINGS_TAB_STORAGE_KEY = 'tropa_ai_settings_tab_v44';
-const APP_VERSION = '4.4.0';
+const SETTINGS_TAB_STORAGE_KEY = 'tropa_ai_settings_tab_v52';
+const APP_VERSION = '5.2.0';
 
 const SETTINGS_TABS: Array<{
   id: SettingsTabId;
@@ -317,6 +349,12 @@ const SETTINGS_TABS: Array<{
     icon: SlidersHorizontal,
   },
   {
+    id: 'companion',
+    label: 'Desktop Companion',
+    description: 'TROPA PILL flutuante, wake word, visão de tela, sons e energia.',
+    icon: Sparkles,
+  },
+  {
     id: 'appearance',
     label: 'Appearance',
     description: 'Cor da esfera, brilho, animações e nome exibido.',
@@ -325,14 +363,26 @@ const SETTINGS_TABS: Array<{
   {
     id: 'cursor_bg',
     label: 'Cursor & Background',
-    description: '15 cursores personalizados, Windows, importação e fundos interativos.',
+    description: '36 cursores personalizados, Windows, importação e fundos interativos.',
     icon: MousePointer2,
+  },
+  {
+    id: 'free_local_models',
+    label: 'Modelos Grátis',
+    description: 'Biblioteca local, importação GGUF/Safetensors, downloads Ollama e visão offline.',
+    icon: HardDrive,
   },
   {
     id: 'ai_models',
     label: 'AI Models',
-    description: 'Provedores, chaves de API e modelos de Chat e Live Call.',
+    description: 'Provedores online, chaves de API e modelos de Chat e Live Call.',
     icon: Cpu,
+  },
+  {
+    id: 'devices',
+    label: 'Dispositivos conectados',
+    description: 'Pareamento com TROPA AI Android, tela remota e alarmes do PC.',
+    icon: Smartphone,
   },
   {
     id: 'voice',
@@ -1085,6 +1135,30 @@ export function SimpleSettingsView({
 
           {/* Animated Panel Wrapper (key triggers smooth transition without app reload) */}
           <div key={activeTab} className="tropa-tab-panel space-y-5">
+            {/* DISPOSITIVOS CONECTADOS (TROPA AI 5.2 ANDROID PAIRING) */}
+            {activeTab === 'devices' && (
+              <ConnectedDevicesTab user={user} onAuditLog={onAuditLog} />
+            )}
+
+            {/* MODELOS GRÁTIS / BIBLIOTECA LOCAL (TROPA AI 5.1) */}
+            {activeTab === 'free_local_models' && (
+              <FreeLocalModelsTab
+                settings={settings}
+                onChangeSettings={updateSettings}
+                onOpenOnlineModelsTab={() => handleSelectTab('ai_models')}
+                onAuditLog={onAuditLog}
+              />
+            )}
+
+            {/* DESKTOP COMPANION (TROPA AI 5.0) */}
+            {activeTab === 'companion' && (
+              <DesktopCompanionTab
+                settings={settings}
+                onChangeSettings={updateSettings}
+                onAuditLog={onAuditLog}
+              />
+            )}
+
             {/* 1. GENERAL */}
             {activeTab === 'general' && (
               <>

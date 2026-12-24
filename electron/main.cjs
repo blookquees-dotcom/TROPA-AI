@@ -10,6 +10,7 @@ const {
   dialog,
   safeStorage,
   desktopCapturer,
+  screen,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -23,6 +24,7 @@ const {
 } = require('./googleOAuth.cjs');
 
 let mainWindow = null;
+let pillWindow = null;
 let tray = null;
 let backendProcess = null;
 let activeCommandProcess = null;
@@ -386,7 +388,7 @@ async function createWindow(startMinimized) {
     minHeight: 620,
     show: !startMinimized,
     backgroundColor: '#000000',
-    title: 'TROPA AI 4.4',
+    title: 'TROPA AI 5.0',
     icon,
     autoHideMenuBar: true,
     webPreferences: {
@@ -486,11 +488,23 @@ function createTray() {
         mainWindow.webContents.send('tropa:open-live-call');
       },
     },
+    {
+      label: 'Mostrar / Ocultar TROPA PILL',
+      click: () => {
+        if (pillWindow && !pillWindow.isDestroyed()) {
+          if (pillWindow.isVisible()) pillWindow.hide();
+          else pillWindow.showInactive();
+        } else {
+          void createPillWindow();
+        }
+      },
+    },
     { type: 'separator' },
     {
       label: 'Sair do TROPA AI',
       click: () => {
         isQuitting = true;
+        if (pillWindow && !pillWindow.isDestroyed()) pillWindow.close();
         if (backendProcess) backendProcess.kill();
         app.quit();
       },
@@ -505,6 +519,57 @@ function createTray() {
       mainWindow.focus();
     }
   });
+}
+
+// ---- TROPA AI 5.0: Independent Frameless Always-On-Top TROPA PILL Window ----
+async function createPillWindow() {
+  if (pillWindow && !pillWindow.isDestroyed()) {
+    pillWindow.showInactive();
+    return pillWindow;
+  }
+  const primary = screen.getPrimaryDisplay();
+  const workW = primary?.workAreaSize?.width || 1280;
+  const pillW = 430;
+  const pillH = 290;
+  const startX = Math.max(0, Math.round((workW - pillW) / 2));
+
+  pillWindow = new BrowserWindow({
+    width: pillW,
+    height: pillH,
+    x: startX,
+    y: 8,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: false,
+    movable: true,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: true,
+    show: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  // Stay above regular apps and borderless games when Windows allows
+  try {
+    pillWindow.setAlwaysOnTop(true, 'screen-saver');
+  } catch {
+    pillWindow.setAlwaysOnTop(true);
+  }
+  pillWindow.setIgnoreMouseEvents(true, { forward: true });
+
+  const baseUrl = process.env.TROPA_DEV_URL || 'http://127.0.0.1:3000';
+  const pillUrl = `${baseUrl.replace(/\/$/, '')}/?mode=pill`;
+  await pillWindow.loadURL(pillUrl).catch(() => {});
+
+  pillWindow.on('closed', () => {
+    pillWindow = null;
+  });
+  return pillWindow;
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -526,6 +591,7 @@ if (!gotLock) {
     startLocalBackend();
     createWindow(launchedMinimized);
     createTray();
+    void createPillWindow();
 
     ipcMain.handle('tropa:get-prefs', () => readPrefs());
 
@@ -1232,21 +1298,22 @@ if (!gotLock) {
         return { ok: false, unsupported: true, error: 'Controle de energia disponível somente no Windows 11.' };
       }
       try {
+        const delaySec = Math.min(60, Math.max(5, Math.round(Number(payload?.delaySeconds) || 10)));
         if (action === 'shutdown') {
-          spawn('shutdown.exe', ['/s', '/t', '10', '/c', 'TROPA AI: desligando em 10 segundos.'], {
+          spawn('shutdown.exe', ['/s', '/t', String(delaySec), '/c', `TROPA AI: desligando em ${delaySec} segundos.`], {
             detached: true,
             stdio: 'ignore',
             windowsHide: true,
           }).unref();
-          return { ok: true, action, message: 'Desligamento agendado em 10 segundos (salve seus arquivos).' };
+          return { ok: true, action, delaySeconds: delaySec, message: `Desligamento agendado em ${delaySec} segundos (salve seus arquivos).` };
         }
         if (action === 'restart') {
-          spawn('shutdown.exe', ['/r', '/t', '10', '/c', 'TROPA AI: reiniciando em 10 segundos.'], {
+          spawn('shutdown.exe', ['/r', '/t', String(delaySec), '/c', `TROPA AI: reiniciando em ${delaySec} segundos.`], {
             detached: true,
             stdio: 'ignore',
             windowsHide: true,
           }).unref();
-          return { ok: true, action, message: 'Reinicialização agendada em 10 segundos.' };
+          return { ok: true, action, delaySeconds: delaySec, message: `Reinicialização agendada em ${delaySec} segundos.` };
         }
         if (action === 'abort_power') {
           spawn('shutdown.exe', ['/a'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
@@ -1770,10 +1837,183 @@ if (!gotLock) {
       }
     });
 
+    ipcMain.handle('tropa:set-pill-visible', async (_event, visible) => {
+      if (visible) {
+        await createPillWindow();
+        if (pillWindow && !pillWindow.isDestroyed()) pillWindow.showInactive();
+        return { ok: true, visible: true };
+      }
+      if (pillWindow && !pillWindow.isDestroyed()) pillWindow.hide();
+      return { ok: true, visible: false };
+    });
+
+    ipcMain.handle('tropa:move-pill-window', (_event, x, y) => {
+      if (!pillWindow || pillWindow.isDestroyed()) return false;
+      const nx = Math.round(Number(x) || 0);
+      const ny = Math.round(Number(y) || 0);
+      pillWindow.setPosition(nx, ny, false);
+      return true;
+    });
+
+    ipcMain.handle('tropa:set-pill-ignore-mouse', (_event, ignore) => {
+      if (!pillWindow || pillWindow.isDestroyed()) return false;
+      pillWindow.setIgnoreMouseEvents(Boolean(ignore), { forward: true });
+      return true;
+    });
+
+    // ---- TROPA AI 5.0: Fuzzy Installed App Lookup (Start Menu + common paths) ----
+    ipcMain.handle('tropa:find-installed-apps', (_event, queryRaw) => {
+      const query = String(queryRaw || '').toLowerCase().trim();
+      if (process.platform !== 'win32') {
+        return {
+          ok: false,
+          unsupported: true,
+          matches: [],
+          error: 'Busca de aplicativos instalados disponível somente no Windows 11.',
+        };
+      }
+      try {
+        const dirs = [
+          path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft\\Windows\\Start Menu\\Programs'),
+          path.join(process.env.APPDATA || '', 'Microsoft\\Windows\\Start Menu\\Programs'),
+        ];
+        const found = [];
+        const walk = (dir, depth = 0) => {
+          if (depth > 3 || !dir || !fs.existsSync(dir)) return;
+          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) walk(full, depth + 1);
+            else if (entry.name.toLowerCase().endsWith('.lnk')) {
+              const label = entry.name.replace(/\.lnk$/i, '');
+              found.push({ name: label, path: full });
+            }
+          }
+        };
+        dirs.forEach((d) => walk(d));
+        const scored = found
+          .map((item) => {
+            const low = item.name.toLowerCase();
+            let score = 0;
+            if (!query) score = 1;
+            else if (low === query) score = 100;
+            else if (low.includes(query)) score = 70;
+            else {
+              const parts = query.split(/\s+/).filter(Boolean);
+              const hit = parts.filter((p) => low.includes(p)).length;
+              score = hit > 0 ? Math.round((hit / parts.length) * 50) : 0;
+            }
+            return { ...item, score };
+          })
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 8);
+        return { ok: true, matches: scored, ambiguous: scored.length > 1 && scored[0].score < 100 };
+      } catch (err) {
+        return { ok: false, matches: [], error: err?.message || 'Erro ao procurar aplicativos.' };
+      }
+    });
+
+    // ---- TROPA AI 5.0: Visual Automation Layer (never bypasses UAC, requires explicit confirmation) ----
+    ipcMain.handle('tropa:visual-automate', (_event, payload) => {
+      if (payload?.confirmedByUser !== true) {
+        return { ok: false, error: 'Automação visual exige permissão explícita do usuário.' };
+      }
+      if (process.platform !== 'win32') {
+        return { ok: false, unsupported: true, error: 'Automação visual de desktop disponível somente no Windows 11.' };
+      }
+      const kind = String(payload?.kind || '').toLowerCase();
+      return new Promise((resolve) => {
+        let psScript = '';
+        if (kind === 'click') {
+          const x = Math.max(0, Math.round(Number(payload?.x) || 0));
+          const y = Math.max(0, Math.round(Number(payload?.y) || 0));
+          psScript = `
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class TropaWin { [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e); }'
+[TropaWin]::SetCursorPos(${x}, ${y}) | Out-Null
+[TropaWin]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+[TropaWin]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+`;
+        } else if (kind === 'type') {
+          const safeText = String(payload?.text || '').slice(0, 500).replace(/'/g, "''");
+          psScript = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${safeText}')`;
+        } else if (kind === 'hotkey') {
+          const safeKeys = String(payload?.keys || '').slice(0, 60).replace(/[^a-zA-Z0-9+^%~(){}-]/g, '');
+          psScript = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${safeKeys}')`;
+        } else if (kind === 'scroll') {
+          const delta = Math.max(-1200, Math.min(1200, Math.round(Number(payload?.delta) || -240)));
+          psScript = `
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class TropaScroll { [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, int d, UIntPtr e); }'
+[TropaScroll]::mouse_event(0x0800, 0, 0, ${delta}, [UIntPtr]::Zero)
+`;
+        } else {
+          resolve({ ok: false, error: `Ação visual desconhecida: ${kind}` });
+          return;
+        }
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], { windowsHide: true, timeout: 6000 }, (err) => {
+          if (err) resolve({ ok: false, error: err.message });
+          else resolve({ ok: true, kind });
+        });
+      });
+    });
+
+    // ---- TROPA AI 5.1: Local Models Native Pickers & Storage Dir ----
+    const getLocalModelsDirPath = () => {
+      if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+        return path.join(process.env.LOCALAPPDATA, 'TROPA AI', 'Models');
+      }
+      return path.join(app.getPath('userData'), 'Models');
+    };
+
+    ipcMain.handle('tropa:get-local-models-dir', () => {
+      const dir = getLocalModelsDirPath();
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+      } catch {
+        // Ignore
+      }
+      return dir;
+    });
+
+    ipcMain.handle('tropa:open-local-models-dir', async () => {
+      const dir = getLocalModelsDirPath();
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        await shell.openPath(dir);
+        return { ok: true, path: dir };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Não foi possível abrir a pasta de modelos.' };
+      }
+    });
+
+    ipcMain.handle('tropa:pick-model-file', async () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return { canceled: true };
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Selecionar arquivo de modelo local — TROPA AI',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Modelos compatíveis (GGUF / Safetensors)', extensions: ['gguf', 'safetensors'] },
+          { name: 'Todos os arquivos', extensions: ['*'] },
+        ],
+      });
+      if (result.canceled || !result.filePaths?.[0]) return { canceled: true };
+      return { canceled: false, path: result.filePaths[0] };
+    });
+
+    ipcMain.handle('tropa:pick-model-folder', async () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return { canceled: true };
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Selecionar pasta do modelo local — TROPA AI',
+        properties: ['openDirectory'],
+      });
+      if (result.canceled || !result.filePaths?.[0]) return { canceled: true };
+      return { canceled: false, path: result.filePaths[0] };
+    });
+
     ipcMain.handle('tropa:quit-app', () => {
       isQuitting = true;
       cancelActiveGoogleOAuth();
       killActiveCommand();
+      if (pillWindow && !pillWindow.isDestroyed()) pillWindow.close();
       if (backendProcess) backendProcess.kill();
       app.quit();
       return true;

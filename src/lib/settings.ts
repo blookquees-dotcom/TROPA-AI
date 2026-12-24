@@ -2,9 +2,53 @@ import type {
   AvatarPresetId,
   BackgroundSettings,
   CursorSettings,
+  DesktopCompanionSettings,
+  LocalModelDefaults,
   OrbColorPresetId,
   TropaPersistentSettings,
 } from '../types';
+
+export const DEFAULT_LOCAL_MODELS: LocalModelDefaults = {
+  activeMode: 'online',
+  defaultChatModelId: '',
+  defaultVisionModelId: '',
+  defaultCodingModelId: '',
+};
+
+export const DEFAULT_COMPANION_SETTINGS: DesktopCompanionSettings = {
+  enabled: true,
+  alwaysOnTop: true,
+  autoCollapseIdle: true,
+  scale: 1,
+  opacity: 0.94,
+  positionX: null,
+  positionY: null,
+  visionEnabled: false,
+  pushToTalkMode: false,
+  pushToTalkHotkey: 'Alt+Space',
+  selectedOutputDeviceId: '',
+  lockedScreenBehavior: 'pause',
+  gameOverlayMode: 'borderless_top',
+  sounds: {
+    enabled: true,
+    volume: 0.45,
+    activityTicks: true,
+    events: {
+      activating: true,
+      listening: true,
+      thinking: true,
+      executing: true,
+      awaiting_auth: true,
+      done: true,
+      error: true,
+    },
+  },
+  powerPrefs: {
+    skipRestartConfirmation: false,
+    skipShutdownConfirmation: false,
+    countdownSeconds: 10,
+  },
+};
 
 export const DEFAULT_CURSOR_SETTINGS: CursorSettings = {
   presetId: 'system',
@@ -114,6 +158,7 @@ export const DEFAULT_TROPA_SETTINGS: TropaPersistentSettings = {
   },
   cursor: DEFAULT_CURSOR_SETTINGS,
   background: DEFAULT_BACKGROUND_SETTINGS,
+  companion: DEFAULT_COMPANION_SETTINGS,
   wakeWord: {
     enabled: false,
     phrase: 'tropa',
@@ -124,6 +169,7 @@ export const DEFAULT_TROPA_SETTINGS: TropaPersistentSettings = {
   autonomyMode: 'supervised',
   language: 'pt-BR',
   lowRamMode: true,
+  localModels: DEFAULT_LOCAL_MODELS,
 };
 
 export function loadTropaSettings(): TropaPersistentSettings {
@@ -158,7 +204,24 @@ export function loadTropaSettings(): TropaPersistentSettings {
           ...(parsed?.background?.mouseEffects || {}),
         },
       },
+      companion: {
+        ...DEFAULT_COMPANION_SETTINGS,
+        ...(parsed?.companion || {}),
+        sounds: {
+          ...DEFAULT_COMPANION_SETTINGS.sounds,
+          ...(parsed?.companion?.sounds || {}),
+          events: {
+            ...DEFAULT_COMPANION_SETTINGS.sounds.events,
+            ...(parsed?.companion?.sounds?.events || {}),
+          },
+        },
+        powerPrefs: {
+          ...DEFAULT_COMPANION_SETTINGS.powerPrefs,
+          ...(parsed?.companion?.powerPrefs || {}),
+        },
+      },
       wakeWord: { ...DEFAULT_TROPA_SETTINGS.wakeWord, ...(parsed?.wakeWord || {}) },
+      localModels: { ...DEFAULT_LOCAL_MODELS, ...(parsed?.localModels || {}) },
     };
   } catch {
     return DEFAULT_TROPA_SETTINGS;

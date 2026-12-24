@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TROPA AI</string>
+    <string name="notif_channel_tasks">Tarefas e Conexão PC</string>
+    <string name="notif_channel_alarms">Alarmes do Celular</string>
+</resources>

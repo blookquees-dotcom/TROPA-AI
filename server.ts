@@ -63,6 +63,50 @@ import {
   writeWorkspaceFile,
 } from './server/workspace.ts';
 import { searchYouTube } from './server/youtube.ts';
+import {
+  controlTransferJob,
+  detectLocalRuntime,
+  dismissStagingEntry,
+  ensureModelsRoot,
+  getAllJobs,
+  getHardwareInfo,
+  getLocalModelsOverviewPayload,
+  getModelsRootDir,
+  inspectLocalModelSource,
+  readLibrary,
+  registerGgufWithOllama,
+  removeLocalModel,
+  resolveLocalModelByIdOrTag,
+  startCatalogDownloadJob,
+  startImportJob,
+  streamLocalOllamaChat,
+  syncOllamaModelsIntoLibrary,
+  testLocalModel,
+  unloadLocalModel,
+  writeLibrary,
+} from './server/localModels.ts';
+import {
+  CURRENT_TERMS_VERSION,
+  checkAndRecordNonce,
+  claimConfirmedPairingTokens,
+  confirmOrRejectPairingOnPc,
+  createPairingCode,
+  createPcAlarm,
+  deletePcAlarm,
+  enqueueRemoteTask,
+  getDevicesOverview,
+  getLatestTermsAcceptance,
+  heartbeatDevice,
+  recordTermsAcceptance,
+  redeemPairingCodeFromMobile,
+  revokeDevice,
+  rotateRefreshToken,
+  sanitizeAccountId,
+  togglePcAlarm,
+  updateDeviceRemoteScreen,
+  updateRemoteTaskStatus,
+  verifyDeviceAccessToken,
+} from './server/deviceRelay.ts';
 import { readPublicWebPage } from './server/webReader.ts';
 import {
   callAuthorizedMcpTool,
@@ -729,7 +773,7 @@ async function createApp() {
     res.json({
       ok: true,
       app: 'TROPA AI',
-      version: '4.4.0',
+      version: '5.0.0',
       model: DEFAULT_GEMINI_MODEL,
       hasGeminiKey: Boolean(getProviderKey('google') || process.env.GEMINI_API_KEY),
     });
@@ -1148,6 +1192,72 @@ async function createApp() {
     const conversationId =
       typeof req.body?.conversationId === 'string' ? req.body.conversationId.slice(0, 64) : undefined;
 
+    // Local runtime path (strictly zero external calls!)
+    if (aiProvider === 'local') {
+      const localEntry = resolveLocalModelByIdOrTag(rawModel);
+      const modelTag = localEntry?.ollamaTag || rawModel;
+      if (!modelTag) {
+        res.status(400).json({ code: 'LOCAL_MODEL_MISSING', error: 'Nenhum modelo local selecionado.' });
+        return;
+      }
+      if (localEntry && localEntry.format === 'safetensors' && !localEntry.ollamaTag) {
+        res.status(400).json({
+          code: 'SAFETENSORS_NOT_RUNNABLE',
+          error: 'Modelos Safetensors requerem conversão para GGUF ou runtime Python/Transformers antes de conversar no Ollama.',
+        });
+        return;
+      }
+      const rawLocalHistory: Array<{ role: 'user' | 'assistant'; content: string }> = Array.isArray(req.body?.history)
+        ? req.body.history
+            .filter((h: any) => h && typeof (h.text || h.content) === 'string' && String(h.text || h.content).trim())
+            .slice(-12)
+            .map((h: any) => ({
+              role: h.role === 'assistant' ? 'assistant' : 'user',
+              content: String(h.text || h.content).trim().slice(0, 1600),
+            }))
+        : [];
+      const language = req.body?.language === 'en-US' ? 'en-US' : 'pt-BR';
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+      const sendLocal = (payload: Record<string, any>) => {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      };
+      const localAbort = new AbortController();
+      req.on('close', () => localAbort.abort());
+      try {
+        const reply = await streamLocalOllamaChat({
+          modelTag,
+          messages: [
+            {
+              role: 'system',
+              content:
+                language === 'en-US'
+                  ? 'You are TROPA AI running 100% locally on the user computer. Be direct, helpful and honest.'
+                  : 'Você é a TROPA AI rodando 100% localmente no computador do usuário. Responda em português do Brasil, de forma direta e útil.',
+            },
+            ...rawLocalHistory,
+            { role: 'user', content: message },
+          ],
+          signal: localAbort.signal,
+          onDelta: (delta) => sendLocal({ type: 'delta', text: delta }),
+        });
+        sendLocal({ type: 'done', fullText: reply, local: true, model: modelTag });
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          sendLocal({
+            type: 'error',
+            error: err?.message || 'Erro ao comunicar com o Ollama local em 127.0.0.1:11434.',
+          });
+        }
+      } finally {
+        res.end();
+      }
+      return;
+    }
+
     const check = validateAiRequestConfig(aiProvider, rawModel);
     if (!check.ok) {
       res.status(check.status).json({ code: check.code, provider: aiProvider, error: check.error });
@@ -1486,6 +1596,44 @@ async function createApp() {
         thinkingLevel,
         analysis: redactSecrets(interaction.output_text || 'Não foi possível extrair descrição da imagem.'),
         reasoningSummary: extractThoughtSummary(interaction),
+      });
+    } catch (err: any) {
+      const formatted = formatProviderError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/agent/compare-screens', async (req: Request, res: Response) => {
+    try {
+      const beforeBlock = parseDataUrlImage(req.body?.beforeDataUrl);
+      const afterBlock = parseDataUrlImage(req.body?.afterDataUrl);
+      if (!beforeBlock || !afterBlock) {
+        res.status(400).json({ error: 'Envie duas imagens válidas (antes e depois) em PNG, JPEG ou WebP.' });
+        return;
+      }
+      const goal =
+        typeof req.body?.goal === 'string' && req.body.goal.trim()
+          ? req.body.goal.trim().slice(0, 500)
+          : 'Compare as duas capturas de tela e indique exatamente o que mudou, se houve erro e se a ação parece concluída.';
+      const ai = getGeminiClient();
+      const interaction = await ai.interactions.create({
+        model: DEFAULT_GEMINI_MODEL,
+        input: [
+          { type: 'text', text: 'Imagem ANTES:' },
+          { type: 'image', mime_type: beforeBlock.mime_type, data: beforeBlock.data },
+          { type: 'text', text: 'Imagem DEPOIS:' },
+          { type: 'image', mime_type: afterBlock.mime_type, data: afterBlock.data },
+          { type: 'text', text: goal },
+        ],
+        system_instruction:
+          'Você é o comparador visual do TROPA AI 5.0. Compare objetivamente as imagens ANTES e DEPOIS em português do Brasil. Liste mudanças reais visíveis, erros novos ou resolvidos e nunca afirme sucesso se não houver evidência clara. Não exponha senhas ou chaves.',
+        generation_config: { thinking_level: normalizeThinkingLevel(req.body?.thinkingLevel) },
+        store: false,
+      });
+      res.json({
+        ok: true,
+        modelUsed: DEFAULT_GEMINI_MODEL,
+        comparison: redactSecrets(interaction.output_text || 'Não foi possível comparar as capturas.'),
       });
     } catch (err: any) {
       const formatted = formatProviderError(err);
@@ -2629,6 +2777,428 @@ async function createApp() {
     } catch {
       res.status(500).json({ error: 'Erro ao enviar e-mail pelo Gmail.' });
     }
+  });
+
+  // ---- TROPA AI 5.1: Local Models Library, Verification, Import, Download & Vision ----
+  app.get('/api/local-models/overview', async (_req: Request, res: Response) => {
+    try {
+      const payload = await getLocalModelsOverviewPayload()();
+      res.json(payload);
+    } catch (err: any) {
+      res.status(500).json({ error: redactSecrets(err?.message || 'Erro ao carregar biblioteca local.') });
+    }
+  });
+
+  app.get('/api/local-models/jobs', (_req: Request, res: Response) => {
+    res.json({ jobs: getAllJobs() });
+  });
+
+  app.post('/api/local-models/jobs/:id/control', (req: Request, res: Response) => {
+    const action = req.body?.action;
+    if (action !== 'pause' && action !== 'resume' && action !== 'cancel') {
+      res.status(400).json({ ok: false, error: 'Ação inválida.' });
+      return;
+    }
+    const result = controlTransferJob(String(req.params.id), action);
+    res.status(result.ok ? 200 : 404).json(result);
+  });
+
+  app.post('/api/local-models/staging/:stagingId/dismiss', (req: Request, res: Response) => {
+    const ok = dismissStagingEntry(String(req.params.stagingId));
+    res.json({ ok });
+  });
+
+  app.post('/api/local-models/inspect', async (req: Request, res: Response) => {
+    try {
+      const sourcePath = typeof req.body?.sourcePath === 'string' ? req.body.sourcePath.trim() : '';
+      const expectedSha256 = typeof req.body?.expectedSha256 === 'string' ? req.body.expectedSha256.trim() : undefined;
+      const result = await inspectLocalModelSource(sourcePath, expectedSha256);
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || 'Erro ao inspecionar modelo.') });
+    }
+  });
+
+  // Safe browser-upload inspection/import fallback (strictly confined inside managed dir)
+  app.post('/api/local-models/inspect-upload', async (req: Request, res: Response) => {
+    try {
+      const files: Array<{ relativePath: string; dataBase64: string }> = Array.isArray(req.body?.files)
+        ? req.body.files.slice(0, 40)
+        : [];
+      if (files.length === 0) {
+        res.status(400).json({ ok: false, error: 'Nenhum arquivo enviado para validação.' });
+        return;
+      }
+      const root = ensureModelsRoot();
+      const uploadId = `web-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const uploadDir = path.join(root, '.staging', uploadId);
+      fs.mkdirSync(uploadDir, { recursive: true });
+      const resolvedBase = path.resolve(uploadDir);
+
+      const skippedDangerous: string[] = [];
+      const blockedExts = new Set(['.bat', '.cmd', '.exe', '.msi', '.ps1', '.psm1', '.vbs', '.js', '.jse', '.wsf', '.scr', '.com', '.dll', '.so', '.dylib', '.sh', '.py', '.rb', '.jar', '.app', '.reg', '.hta']);
+      for (const f of files) {
+        const cleanRel = String(f?.relativePath || 'arquivo')
+          .replace(/\\/g, '/')
+          .split('/')
+          .filter((seg) => seg && seg !== '.' && seg !== '..')
+          .join(path.sep);
+        const dest = path.resolve(uploadDir, cleanRel);
+        if (!dest.startsWith(resolvedBase + path.sep)) continue;
+        const ext = path.extname(cleanRel).toLowerCase();
+        if (blockedExts.has(ext)) {
+          skippedDangerous.push(cleanRel.replace(/\\/g, '/'));
+          continue;
+        }
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const raw = Buffer.from(String(f?.dataBase64 || ''), 'base64');
+        fs.writeFileSync(dest, raw);
+      }
+
+      const expectedSha256 = typeof req.body?.expectedSha256 === 'string' ? req.body.expectedSha256.trim() : undefined;
+      const result = await inspectLocalModelSource(uploadDir, expectedSha256);
+      if (skippedDangerous.length > 0) {
+        result.dangerousFilesIgnored = Array.from(new Set([...result.dangerousFilesIgnored, ...skippedDangerous]));
+        result.warnings.push(
+          `Segurança: ${skippedDangerous.length} arquivo(s) executável/script bloqueados antes de gravar no disco: ${skippedDangerous.join(', ')}.`
+        );
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || 'Erro ao validar arquivos enviados.') });
+    }
+  });
+
+  app.post('/api/local-models/import', async (req: Request, res: Response) => {
+    try {
+      const sourcePath = typeof req.body?.sourcePath === 'string' ? req.body.sourcePath.trim() : '';
+      const duplicateAction =
+        req.body?.duplicateAction === 'use_existing' ||
+        req.body?.duplicateAction === 'update' ||
+        req.body?.duplicateAction === 'keep_both'
+          ? req.body.duplicateAction
+          : undefined;
+      const expectedSha256 = typeof req.body?.expectedSha256 === 'string' ? req.body.expectedSha256.trim() : undefined;
+      const autoRegisterRuntime = req.body?.autoRegisterRuntime !== false;
+      const result = await startImportJob({ sourcePath, duplicateAction, expectedSha256, autoRegisterRuntime });
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || 'Erro ao iniciar importação.') });
+    }
+  });
+
+  app.post('/api/local-models/download', async (req: Request, res: Response) => {
+    try {
+      const catalogId = typeof req.body?.catalogId === 'string' ? req.body.catalogId.trim() : '';
+      const result = await startCatalogDownloadJob(catalogId);
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || 'Erro ao iniciar download.') });
+    }
+  });
+
+  app.post('/api/local-models/:id/register-runtime', async (req: Request, res: Response) => {
+    const lib = readLibrary();
+    const entry = lib.find((m) => m.id === req.params.id);
+    if (!entry) {
+      res.status(404).json({ ok: false, error: 'Modelo não encontrado.' });
+      return;
+    }
+    const reg = await registerGgufWithOllama(entry);
+    if (reg.ok && reg.ollamaTag) {
+      entry.ollamaTag = reg.ollamaTag;
+      entry.status = 'ready';
+      entry.lastError = undefined;
+      writeLibrary(lib);
+    } else {
+      entry.lastError = reg.error;
+      writeLibrary(lib);
+    }
+    res.status(reg.ok ? 200 : 400).json({ ...reg, model: entry });
+  });
+
+  app.post('/api/local-models/:id/test', async (req: Request, res: Response) => {
+    try {
+      const result = await testLocalModel(String(req.params.id));
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || 'Erro ao testar modelo.') });
+    }
+  });
+
+  app.post('/api/local-models/:id/unload', async (req: Request, res: Response) => {
+    const result = await unloadLocalModel(String(req.params.id));
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.delete('/api/local-models/:id', async (req: Request, res: Response) => {
+    const result = await removeLocalModel(String(req.params.id));
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/local-models/analyze-vision', async (req: Request, res: Response) => {
+    const modelId = typeof req.body?.modelId === 'string' ? req.body.modelId.trim() : '';
+    const imageBase64Raw = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '';
+    const question =
+      typeof req.body?.question === 'string' && req.body.question.trim()
+        ? req.body.question.trim().slice(0, 800)
+        : 'Descreva claramente o que está visível nesta captura de tela.';
+
+    if (!imageBase64Raw) {
+      res.status(400).json({ ok: false, error: 'Nenhuma imagem recebida para análise local.' });
+      return;
+    }
+
+    const entry = resolveLocalModelByIdOrTag(modelId);
+    if (!entry) {
+      res.status(404).json({ ok: false, error: 'Modelo local de visão não encontrado. Selecione um em Modelos Grátis.' });
+      return;
+    }
+    if (!entry.supportsVision) {
+      res.status(400).json({
+        ok: false,
+        code: 'MODEL_NO_VISION',
+        error: `O modelo "${entry.name}" não possui suporte real a visão. Selecione um modelo multimodal (ex.: Gemma 3 4B, Qwen 2.5 VL ou LLaVA).`,
+      });
+      return;
+    }
+    if (!entry.ollamaTag) {
+      res.status(400).json({
+        ok: false,
+        code: 'RUNTIME_UNAVAILABLE',
+        error: `O modelo "${entry.name}" não está ativo no Ollama local.`,
+      });
+      return;
+    }
+
+    const cleanBase64 = imageBase64Raw.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    try {
+      let full = '';
+      await streamLocalOllamaChat({
+        modelTag: entry.ollamaTag,
+        messages: [{ role: 'user', content: question, images: [cleanBase64] }],
+        onDelta: (d) => {
+          full += d;
+        },
+      });
+      res.json({ ok: true, local: true, model: entry.name, analysis: full.trim() });
+    } catch (err: any) {
+      res.status(500).json({
+        ok: false,
+        error: redactSecrets(err?.message || 'Falha ao analisar imagem no runtime local.'),
+      });
+    }
+  });
+
+  app.get('/api/local-models/runtime', async (_req: Request, res: Response) => {
+    const [runtime, hardware, library] = await Promise.all([
+      detectLocalRuntime(),
+      getHardwareInfo(),
+      syncOllamaModelsIntoLibrary(),
+    ]);
+    res.json({ runtime, hardware, modelsRootDir: getModelsRootDir(), libraryCount: library.length });
+  });
+
+  // ---- TROPA AI 5.2: Mobile/Desktop Pairing, Remote Task Relay, Alarms & Terms ----
+  const getBearerClaims = (req: Request) => {
+    const auth = String(req.headers.authorization || '');
+    if (!auth.startsWith('Bearer ')) return null;
+    return verifyDeviceAccessToken(auth.slice(7).trim());
+  };
+
+  app.get('/api/devices/overview', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.query.accountId || req.headers['x-tropa-account'] || ''));
+    res.json(getDevicesOverview(accountId));
+  });
+
+  app.post('/api/devices/pairing/create', (req: Request, res: Response) => {
+    const accountId = sanitizeAccountId(String(req.body?.accountId || ''));
+    const pcName = String(req.body?.pcName || 'Meu Computador Windows').trim();
+    const pcOsLabel = String(req.body?.pcOsLabel || (process.platform === 'win32' ? 'Windows 11' : process.platform)).trim();
+    const pcDeviceId = typeof req.body?.pcDeviceId === 'string' && req.body.pcDeviceId.trim() ? req.body.pcDeviceId.trim() : undefined;
+    const out = createPairingCode({ accountId, pcDeviceId, pcName, pcOsLabel });
+    res.json({ ok: true, ...out });
+  });
+
+  app.post('/api/devices/pairing/redeem', (req: Request, res: Response) => {
+    const rateKey = String(req.ip || req.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim();
+    const result = redeemPairingCodeFromMobile({
+      rateKey,
+      code: String(req.body?.code || ''),
+      deviceName: String(req.body?.deviceName || 'Celular Android'),
+      osLabel: String(req.body?.osLabel || 'Android'),
+    });
+    res.status(result.statusCode).json(result);
+  });
+
+  app.post('/api/devices/pairing/:pairingId/decision', (req: Request, res: Response) => {
+    const accountId = sanitizeAccountId(String(req.body?.accountId || ''));
+    const decision = req.body?.decision === 'confirm' ? 'confirm' : 'reject';
+    const result = confirmOrRejectPairingOnPc({
+      accountId,
+      pairingId: String(req.params.pairingId),
+      decision,
+    });
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/devices/pairing/:pairingId/claim', (req: Request, res: Response) => {
+    const candidateId = String(req.body?.candidateId || '');
+    const result = claimConfirmedPairingTokens(String(req.params.pairingId), candidateId);
+    res.json(result);
+  });
+
+  app.post('/api/devices/token/refresh', (req: Request, res: Response) => {
+    const deviceId = String(req.body?.deviceId || '');
+    const refreshToken = String(req.body?.refreshToken || '');
+    const rotated = rotateRefreshToken(deviceId, refreshToken);
+    if (!rotated.ok) {
+      res.status(401).json({ ok: false, error: 'Sessão do dispositivo inválida ou revogada.' });
+      return;
+    }
+    res.json(rotated);
+  });
+
+  app.post('/api/devices/heartbeat', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ''));
+    const deviceId = claims?.deviceId || String(req.body?.deviceId || '');
+    if (!deviceId) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    const execState =
+      req.body?.executionState === 'running' || req.body?.executionState === 'awaiting_confirmation'
+        ? req.body.executionState
+        : 'idle';
+    heartbeatDevice(accountId, deviceId, execState);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/devices/:deviceId/remote-screen', (req: Request, res: Response) => {
+    const accountId = sanitizeAccountId(String(req.body?.accountId || ''));
+    const ok = updateDeviceRemoteScreen(accountId, String(req.params.deviceId), Boolean(req.body?.allow));
+    res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  app.delete('/api/devices/:deviceId', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.query.accountId || req.body?.accountId || ''));
+    const ok = revokeDevice(accountId, String(req.params.deviceId));
+    res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  // Remote task creation (strictly requires signed mobile token + anti-replay nonce!)
+  app.post('/api/devices/tasks', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    if (!claims) {
+      res.status(401).json({ ok: false, error: 'Dispositivo não autenticado ou sessão expirada.' });
+      return;
+    }
+    const nonce = String(req.body?.nonce || req.headers['x-tropa-nonce'] || '');
+    const ts = Number(req.body?.timestampMs ?? req.headers['x-tropa-ts'] ?? 0);
+    const replayCheck = checkAndRecordNonce(claims.deviceId, nonce, ts);
+    if (!replayCheck.ok) {
+      res.status(409).json({ ok: false, code: 'REPLAY_DETECTED', error: replayCheck.error });
+      return;
+    }
+    const kind =
+      req.body?.kind === 'voice_command' ||
+      req.body?.kind === 'capture_screen' ||
+      req.body?.kind === 'create_alarm' ||
+      req.body?.kind === 'cancel_task'
+        ? req.body.kind
+        : 'chat';
+    const result = enqueueRemoteTask({
+      accountId: claims.accountId,
+      sourceDeviceId: claims.deviceId,
+      targetPcId: String(req.body?.targetPcId || ''),
+      kind,
+      title: String(req.body?.title || 'Comando do celular'),
+      prompt: String(req.body?.prompt || ''),
+    });
+    res.status(result.ok ? 201 : 403).json(result);
+  });
+
+  app.post('/api/devices/tasks/:taskId/status', (req: Request, res: Response) => {
+    const accountId = sanitizeAccountId(String(req.body?.accountId || ''));
+    const status =
+      req.body?.status === 'running' ||
+      req.body?.status === 'completed' ||
+      req.body?.status === 'failed' ||
+      req.body?.status === 'canceled'
+        ? req.body.status
+        : 'running';
+    const updated = updateRemoteTaskStatus({
+      accountId,
+      taskId: String(req.params.taskId),
+      status,
+      progressPct: typeof req.body?.progressPct === 'number' ? req.body.progressPct : null,
+      resultSummary: typeof req.body?.resultSummary === 'string' ? req.body.resultSummary : undefined,
+      errorMessage: typeof req.body?.errorMessage === 'string' ? req.body.errorMessage : undefined,
+      artifacts: Array.isArray(req.body?.artifacts) ? req.body.artifacts : undefined,
+      screenshotDataUrl: typeof req.body?.screenshotDataUrl === 'string' ? req.body.screenshotDataUrl : undefined,
+    });
+    res.status(updated ? 200 : 404).json({ ok: Boolean(updated), task: updated });
+  });
+
+  // PC Alarms (shared between Desktop and authenticated Android)
+  app.get('/api/alarms', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.query.accountId || ''));
+    res.json({ alarms: getDevicesOverview(accountId).alarms });
+  });
+
+  app.post('/api/alarms', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ''));
+    const alarm = createPcAlarm({
+      accountId,
+      targetPcId: String(req.body?.targetPcId || 'pc-default'),
+      label: String(req.body?.label || 'Alarme TROPA'),
+      dateIso: String(req.body?.dateIso || new Date().toISOString().slice(0, 10)),
+      timeHm: String(req.body?.timeHm || '08:00'),
+      repeat:
+        req.body?.repeat === 'daily' || req.body?.repeat === 'weekdays' || req.body?.repeat === 'weekends'
+          ? req.body.repeat
+          : 'once',
+      soundMode: req.body?.soundMode === 'custom_mp3' ? 'custom_mp3' : 'default_chime',
+      customMp3Name: typeof req.body?.customMp3Name === 'string' ? req.body.customMp3Name : undefined,
+      enabled: req.body?.enabled !== false,
+      source: claims?.role === 'mobile_controller' ? 'android' : 'desktop',
+    });
+    res.status(201).json({ ok: true, alarm });
+  });
+
+  app.patch('/api/alarms/:id', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ''));
+    const alarm = togglePcAlarm(accountId, String(req.params.id), Boolean(req.body?.enabled));
+    res.status(alarm ? 200 : 404).json({ ok: Boolean(alarm), alarm });
+  });
+
+  app.delete('/api/alarms/:id', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.query.accountId || req.body?.accountId || ''));
+    const ok = deletePcAlarm(accountId, String(req.params.id));
+    res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  // Terms of Service acceptance logging
+  app.get('/api/terms/status', (req: Request, res: Response) => {
+    const accountId = sanitizeAccountId(String(req.query.accountId || ''));
+    const accepted = getLatestTermsAcceptance(accountId);
+    res.json({ currentVersion: CURRENT_TERMS_VERSION, accepted: Boolean(accepted), record: accepted });
+  });
+
+  app.post('/api/terms/accept', (req: Request, res: Response) => {
+    const accountId = sanitizeAccountId(String(req.body?.accountId || ''));
+    const email = String(req.body?.email || accountId);
+    const platform = req.body?.platform === 'android' ? 'android' : req.body?.platform === 'windows' ? 'windows' : 'web';
+    const appVersion = String(req.body?.appVersion || '5.2.0');
+    const record = recordTermsAcceptance({ accountId, email, platform, appVersion });
+    res.json({ ok: true, record });
   });
 
   // Mount Vite in dev or static dist in production (dist-server/ lives beside dist/)

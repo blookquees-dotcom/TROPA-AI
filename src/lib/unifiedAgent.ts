@@ -153,6 +153,81 @@ export async function runUnifiedAgentRequest(
   const desktop = getDesktopBridge();
   const isDesktopApp = Boolean(desktop);
 
+  // Strict local-only path: never calls external cloud APIs!
+  if (ctx.settings.selectedAiProvider === 'local') {
+    const modelId = ctx.settings.selectedAiModel;
+    ctx.onActiveLabel('Processando localmente...');
+    const res = await fetch('/api/agent/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: ctx.message,
+        aiProvider: 'local',
+        aiModel: modelId,
+        history: ctx.history,
+        language: ctx.settings.language,
+      }),
+      signal: ctx.signal,
+    });
+    if (!res.ok || !res.body) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData?.error || 'Erro ao comunicar com o runtime local (Ollama).');
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuf = '';
+    let reply = '';
+    let usedModel = modelId;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sseBuf += decoder.decode(value, { stream: true });
+      const lines = sseBuf.split(/\r?\n/);
+      sseBuf = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        try {
+          const evt = JSON.parse(trimmed.slice(5).trim());
+          if (evt.type === 'error') throw new Error(evt.error || 'Erro no modelo local.');
+          if (evt.type === 'delta' && typeof evt.text === 'string') reply += evt.text;
+          if (evt.type === 'done' && evt.model) usedModel = String(evt.model);
+        } catch (parseErr: any) {
+          if (parseErr instanceof SyntaxError) continue;
+          throw parseErr;
+        }
+      }
+    }
+    const finalMsg = reply.trim() || 'Resposta vazia recebida do modelo local.';
+    return {
+      assistantMessage: finalMsg,
+      spokenSummary: finalMsg.slice(0, 220),
+      mode: 'chat',
+      steps: [],
+      artifacts: [],
+      screenshots: [],
+      modifiedFiles: [],
+      createdFiles: [],
+      backups: [],
+      testsPassed: [],
+      testsFailed: [],
+      pendingUserActions: [],
+      youtubeResult: null,
+      openedUrls: [],
+      aborted: false,
+      summary: 'Processado localmente no computador.',
+      usage: {
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+        tier: 'local',
+        modelUsed: usedModel,
+        provider: 'local',
+      },
+    };
+  }
+
   ctx.onActiveLabel('Analisando solicitação...');
   const res = await fetch('/api/agent/execute-unified', {
     method: 'POST',

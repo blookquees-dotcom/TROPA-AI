@@ -1,0 +1,101 @@
+name: Build TROPA AI Android APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Decode optional Firebase google-services.json
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > mobile/app/google-services.json
+            echo "google-services.json configured from GitHub Secret (redacted)."
+          else
+            echo "::warning::ANDROID_GOOGLE_SERVICES_JSON_BASE64 not set. Building without google-services plugin; Firebase Auth & Google Sign-In require this secret."
+          fi
+
+      - name: Decode optional Android release keystore
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/tropa-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/tropa-release.jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing keystore configured from GitHub Secrets (redacted)."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Android release signing secrets not set. Debug APK will be built; release APK will remain unsigned."
+          fi
+
+      - name: Run unit tests & build APKs
+        working-directory: mobile
+        env:
+          TROPA_SITE_URL: ${{ secrets.TROPA_SITE_URL }}
+          TROPA_API_BASE_URL: ${{ secrets.TROPA_API_BASE_URL }}
+          TROPA_GOOGLE_WEB_CLIENT_ID: ${{ secrets.TROPA_GOOGLE_WEB_CLIENT_ID }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
+
+      - name: Rename APK artifacts cleanly
+        run: |
+          mkdir -p mobile/dist-apk
+          cp mobile/app/build/outputs/apk/debug/app-debug.apk mobile/dist-apk/TROPA-AI-Android-debug.apk
+          if [ -f mobile/app/build/outputs/apk/release/app-release.apk ]; then
+            cp mobile/app/build/outputs/apk/release/app-release.apk mobile/dist-apk/TROPA-AI-Android-release.apk
+          elif [ -f mobile/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+            cp mobile/app/build/outputs/apk/release/app-release-unsigned.apk mobile/dist-apk/TROPA-AI-Android-release-unsigned.apk
+          fi
+          ls -lh mobile/dist-apk
+
+      - name: Upload Android APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: TROPA-AI-Android-APKs
+          path: mobile/dist-apk/*.apk
+          if-no-files-found: error
+
+      - name: Publish Release APK on version tag (e.g. v5.2.0)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.signing.outputs.signed == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: TROPA AI ${{ github.ref_name }}
+          files: mobile/dist-apk/TROPA-AI-Android-release.apk
+          generate_release_notes: true
