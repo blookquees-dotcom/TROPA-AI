@@ -11,6 +11,7 @@ const {
   safeStorage,
   desktopCapturer,
   screen,
+  Notification,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -100,7 +101,117 @@ const RELAY_DIR = () => ensureDirSafe(path.join(DATA_DIR(), 'relay'));
 const PREFS_FILE = () => path.join(DATA_DIR(), 'desktop-prefs.json');
 const PERMISSIONS_FILE = () => path.join(DATA_DIR(), 'permissions.json');
 const AUTH_FOLDERS_FILE = () => path.join(DATA_DIR(), 'authorized-folders.json');
+const ALARMS_FILE = () => path.join(DATA_DIR(), 'alarms.json');
 const WORKSPACE_DIR = () => ensureDirSafe(path.join(DATA_DIR(), 'workspace'));
+
+let alarmSchedulerTimer = null;
+
+function readPersistentAlarms() {
+  try {
+    const file = ALARMS_FILE();
+    if (!fs.existsSync(file)) return [];
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePersistentAlarms(alarms) {
+  try {
+    const safe = Array.isArray(alarms) ? alarms.slice(0, 200) : [];
+    fs.writeFileSync(ALARMS_FILE(), JSON.stringify(safe, null, 2), 'utf-8');
+    return safe;
+  } catch {
+    return [];
+  }
+}
+
+function notifyWindowsAlarm(alarm) {
+  try {
+    if (Notification.isSupported()) {
+      const n = new Notification({
+        title: `Alarme TROPA AI — ${alarm.timeHm || ''}`,
+        body: alarm.label || 'Alarme agendado',
+        silent: false,
+      });
+      n.show();
+    }
+  } catch {
+    // Ignore native notification failure on unsupported platforms
+  }
+  const payload = { ...alarm, firedAt: new Date().toISOString() };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('tropa:alarm-fired', payload);
+  }
+  if (pillWindow && !pillWindow.isDestroyed()) {
+    pillWindow.showInactive();
+    pillWindow.webContents.send('tropa:alarm-fired', payload);
+  }
+}
+
+function checkDueAlarms() {
+  const alarms = readPersistentAlarms();
+  if (!alarms.length) return;
+  const now = new Date();
+  const y = now.getFullYear();
+  const mo = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const todayIso = `${y}-${mo}-${d}`;
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const timeHm = `${hh}:${mm}`;
+  const day = now.getDay();
+  const triggerKey = `${todayIso} ${timeHm}`;
+  let changed = false;
+
+  for (const alarm of alarms) {
+    if (!alarm || alarm.enabled === false) continue;
+    if (alarm.timeHm !== timeHm) continue;
+    if (alarm.lastTriggeredKey === triggerKey) continue;
+    let due = false;
+    if (alarm.repeat === 'daily') due = true;
+    else if (alarm.repeat === 'weekdays') due = day >= 1 && day <= 5;
+    else if (alarm.repeat === 'weekends') due = day === 0 || day === 6;
+    else due = alarm.dateIso === todayIso;
+
+    if (!due) continue;
+    alarm.lastTriggeredKey = triggerKey;
+    if (!alarm.repeat || alarm.repeat === 'once') {
+      alarm.enabled = false;
+    }
+    changed = true;
+    notifyWindowsAlarm(alarm);
+  }
+
+  if (changed) {
+    writePersistentAlarms(alarms);
+  }
+}
+
+function startAlarmScheduler() {
+  if (alarmSchedulerTimer) clearInterval(alarmSchedulerTimer);
+  alarmSchedulerTimer = setInterval(checkDueAlarms, 10000);
+  // Check soon after startup in case an alarm is due right now
+  setTimeout(checkDueAlarms, 2500);
+}
+
+function clampPillBounds(x, y, width, height) {
+  const display = screen.getDisplayNearestPoint({
+    x: Math.round(Number(x) || 0),
+    y: Math.round(Number(y) || 0),
+  }) || screen.getPrimaryDisplay();
+  const area = display?.workArea || { x: 0, y: 0, width: 1280, height: 720 };
+  const safeW = Math.min(Math.max(220, Math.round(Number(width) || 320)), Math.max(220, area.width - 16));
+  const safeH = Math.min(Math.max(84, Math.round(Number(height) || 120)), Math.max(84, area.height - 16));
+  const minX = area.x + 8;
+  const maxX = area.x + Math.max(8, area.width - safeW - 8);
+  const minY = area.y + 8;
+  const maxY = area.y + Math.max(8, area.height - safeH - 8);
+  const safeX = Math.min(Math.max(Math.round(Number(x) || area.x + Math.round((area.width - safeW) / 2)), minX), maxX);
+  const safeY = Math.min(Math.max(Math.round(Number(y) || area.y + 12), minY), maxY);
+  return { x: safeX, y: safeY, width: safeW, height: safeH };
+}
 
 function getLocalModelsDirPath() {
   const configured = (process.env.TROPA_MODELS_DIR || '').trim();
@@ -662,16 +773,19 @@ async function createPillWindow() {
     return pillWindow;
   }
   const primary = screen.getPrimaryDisplay();
-  const workW = primary?.workAreaSize?.width || 1280;
-  const pillW = 430;
-  const pillH = 290;
-  const startX = Math.max(0, Math.round((workW - pillW) / 2));
+  const area = primary?.workArea || { x: 0, y: 0, width: 1280, height: 720 };
+  const initBounds = clampPillBounds(
+    area.x + Math.round((area.width - 360) / 2),
+    area.y + 12,
+    360,
+    132
+  );
 
   pillWindow = new BrowserWindow({
-    width: pillW,
-    height: pillH,
-    x: startX,
-    y: 8,
+    width: initBounds.width,
+    height: initBounds.height,
+    x: initBounds.x,
+    y: initBounds.y,
     frame: false,
     transparent: true,
     hasShadow: false,
@@ -727,6 +841,16 @@ if (!gotLock) {
     createWindow(launchedMinimized);
     createTray();
     void createPillWindow();
+    startAlarmScheduler();
+
+    const reClampPill = () => {
+      if (!pillWindow || pillWindow.isDestroyed()) return;
+      const b = pillWindow.getBounds();
+      const clamped = clampPillBounds(b.x, b.y, b.width, b.height);
+      pillWindow.setBounds(clamped, false);
+    };
+    screen.on('display-metrics-changed', reClampPill);
+    screen.on('display-removed', reClampPill);
 
     ipcMain.handle('tropa:get-prefs', () => readPrefs());
 
@@ -1248,14 +1372,27 @@ if (!gotLock) {
         const mapped = WIN_APP_ALIASES[key];
         if (mapped) {
           try {
+            let settled = false;
             const child = spawn(mapped.cmd, mapped.args, {
               detached: true,
               stdio: 'ignore',
               windowsHide: false,
             });
-            child.on('error', () => {});
-            child.unref();
-            resolve({ ok: true, app: key, command: mapped.cmd });
+            child.once('error', (err) => {
+              if (settled) return;
+              settled = true;
+              resolve({ ok: false, error: err?.message || `Falha ao iniciar ${rawName}.` });
+            });
+            setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              try {
+                child.unref();
+              } catch {
+                // Ignore
+              }
+              resolve({ ok: true, app: key, command: mapped.cmd, verifiedPid: child.pid || null });
+            }, 350);
             return;
           } catch (err) {
             resolve({ ok: false, error: err?.message || `Falha ao abrir ${rawName}.` });
@@ -1981,9 +2118,26 @@ if (!gotLock) {
 
     ipcMain.handle('tropa:move-pill-window', (_event, x, y) => {
       if (!pillWindow || pillWindow.isDestroyed()) return false;
-      const nx = Math.round(Number(x) || 0);
-      const ny = Math.round(Number(y) || 0);
-      pillWindow.setPosition(nx, ny, false);
+      const b = pillWindow.getBounds();
+      const clamped = clampPillBounds(x, y, b.width, b.height);
+      pillWindow.setPosition(clamped.x, clamped.y, false);
+      return true;
+    });
+
+    ipcMain.handle('tropa:resize-pill-window', (_event, width, height) => {
+      if (!pillWindow || pillWindow.isDestroyed()) return false;
+      const b = pillWindow.getBounds();
+      const clamped = clampPillBounds(b.x, b.y, width, height);
+      pillWindow.setBounds(clamped, false);
+      return true;
+    });
+
+    ipcMain.handle('tropa:wake-pill', async (_event, reason) => {
+      await createPillWindow();
+      if (pillWindow && !pillWindow.isDestroyed()) {
+        pillWindow.showInactive();
+        pillWindow.webContents.send('tropa:pill-wake', { reason: String(reason || 'wake_word'), at: Date.now() });
+      }
       return true;
     });
 
@@ -1991,6 +2145,44 @@ if (!gotLock) {
       if (!pillWindow || pillWindow.isDestroyed()) return false;
       pillWindow.setIgnoreMouseEvents(Boolean(ignore), { forward: true });
       return true;
+    });
+
+    // ---- TROPA AI 5.2.0: Persistent Alarm Scheduler IPC ----
+    ipcMain.handle('tropa:alarms-list', () => readPersistentAlarms());
+
+    ipcMain.handle('tropa:alarms-upsert', (_event, alarm) => {
+      if (!alarm || !alarm.id || !alarm.timeHm) return { ok: false, error: 'Alarme inválido.' };
+      const list = readPersistentAlarms().filter((a) => a.id !== alarm.id);
+      const saved = { ...alarm, updatedAt: new Date().toISOString() };
+      list.unshift(saved);
+      writePersistentAlarms(list);
+      return { ok: true, alarm: saved };
+    });
+
+    ipcMain.handle('tropa:alarms-sync', (_event, alarms) => {
+      if (!Array.isArray(alarms)) return { ok: false, error: 'Lista inválida.' };
+      const saved = writePersistentAlarms(alarms);
+      return { ok: true, count: saved.length };
+    });
+
+    ipcMain.handle('tropa:alarms-delete', (_event, alarmId) => {
+      const id = String(alarmId || '').trim();
+      const list = readPersistentAlarms().filter((a) => a.id !== id);
+      writePersistentAlarms(list);
+      return { ok: true };
+    });
+
+    ipcMain.handle('tropa:alarms-test-sound', () => {
+      const testAlarm = {
+        id: 'alarm-test',
+        label: 'Teste de som do alarme TROPA AI',
+        timeHm: new Date().toTimeString().slice(0, 5),
+        dateIso: new Date().toISOString().slice(0, 10),
+        repeat: 'once',
+        isTest: true,
+      };
+      notifyWindowsAlarm(testAlarm);
+      return { ok: true };
     });
 
     // ---- TROPA AI 5.0: Fuzzy Installed App Lookup (Start Menu + common paths) ----
@@ -2134,6 +2326,72 @@ Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; pu
       });
       if (result.canceled || !result.filePaths?.[0]) return { canceled: true };
       return { canceled: false, path: result.filePaths[0] };
+    });
+
+    let cachedHardwareInfo = null;
+    ipcMain.handle('tropa:get-device-info', async () => {
+      const hostname = os.hostname() || 'Meu Computador';
+      const platform = process.platform;
+      const arch = process.arch;
+      const release = os.release();
+      let osLabel = platform === 'win32'
+        ? `Windows (${release})`
+        : platform === 'darwin'
+          ? `macOS (${release})`
+          : `Linux (${release})`;
+
+      if (platform === 'win32' && !cachedHardwareInfo) {
+        cachedHardwareInfo = await new Promise((resolve) => {
+          execFile(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-ExecutionPolicy',
+              'Bypass',
+              '-Command',
+              '$cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue; $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction SilentlyContinue; @{ manufacturer = if ($cs) { [string]$cs.Manufacturer } else { $null }; model = if ($cs) { [string]$cs.Model } else { $null }; osCaption = if ($os) { [string]$os.Caption } else { $null }; osVersion = if ($os) { [string]$os.Version } else { $null } } | ConvertTo-Json -Compress',
+            ],
+            { timeout: 6000, windowsHide: true },
+            (err, stdout) => {
+              if (err || !stdout) {
+                resolve({ manufacturer: null, model: null, osCaption: null, osVersion: null });
+                return;
+              }
+              try {
+                const parsed = JSON.parse(String(stdout).trim());
+                const clean = (v) => {
+                  const s = typeof v === 'string' ? v.trim() : '';
+                  if (!s || /^to be filled|system manufacturer|system product name|default string|unknown$/i.test(s)) return null;
+                  return s;
+                };
+                resolve({
+                  manufacturer: clean(parsed.manufacturer),
+                  model: clean(parsed.model),
+                  osCaption: clean(parsed.osCaption),
+                  osVersion: clean(parsed.osVersion),
+                });
+              } catch {
+                resolve({ manufacturer: null, model: null, osCaption: null, osVersion: null });
+              }
+            }
+          );
+        });
+      }
+
+      const hw = cachedHardwareInfo || { manufacturer: null, model: null, osCaption: null, osVersion: null };
+      if (hw.osCaption) {
+        osLabel = hw.osVersion ? `${hw.osCaption} (${hw.osVersion})` : hw.osCaption;
+      }
+
+      return {
+        hostname,
+        platform,
+        arch,
+        osLabel,
+        manufacturer: hw.manufacturer || undefined,
+        model: hw.model || undefined,
+      };
     });
 
     ipcMain.handle('tropa:quit-app', () => {

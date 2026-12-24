@@ -2,19 +2,17 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Mic,
   MicOff,
-  Eye,
-  EyeOff,
-  Camera,
-  OctagonX,
   Send,
   Minimize2,
   Maximize2,
   X,
-  Loader2,
   GripVertical,
-  Sparkles,
+  OctagonX,
+  BellRing,
   CheckCircle2,
   AlertTriangle,
+  Loader2,
+  ExternalLink,
 } from 'lucide-react';
 import type { CompanionPillState, DesktopCompanionSettings } from '../types';
 import { companionSounds } from '../lib/companionSounds';
@@ -22,12 +20,17 @@ import { matchFastPathIntent } from '../lib/fastPath';
 import { isSpeechRecognitionSupported, startVoiceRecognition, type SpeechHandle } from '../lib/speech';
 import { universalVoice } from '../lib/universalVoice';
 
+export type PillVisualState = CompanionPillState | 'speaking';
+
 interface TropaPillProps {
   settings: DesktopCompanionSettings;
   wakePhrase: string;
   language: 'pt-BR' | 'en-US';
   isExecutingTask: boolean;
   activeTaskLabel: string | null;
+  activeModelMode?: 'local' | 'online';
+  activeModelName?: string;
+  selectedMicDeviceId?: string;
   onUpdateSettings: (patch: Partial<DesktopCompanionSettings>) => void;
   onRunCommand: (prompt: string) => Promise<string | void>;
   onStopAll: () => void;
@@ -37,27 +40,141 @@ interface TropaPillProps {
   standaloneMode?: boolean;
 }
 
-const STATE_LABELS: Record<CompanionPillState, string> = {
-  idle: 'Pronto',
-  activating: 'Ativando...',
-  listening: 'Ouvindo...',
-  thinking: 'Pensando...',
-  executing: 'Executando...',
-  awaiting_auth: 'Aguardando confirmação',
+const STATE_LABELS: Record<PillVisualState, string> = {
+  idle: 'Em espera',
+  activating: 'Ouvindo você...',
+  listening: 'Escutando comando',
+  thinking: 'Processando...',
+  speaking: 'Falando...',
+  executing: 'Executando tarefa',
+  awaiting_auth: 'Aguardando permissão',
   done: 'Concluído',
   error: 'Erro',
 };
 
-const STATE_RING: Record<CompanionPillState, string> = {
-  idle: 'border-red-900/70 shadow-[0_0_18px_rgba(220,38,38,0.28)]',
-  activating: 'border-red-500 shadow-[0_0_26px_rgba(239,68,68,0.75)]',
-  listening: 'border-red-400 shadow-[0_0_30px_rgba(248,113,113,0.85)]',
-  thinking: 'border-amber-500/80 shadow-[0_0_24px_rgba(245,158,11,0.55)]',
-  executing: 'border-red-500 shadow-[0_0_26px_rgba(220,38,38,0.75)]',
-  awaiting_auth: 'border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.65)]',
-  done: 'border-emerald-500/80 shadow-[0_0_22px_rgba(16,185,129,0.55)]',
-  error: 'border-rose-500 shadow-[0_0_24px_rgba(244,63,94,0.7)]',
-};
+function getRgbBorderGradient(accentColor: string, state: PillVisualState, rgbCycle: boolean): string {
+  if (state === 'activating' || state === 'listening') {
+    return 'conic-gradient(from 0deg, #22d3ee, #3b82f6, #a855f7, #ec4899, #22d3ee)';
+  }
+  if (state === 'thinking') {
+    return 'conic-gradient(from 0deg, #f59e0b, #fbbf24, #ef4444, #f59e0b)';
+  }
+  if (state === 'speaking') {
+    return `conic-gradient(from 0deg, ${accentColor}, #38bdf8, #818cf8, ${accentColor})`;
+  }
+  if (state === 'executing') {
+    return `conic-gradient(from 0deg, ${accentColor}, #f97316, #facc15, ${accentColor})`;
+  }
+  if (state === 'done') {
+    return 'linear-gradient(135deg, #10b981, #34d399)';
+  }
+  if (state === 'error') {
+    return 'linear-gradient(135deg, #f43f5e, #ef4444)';
+  }
+  if (rgbCycle) {
+    return `conic-gradient(from 0deg, ${accentColor}, #8b5cf6, #06b6d4, ${accentColor})`;
+  }
+  return `linear-gradient(135deg, ${accentColor}, ${accentColor})`;
+}
+
+export function TropaFaceOrb({
+  state,
+  accentColor = '#ef4444',
+  size = 42,
+}: {
+  state: PillVisualState;
+  accentColor?: string;
+  size?: number;
+}) {
+  const isListening = state === 'listening' || state === 'activating';
+  const isThinking = state === 'thinking';
+  const isSpeaking = state === 'speaking';
+  const isExecuting = state === 'executing';
+  const isDone = state === 'done';
+  const isError = state === 'error';
+
+  const eyeHeight = isListening ? 7 : isThinking ? 3.5 : isDone ? 3 : 5;
+  const eyeColor = isListening
+    ? '#67e8f9'
+    : isThinking
+      ? '#fde68a'
+      : isDone
+        ? '#6ee7b7'
+        : isError
+          ? '#fda4af'
+          : '#ffffff';
+
+  const orbBg = isListening
+    ? 'radial-gradient(circle at 35% 30%, #22d3ee, #1d4ed8 65%, #09090b 100%)'
+    : isThinking
+      ? 'radial-gradient(circle at 35% 30%, #f59e0b, #b45309 65%, #09090b 100%)'
+      : isDone
+        ? 'radial-gradient(circle at 35% 30%, #10b981, #047857 65%, #09090b 100%)'
+        : isError
+          ? 'radial-gradient(circle at 35% 30%, #f43f5e, #9f1239 65%, #09090b 100%)'
+          : `radial-gradient(circle at 35% 30%, ${accentColor}, #18181b 78%, #09090b 100%)`;
+
+  return (
+    <div
+      className={`relative rounded-full flex items-center justify-center shrink-0 transition-transform duration-300 ${
+        isListening || isSpeaking ? 'scale-105' : isExecuting ? 'animate-pulse' : ''
+      }`}
+      style={{
+        width: size,
+        height: size,
+        background: orbBg,
+        boxShadow: isListening
+          ? '0 0 18px rgba(34, 211, 238, 0.7)'
+          : isSpeaking
+            ? `0 0 18px ${accentColor}cc`
+            : `0 0 12px ${accentColor}66`,
+      }}
+    >
+      {/* Eyes + animated mouth */}
+      <div className="flex flex-col items-center justify-center gap-1.5">
+        <div className="flex items-center gap-2">
+          <span
+            className="block w-2 rounded-full transition-all duration-200"
+            style={{
+              height: eyeHeight,
+              backgroundColor: eyeColor,
+              boxShadow: `0 0 6px ${eyeColor}`,
+            }}
+          />
+          <span
+            className="block w-2 rounded-full transition-all duration-200"
+            style={{
+              height: eyeHeight,
+              backgroundColor: eyeColor,
+              boxShadow: `0 0 6px ${eyeColor}`,
+            }}
+          />
+        </div>
+        {/* Mouth */}
+        <div className="flex items-center justify-center gap-0.5 h-2.5">
+          {isSpeaking ? (
+            <>
+              <span className="w-0.5 h-2 rounded-full bg-white animate-bounce" style={{ animationDelay: '0ms' }} />
+              <span className="w-0.5 h-2.5 rounded-full bg-white animate-bounce" style={{ animationDelay: '90ms' }} />
+              <span className="w-0.5 h-2 rounded-full bg-white animate-bounce" style={{ animationDelay: '180ms' }} />
+              <span className="w-0.5 h-1.5 rounded-full bg-white animate-bounce" style={{ animationDelay: '60ms' }} />
+            </>
+          ) : isListening ? (
+            <span className="w-3 h-1.5 rounded-full bg-cyan-200/90 animate-pulse" />
+          ) : isThinking ? (
+            <span className="w-3.5 h-0.5 rounded-full bg-amber-200/90" />
+          ) : isDone ? (
+            <span className="w-3.5 h-1.5 rounded-b-full border-b-2 border-emerald-200" />
+          ) : isError ? (
+            <span className="w-3.5 h-1.5 rounded-t-full border-t-2 border-rose-200" />
+          ) : (
+            <span className="w-3 h-0.5 rounded-full bg-white/75" />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function TropaPill({
   settings,
@@ -65,694 +182,478 @@ export function TropaPill({
   language,
   isExecutingTask,
   activeTaskLabel,
-  onUpdateSettings,
+  activeModelMode = 'online',
+  activeModelName,
   onRunCommand,
   onStopAll,
-  onCaptureScreenshot,
-  onAnalyzeScreen,
   onOpenMainWindow,
+  onUpdateSettings,
   standaloneMode = false,
 }: TropaPillProps) {
-  const [expanded, setExpanded] = useState(standaloneMode ? false : false);
-  const [hiddenTemp, setHiddenTemp] = useState(false);
-  const [pillState, setPillState] = useState<CompanionPillState>('idle');
-  const [statusMessage, setStatusMessage] = useState<string>('');
+  const [visualState, setVisualState] = useState<PillVisualState>('idle');
+  const [expanded, setExpanded] = useState(false);
   const [inputText, setInputText] = useState('');
-  const [isListening, setIsListening] = useState(false);
-  const [capturingShot, setCapturingShot] = useState(false);
-  const [lastShotUrl, setLastShotUrl] = useState<string | null>(null);
-  const [visionActivePulse, setVisionActivePulse] = useState(false);
-  const [pendingPower, setPendingPower] = useState<{ action: 'restart' | 'shutdown'; secondsLeft: number } | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string>('');
+  const [isMicListening, setIsMicListening] = useState(false);
+  const [activeAlarm, setActiveAlarm] = useState<{ id: string; label: string; timeHm: string } | null>(null);
+  const [rgbAngle, setRgbAngle] = useState(0);
 
-  const speechRef = useRef<SpeechHandle | null>(null);
-  const powerTimerRef = useRef<number | null>(null);
-  const collapseTimerRef = useRef<number | null>(null);
-  const dragRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number } | null>(null);
-  const pillRef = useRef<HTMLDivElement | null>(null);
+  const micHandleRef = useRef<SpeechHandle | null>(null);
+  const resetTimerRef = useRef<number | null>(null);
+  const dragRef = useRef<{ active: boolean; offsetX: number; offsetY: number }>({
+    active: false,
+    offsetX: 0,
+    offsetY: 0,
+  });
 
-  // Configure sound engine whenever sound prefs change
+  const accentColor = settings.accentColor || '#ef4444';
+  const rgbCycle = settings.rgbMode !== 'solid';
+  const micAllowed = settings.micEnabled !== false;
+
   useEffect(() => {
     companionSounds.configure(settings.sounds);
   }, [settings.sounds]);
 
-  // Reflect executing task state & repeating discreet activity ticks
+  // Smooth RGB border rotation when active or rgb_cycle mode enabled
+  useEffect(() => {
+    const activeGlow =
+      visualState === 'activating' ||
+      visualState === 'listening' ||
+      visualState === 'thinking' ||
+      visualState === 'speaking' ||
+      visualState === 'executing';
+    if (!rgbCycle && !activeGlow) return;
+    const speed = activeGlow ? 8 : 2;
+    const id = window.setInterval(() => {
+      setRgbAngle((a) => (a + speed) % 360);
+    }, 60);
+    return () => window.clearInterval(id);
+  }, [rgbCycle, visualState]);
+
+  // Dynamically resize standalone Electron pill window so shadows/glow/panels NEVER clip
+  useEffect(() => {
+    if (!standaloneMode || !window.tropaDesktop?.resizePillWindow) return;
+    if (activeAlarm) {
+      void window.tropaDesktop.resizePillWindow(392, 186);
+    } else if (expanded) {
+      void window.tropaDesktop.resizePillWindow(392, 300);
+    } else {
+      void window.tropaDesktop.resizePillWindow(360, 128);
+    }
+  }, [standaloneMode, expanded, activeAlarm]);
+
   useEffect(() => {
     if (isExecutingTask) {
-      setPillState('executing');
-      setStatusMessage(activeTaskLabel || 'Executando tarefa...');
+      setVisualState('executing');
+      if (activeTaskLabel) setStatusMessage(activeTaskLabel);
       companionSounds.startActivityTicks();
     } else {
       companionSounds.stopActivityTicks();
-      setPillState((prev) => (prev === 'executing' ? 'idle' : prev));
+      setVisualState((prev) => (prev === 'executing' ? 'idle' : prev));
     }
-    return () => {
-      companionSounds.stopActivityTicks();
-    };
-  }, [activeTaskLabel, isExecutingTask]);
+  }, [isExecutingTask, activeTaskLabel]);
 
-  const scheduleAutoCollapse = useCallback(
-    (ms = 6500) => {
-      if (collapseTimerRef.current !== null) window.clearTimeout(collapseTimerRef.current);
-      if (!settings.autoCollapseIdle) return;
-      collapseTimerRef.current = window.setTimeout(() => {
-        if (!isListening && !isExecutingTask && !pendingPower) {
-          setExpanded(false);
-          setPillState('idle');
-        }
-      }, ms);
-    },
-    [isExecutingTask, isListening, pendingPower, settings.autoCollapseIdle]
-  );
-
-  const setStateAndSound = useCallback((next: CompanionPillState, message?: string) => {
-    setPillState(next);
-    if (message !== undefined) setStatusMessage(message);
-    if (next !== 'idle') {
-      companionSounds.playState(next);
-    }
+  const scheduleIdleReset = useCallback((ms = 4200) => {
+    if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = window.setTimeout(() => {
+      setVisualState('idle');
+      setStatusMessage('');
+    }, ms);
   }, []);
-
-  const speakShort = useCallback(
-    (text: string) => {
-      if (!text) return;
-      universalVoice.stop();
-      void universalVoice.speakBrowserFallback(text, language);
-    },
-    [language]
-  );
-
-  const cancelPowerCountdown = useCallback(() => {
-    if (powerTimerRef.current !== null) {
-      window.clearInterval(powerTimerRef.current);
-      powerTimerRef.current = null;
-    }
-    setPendingPower(null);
-    setPillState('idle');
-    setStatusMessage('Ação de energia cancelada.');
-    void window.tropaDesktop?.systemPower?.({ action: 'abort_power', confirmedByUser: true });
-    scheduleAutoCollapse(3500);
-  }, [scheduleAutoCollapse]);
-
-  const triggerPowerWithCountdown = useCallback(
-    (action: 'restart' | 'shutdown') => {
-      const skipConfirm =
-        action === 'restart'
-          ? settings.powerPrefs.skipRestartConfirmation
-          : settings.powerPrefs.skipShutdownConfirmation;
-      const secs = Math.min(60, Math.max(5, settings.powerPrefs.countdownSeconds || 10));
-
-      setExpanded(true);
-      setStateAndSound('awaiting_auth', action === 'restart' ? 'Reinicialização pendente' : 'Desligamento pendente');
-      setPendingPower({ action, secondsLeft: secs });
-
-      if (skipConfirm) {
-        // Explicit persistent preference enabled: still displays visible countdown & instant Cancel button!
-        speakShort(
-          action === 'restart'
-            ? `Reiniciando o Windows em ${secs} segundos. Diga pare ou clique cancelar.`
-            : `Desligando o Windows em ${secs} segundos. Diga pare ou clique cancelar.`
-        );
-        if (powerTimerRef.current !== null) window.clearInterval(powerTimerRef.current);
-        powerTimerRef.current = window.setInterval(() => {
-          setPendingPower((prev) => {
-            if (!prev) return null;
-            if (prev.secondsLeft <= 1) {
-              if (powerTimerRef.current !== null) {
-                window.clearInterval(powerTimerRef.current);
-                powerTimerRef.current = null;
-              }
-              void window.tropaDesktop?.systemPower?.({ action: prev.action, confirmedByUser: true });
-              return null;
-            }
-            return { ...prev, secondsLeft: prev.secondsLeft - 1 };
-          });
-        }, 1000);
-      } else {
-        speakShort(
-          action === 'restart'
-            ? 'Confirme na barra se deseja reiniciar o Windows.'
-            : 'Confirme na barra se deseja desligar o Windows.'
-        );
-      }
-    },
-    [settings.powerPrefs, setStateAndSound, speakShort]
-  );
-
-  const handleStopEverything = useCallback(() => {
-    speechRef.current?.stop();
-    speechRef.current = null;
-    setIsListening(false);
-    universalVoice.stop();
-    companionSounds.stopActivityTicks();
-    if (pendingPower) cancelPowerCountdown();
-    onStopAll();
-    setStateAndSound('idle', 'Interrompido.');
-  }, [cancelPowerCountdown, onStopAll, pendingPower, setStateAndSound]);
 
   const executePrompt = useCallback(
     async (raw: string) => {
       const prompt = raw.trim();
       if (!prompt) return;
-      setExpanded(true);
+      if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
       setInputText('');
+      setVisualState('thinking');
+      setStatusMessage(prompt.slice(0, 48));
+      companionSounds.playState('thinking');
 
-      const fast = matchFastPathIntent(prompt, wakePhrase);
-      if (fast.matched) {
-        if (fast.kind === 'instant_reply') {
-          if (fast.action === 'stop_all') {
-            handleStopEverything();
-            return;
-          }
-          if (fast.action === 'toggle_vision_on') {
-            onUpdateSettings({ ...settings, visionEnabled: true });
-          } else if (fast.action === 'toggle_vision_off') {
-            onUpdateSettings({ ...settings, visionEnabled: false });
-          } else if (fast.action === 'mute_sounds') {
-            onUpdateSettings({ ...settings, sounds: { ...settings.sounds, enabled: false } });
-          } else if (fast.action === 'unmute_sounds') {
-            onUpdateSettings({ ...settings, sounds: { ...settings.sounds, enabled: true } });
-          } else if (fast.action === 'take_screenshot') {
-            setCapturingShot(true);
-            setStateAndSound('executing', 'Capturando tela...');
-            const shot = await onCaptureScreenshot();
-            setCapturingShot(false);
-            if (shot.ok && shot.dataUrl) {
-              setLastShotUrl(shot.dataUrl);
-              setStateAndSound('done', 'Captura concluída!');
-              speakShort('Pronto, capturei a tela.');
-            } else {
-              setStateAndSound('error', shot.error || 'Falha ao capturar tela.');
-            }
-            scheduleAutoCollapse(6000);
-            return;
-          }
-          setStateAndSound('done', fast.reply);
-          speakShort(fast.reply);
-          scheduleAutoCollapse(5000);
-          return;
-        }
-
-        if (fast.kind === 'quick_desktop_action') {
-          if (fast.needsPowerCheck) {
-            triggerPowerWithCountdown(fast.needsPowerCheck);
-            return;
-          }
-          setStateAndSound('executing', fast.reply);
-          if (fast.desktopAction === 'launch_app' && window.tropaDesktop?.launchApp) {
-            const res = await window.tropaDesktop.launchApp(fast.target);
-            if (res.ok) {
-              setStateAndSound('done', fast.reply);
-              speakShort(fast.reply);
-            } else {
-              const errMsg = res.error || `Não foi possível abrir ${fast.target}.`;
-              setStateAndSound('error', errMsg);
-              speakShort(errMsg);
-            }
-            scheduleAutoCollapse(5500);
-            return;
-          }
-          if (fast.desktopAction === 'media_control' && window.tropaDesktop?.mediaControl) {
-            const res = await window.tropaDesktop.mediaControl(fast.target);
-            setStateAndSound(res.ok ? 'done' : 'error', res.ok ? fast.reply : res.error || 'Erro de mídia.');
-            speakShort(res.ok ? fast.reply : 'Não consegui controlar a mídia aqui.');
-            scheduleAutoCollapse(4500);
-            return;
-          }
-          if (fast.desktopAction === 'open_browser_url' && window.tropaDesktop?.openExternalUrl) {
-            const res = await window.tropaDesktop.openExternalUrl(fast.target, { external: true });
-            setStateAndSound(res.ok ? 'done' : 'error', res.ok ? fast.reply : res.error || 'Erro ao abrir site.');
-            scheduleAutoCollapse(4500);
-            return;
-          }
-        }
-      }
-
-      // Complex command -> route to real unified AI agent
-      setStateAndSound('thinking', 'Processando...');
-      companionSounds.startActivityTicks();
       try {
-        const result = await onRunCommand(prompt);
-        companionSounds.stopActivityTicks();
-        const shortSummary = typeof result === 'string' && result.trim() ? result.trim().slice(0, 180) : 'Tarefa concluída.';
-        setStateAndSound('done', shortSummary);
-        if (typeof result === 'string' && result.trim()) {
-          speakShort(result.trim().slice(0, 220));
+        const fast = matchFastPathIntent(prompt);
+        let spokenReply = '';
+        if (fast.matched && fast.kind === 'instant_reply' && fast.action === 'stop_all') {
+          onStopAll();
+          spokenReply = fast.reply || 'Ações interrompidas.';
+        } else {
+          const reply = await onRunCommand(prompt);
+          spokenReply = typeof reply === 'string' && reply.trim() ? reply.trim() : 'Pronto.';
         }
-      } catch (err) {
-        companionSounds.stopActivityTicks();
-        const msg = err instanceof Error ? err.message : 'Erro ao executar pedido.';
-        setStateAndSound('error', msg);
+
+        const cleanReply = spokenReply.replace(/```[\s\S]*?```/g, ' ').replace(/[*_#`]/g, '').trim();
+        setStatusMessage(cleanReply.slice(0, 96));
+        setVisualState('speaking');
+        companionSounds.playState('done');
+
+        // Speak response in background and sync mouth animation
+        if (cleanReply) {
+          try {
+            await universalVoice.speakBrowserFallback(cleanReply.slice(0, 240), language, {
+              onStart: () => setVisualState('speaking'),
+              onEnd: () => setVisualState('done'),
+            });
+          } catch {
+            // Ignore TTS errors cleanly
+          }
+        }
+        setVisualState('done');
+        scheduleIdleReset(3600);
+      } catch (err: any) {
+        setVisualState('error');
+        setStatusMessage(err?.message || 'Erro ao executar comando.');
+        companionSounds.playState('error');
+        scheduleIdleReset(5000);
       }
-      scheduleAutoCollapse(8000);
     },
-    [
-      handleStopEverything,
-      onCaptureScreenshot,
-      onRunCommand,
-      onUpdateSettings,
-      scheduleAutoCollapse,
-      setStateAndSound,
-      settings,
-      speakShort,
-      triggerPowerWithCountdown,
-      wakePhrase,
-    ]
+    [onRunCommand, onStopAll, scheduleIdleReset]
   );
 
-  const toggleMic = useCallback(() => {
-    if (isListening) {
-      speechRef.current?.stop();
-      speechRef.current = null;
-      setIsListening(false);
-      setPillState('idle');
-      return;
+  const stopMicCapture = useCallback(() => {
+    if (micHandleRef.current) {
+      try {
+        micHandleRef.current.stop();
+      } catch {
+        // Ignore
+      }
+      micHandleRef.current = null;
     }
-    universalVoice.stop();
-    if (!isSpeechRecognitionSupported()) {
-      setExpanded(true);
-      setStateAndSound('error', 'Reconhecimento de voz não suportado neste ambiente.');
-      return;
-    }
-    setExpanded(true);
-    setStateAndSound('activating', 'Ativando microfone...');
-    const handle = startVoiceRecognition({
-      language,
-      onTranscript: (text) => {
-        setInputText(text);
-        setStatusMessage(`“${text}”`);
-      },
-      onEnd: () => {
-        setIsListening(false);
-      },
-      onError: (msg) => {
-        setIsListening(false);
-        setStateAndSound('error', msg);
-      },
-    });
-    if (handle) {
-      speechRef.current = handle;
-      setIsListening(true);
-      setStateAndSound('listening', 'Pode falar...');
-    }
-  }, [isListening, language, setStateAndSound]);
+    setIsMicListening(false);
+  }, []);
 
-  // Submit voice transcript automatically when stopped after capturing speech
-  const prevListeningRef = useRef(false);
+  const startSingleVoiceCommand = useCallback(
+    (sourceLabel?: string) => {
+      if (!micAllowed) {
+        setVisualState('error');
+        setStatusMessage('Microfone desativado nas configurações do painel.');
+        scheduleIdleReset(3500);
+        return;
+      }
+      if (!isSpeechRecognitionSupported()) {
+        setVisualState('error');
+        setStatusMessage('Reconhecimento de voz não suportado neste ambiente.');
+        scheduleIdleReset(3500);
+        return;
+      }
+      stopMicCapture();
+      if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+      setVisualState('listening');
+      setStatusMessage(sourceLabel || `Diga seu comando (${wakePhrase})...`);
+      setIsMicListening(true);
+      companionSounds.playState('activating');
+
+      micHandleRef.current = startVoiceRecognition({
+        language,
+        onTranscript: (text: string, isFinal: boolean) => {
+          setStatusMessage(text.slice(0, 64));
+          if (isFinal) {
+            stopMicCapture();
+            if (text.trim()) {
+              void executePrompt(text.trim());
+            } else {
+              setVisualState('idle');
+              setStatusMessage('');
+            }
+          }
+        },
+        onError: (msg: string) => {
+          stopMicCapture();
+          setVisualState('error');
+          setStatusMessage(msg || 'Não consegui ouvir o microfone.');
+          scheduleIdleReset(3500);
+        },
+        onEnd: () => {
+          setIsMicListening(false);
+        },
+      });
+    },
+    [executePrompt, language, micAllowed, scheduleIdleReset, stopMicCapture, wakePhrase]
+  );
+
+  // Listen to background wake word ("Tropa") from main window or Electron IPC
   useEffect(() => {
-    if (prevListeningRef.current && !isListening && inputText.trim().length > 1) {
-      void executePrompt(inputText);
-    }
-    prevListeningRef.current = isListening;
-  }, [executePrompt, inputText, isListening]);
-
-  // Toggle Eye (Vision) with visible active indicator
-  const toggleVision = useCallback(async () => {
-    const next = !settings.visionEnabled;
-    onUpdateSettings({ visionEnabled: next });
-    setExpanded(true);
-    if (!next) {
-      setStateAndSound('idle', 'Visão pausada.');
-      scheduleAutoCollapse(3000);
-      return;
-    }
-    setVisionActivePulse(true);
-    setStateAndSound('executing', 'Olhos ativos — analisando tela...');
-    const shot = await onCaptureScreenshot();
-    if (!shot.ok || !shot.dataUrl) {
-      setVisionActivePulse(false);
-      setStateAndSound('error', shot.error || 'Permissão de captura necessária.');
-      return;
-    }
-    setLastShotUrl(shot.dataUrl);
-    const analysis = await onAnalyzeScreen(
-      shot.dataUrl,
-      'Descreva objetivamente o que está visível na tela agora, janelas abertas e qualquer erro aparente.'
-    );
-    setVisionActivePulse(false);
-    if (analysis.ok && analysis.analysis) {
-      setStateAndSound('done', analysis.analysis.slice(0, 180));
-    } else {
-      setStateAndSound('error', analysis.error || 'Não foi possível analisar a imagem.');
-    }
-    scheduleAutoCollapse(10000);
-  }, [onAnalyzeScreen, onCaptureScreenshot, onUpdateSettings, scheduleAutoCollapse, setStateAndSound, settings.visionEnabled]);
-
-  const handleCameraClick = useCallback(async () => {
-    setExpanded(true);
-    setCapturingShot(true);
-    setStateAndSound('executing', 'Capturando tela...');
-    const shot = await onCaptureScreenshot();
-    setCapturingShot(false);
-    if (shot.ok && shot.dataUrl) {
-      setLastShotUrl(shot.dataUrl);
-      setStateAndSound('done', 'Screenshot capturado! Pronto para analisar ou enviar ao Chat.');
-    } else {
-      setStateAndSound('error', shot.error || 'Não foi possível capturar a tela.');
-    }
-  }, [onCaptureScreenshot, setStateAndSound]);
-
-  // Dragging handler (works in both in-app preview & standalone pill window)
-  const onPointerDownDrag = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement)?.closest('button, input, a')) return;
-    const rect = pillRef.current?.getBoundingClientRect();
-    const origX = settings.positionX ?? (rect ? rect.left : window.innerWidth / 2 - 140);
-    const origY = settings.positionY ?? (rect ? rect.top : 14);
-    dragRef.current = {
-      active: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX,
-      origY,
+    const onWake = () => {
+      setVisualState('activating');
+      setStatusMessage('Estou ouvindo...');
+      if (micAllowed) {
+        startSingleVoiceCommand('Estou ouvindo...');
+      } else {
+        setExpanded(true);
+        scheduleIdleReset(4500);
+      }
     };
-    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-  };
 
-  const onPointerMoveDrag = (e: React.PointerEvent) => {
-    if (!dragRef.current?.active) return;
-    const nx = Math.max(8, Math.min(window.innerWidth - 180, dragRef.current.origX + (e.clientX - dragRef.current.startX)));
-    const ny = Math.max(6, Math.min(window.innerHeight - 54, dragRef.current.origY + (e.clientY - dragRef.current.startY)));
-    if (standaloneMode && window.tropaDesktop?.movePillWindow) {
-      void window.tropaDesktop.movePillWindow(Math.round(e.screenX - 120), Math.round(e.screenY - 22));
-    } else {
-      onUpdateSettings({ positionX: Math.round(nx), positionY: Math.round(ny) });
+    const offIpc = window.tropaDesktop?.onPillWake?.(onWake);
+    let bc: BroadcastChannel | null = null;
+    try {
+      bc = new BroadcastChannel('tropa_pill_channel');
+      bc.onmessage = (evt) => {
+        if (evt.data?.type === 'pill_wake') onWake();
+        if (evt.data?.type === 'pill_settings' && evt.data?.patch && typeof evt.data.patch === 'object') {
+          onUpdateSettings(evt.data.patch as Partial<DesktopCompanionSettings>);
+        }
+      };
+    } catch {
+      // Ignore if BroadcastChannel unsupported
     }
-  };
 
-  const onPointerUpDrag = () => {
-    if (dragRef.current) dragRef.current.active = false;
-  };
+    return () => {
+      offIpc?.();
+      bc?.close();
+    };
+  }, [micAllowed, onUpdateSettings, scheduleIdleReset, startSingleVoiceCommand]);
 
-  const handleFormSubmit = (e: FormEvent) => {
+  // Listen to real persistent alarms ringing from Electron main process
+  useEffect(() => {
+    const offAlarm = window.tropaDesktop?.onAlarmFired?.((alarm) => {
+      setActiveAlarm({
+        id: String(alarm?.id || 'alarm'),
+        label: String(alarm?.label || 'Alarme TROPA AI'),
+        timeHm: String(alarm?.timeHm || ''),
+      });
+      setVisualState('speaking');
+      setStatusMessage(`Alarme: ${alarm?.label || 'TROPA AI'}`);
+      companionSounds.playAlarmChime(3);
+    });
+    return () => offAlarm?.();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopMicCapture();
+      if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+    };
+  }, [stopMicCapture]);
+
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim()) return;
     void executePrompt(inputText);
   };
 
-  if (!settings.enabled || hiddenTemp) {
-    return !standaloneMode && settings.enabled && hiddenTemp ? (
-      <button
-        type="button"
-        onClick={() => setHiddenTemp(false)}
-        title="Mostrar TROPA PILL"
-        className="fixed top-2 right-4 z-[90] px-2.5 py-1 rounded-full bg-black/85 border border-red-800/80 text-[10px] font-semibold text-red-300 hover:bg-red-950/60"
-      >
-        TROPA PILL
-      </button>
-    ) : null;
-  }
+  const handlePointerDownDrag = (e: React.PointerEvent) => {
+    if (!standaloneMode || !window.tropaDesktop?.movePillWindow) return;
+    dragRef.current = {
+      active: true,
+      offsetX: e.clientX,
+      offsetY: e.clientY,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
 
-  const posStyle: React.CSSProperties =
-    standaloneMode
-      ? { opacity: settings.opacity, transform: `scale(${settings.scale})` }
-      : settings.positionX !== null && settings.positionY !== null
-        ? {
-            left: `${settings.positionX}px`,
-            top: `${settings.positionY}px`,
-            opacity: settings.opacity,
-            transform: `scale(${settings.scale})`,
-            transformOrigin: 'top left',
-          }
-        : {
-            left: '50%',
-            top: '12px',
-            opacity: settings.opacity,
-            transform: `translateX(-50%) scale(${settings.scale})`,
-            transformOrigin: 'top center',
-          };
+  const handlePointerMoveDrag = (e: React.PointerEvent) => {
+    if (!dragRef.current.active || !standaloneMode || !window.tropaDesktop?.movePillWindow) return;
+    void window.tropaDesktop.movePillWindow(
+      Math.round(e.screenX - dragRef.current.offsetX),
+      Math.round(e.screenY - dragRef.current.offsetY)
+    );
+  };
 
-  const showExpanded = expanded || isListening || isExecutingTask || Boolean(pendingPower);
+  const handlePointerUpDrag = () => {
+    dragRef.current.active = false;
+  };
+
+  const borderStyle = getRgbBorderGradient(accentColor, visualState, rgbCycle);
+  const rotatedBorder = borderStyle.startsWith('conic-gradient')
+    ? borderStyle.replace('from 0deg', `from ${rgbAngle}deg`)
+    : borderStyle;
+
+  if (!settings.enabled && !standaloneMode) return null;
 
   return (
-    <div className="fixed inset-0 z-[80] pointer-events-none select-none">
+    <div
+      className={`${
+        standaloneMode
+          ? 'w-full h-full flex items-start justify-center p-3 select-none'
+          : 'fixed top-3 left-1/2 -translate-x-1/2 z-50 p-3 select-none'
+      }`}
+      onMouseEnter={() => {
+        if (standaloneMode) void window.tropaDesktop?.setPillIgnoreMouse?.(false);
+      }}
+      onMouseLeave={() => {
+        if (standaloneMode && !expanded && !activeAlarm && !isMicListening) {
+          void window.tropaDesktop?.setPillIgnoreMouse?.(true);
+        }
+      }}
+    >
+      {/* Outer RGB Glowing Border wrapper */}
       <div
-        ref={pillRef}
-        onPointerDown={onPointerDownDrag}
-        onPointerMove={onPointerMoveDrag}
-        onPointerUp={onPointerUpDrag}
-        onMouseEnter={() => {
-          if (standaloneMode) window.tropaDesktop?.setPillIgnoreMouse?.(false);
+        className="rounded-3xl p-[2px] transition-all duration-300"
+        style={{
+          background: rotatedBorder,
+          boxShadow:
+            visualState === 'listening' || visualState === 'activating'
+              ? '0 0 24px rgba(34,211,238,0.55)'
+              : visualState === 'idle'
+                ? `0 0 14px ${accentColor}44`
+                : `0 0 22px ${accentColor}88`,
+          opacity: Math.min(1, Math.max(0.55, settings.opacity ?? 0.96)),
+          width: expanded || activeAlarm ? 356 : 316,
+          maxWidth: 'calc(100vw - 24px)',
         }}
-        onMouseLeave={() => {
-          if (standaloneMode && !showExpanded) {
-            window.tropaDesktop?.setPillIgnoreMouse?.(true);
-          }
-        }}
-        style={posStyle}
-        className={`pointer-events-auto fixed rounded-2xl bg-[#070709]/92 backdrop-blur-xl border transition-all duration-200 ${STATE_RING[pillState]} ${
-          showExpanded ? 'w-[340px] sm:w-[400px] p-3 space-y-2.5' : 'px-2.5 py-1.5 rounded-full'
-        }`}
       >
-        {/* Top Compact Row */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className="text-zinc-600 cursor-grab active:cursor-grabbing shrink-0"
-              title="Arraste para mover a TROPA PILL"
-              onDoubleClick={() => onUpdateSettings({ positionX: null, positionY: null })}
-            >
-              <GripVertical className="w-3.5 h-3.5" />
-            </span>
-
-            {/* Mini Animated Crimson Orb */}
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              title="Expandir / Recolher TROPA PILL"
-              className="relative w-6 h-6 rounded-full shrink-0 flex items-center justify-center focus:outline-none"
-            >
-              <span
-                className={`absolute inset-0 rounded-full bg-red-600/35 ${
-                  pillState === 'listening' || pillState === 'executing' || pillState === 'activating'
-                    ? 'animate-ping'
-                    : ''
-                }`}
-              />
-              <span className="relative w-4 h-4 rounded-full bg-[radial-gradient(circle_at_35%_35%,#fecaca,#ef4444_45%,#7f1d1d_90%)] shadow-[0_0_10px_rgba(239,68,68,0.85)]" />
-            </button>
-
-            <span className="text-[11px] font-bold tracking-wider text-white uppercase truncate">
-              {showExpanded ? STATE_LABELS[pillState] : 'TROPA'}
-            </span>
-
-            {/* Visible Active Indicators (Privacy requirement) */}
-            {settings.visionEnabled && (
-              <span
-                title="Visão da tela ativa"
-                className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] shrink-0"
-              />
+        <div className="rounded-[22px] bg-[#0B0B0D]/95 backdrop-blur-xl px-3 py-2.5 text-white">
+          {/* Compact Main Bar */}
+          <div className="flex items-center gap-2.5">
+            {standaloneMode && (
+              <div
+                onPointerDown={handlePointerDownDrag}
+                onPointerMove={handlePointerMoveDrag}
+                onPointerUp={handlePointerUpDrag}
+                className="cursor-grab active:cursor-grabbing text-zinc-500 hover:text-zinc-300 p-0.5 shrink-0"
+                title="Arrastar painel"
+              >
+                <GripVertical className="w-3.5 h-3.5" />
+              </div>
             )}
-            {isListening && (
-              <span
-                title="Microfone ativo"
-                className="w-2 h-2 rounded-full bg-red-400 animate-pulse shadow-[0_0_8px_rgba(248,113,113,0.95)] shrink-0"
-              />
-            )}
-          </div>
 
-          {/* Core Action Buttons */}
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={toggleMic}
-              title={isListening ? 'Parar escuta' : 'Falar com TROPA'}
-              className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
-                isListening
-                  ? 'bg-red-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.8)]'
-                  : 'bg-zinc-900/90 text-zinc-300 hover:bg-zinc-800 hover:text-white'
-              }`}
-            >
-              {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-            </button>
+            <TropaFaceOrb state={visualState} accentColor={accentColor} size={40} />
 
-            <button
-              type="button"
-              onClick={() => void toggleVision()}
-              title={settings.visionEnabled ? 'Pausar visão (olhos)' : 'Ativar visão da tela (olhos)'}
-              className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
-                settings.visionEnabled
-                  ? 'bg-emerald-600/80 text-white shadow-[0_0_10px_rgba(16,185,129,0.65)]'
-                  : 'bg-zinc-900/90 text-zinc-300 hover:bg-zinc-800 hover:text-white'
-              }`}
-            >
-              {visionActivePulse ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : settings.visionEnabled ? (
-                <Eye className="w-3.5 h-3.5" />
-              ) : (
-                <EyeOff className="w-3.5 h-3.5" />
-              )}
-            </button>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold tracking-wide text-white truncate">TROPA</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wider shrink-0 ${
+                    activeModelMode === 'local'
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                      : 'bg-sky-500/15 text-sky-300 border border-sky-500/25'
+                  }`}
+                  title={activeModelName || ''}
+                >
+                  {activeModelMode === 'local' ? 'LOCAL' : 'ONLINE'}
+                </span>
+                {isMicListening && (
+                  <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping shrink-0" title="Microfone ativo" />
+                )}
+              </div>
+              <p className="text-[11px] text-zinc-400 truncate flex items-center gap-1">
+                {visualState === 'thinking' || visualState === 'executing' ? (
+                  <Loader2 className="w-3 h-3 animate-spin text-amber-400 shrink-0" />
+                ) : visualState === 'done' ? (
+                  <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                ) : visualState === 'error' ? (
+                  <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
+                ) : null}
+                <span className="truncate">{statusMessage || STATE_LABELS[visualState]}</span>
+              </p>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => void handleCameraClick()}
-              disabled={capturingShot}
-              title="Capturar screenshot da tela"
-              className="w-7 h-7 rounded-full bg-zinc-900/90 text-zinc-300 hover:bg-zinc-800 hover:text-white flex items-center justify-center transition-colors disabled:opacity-50"
-            >
-              {capturingShot ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Camera className="w-3.5 h-3.5" />
-              )}
-            </button>
-
-            {(isExecutingTask || isListening || pendingPower) && (
+            {/* Compact controls */}
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={handleStopEverything}
-                title="STOP — interromper imediatamente"
-                className="w-7 h-7 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center"
+                onClick={() => (isMicListening ? stopMicCapture() : startSingleVoiceCommand())}
+                disabled={!micAllowed}
+                title={!micAllowed ? 'Microfone desativado' : isMicListening ? 'Parar escuta' : 'Falar comando'}
+                className={`p-1.5 rounded-xl transition-colors ${
+                  isMicListening
+                    ? 'bg-cyan-500 text-black'
+                    : micAllowed
+                      ? 'bg-zinc-900 hover:bg-zinc-800 text-zinc-200'
+                      : 'bg-zinc-900/50 text-zinc-600 cursor-not-allowed'
+                }`}
               >
-                <OctagonX className="w-3.5 h-3.5" />
+                {micAllowed ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              title={showExpanded ? 'Recolher' : 'Expandir'}
-              className="w-6 h-6 rounded-full text-zinc-400 hover:text-white flex items-center justify-center"
-            >
-              {showExpanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-            </button>
-          </div>
-        </div>
-
-        {/* Expanded Body */}
-        {showExpanded && (
-          <div className="space-y-2.5 pt-1 border-t border-zinc-800/80">
-            {/* Pending Power Countdown Warning + Cancel */}
-            {pendingPower && (
-              <div className="rounded-xl border border-amber-600/80 bg-amber-950/35 p-2.5 space-y-2 text-xs">
-                <div className="flex items-start gap-2 text-amber-200">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <p>
-                    {pendingPower.action === 'restart' ? 'Reiniciando' : 'Desligando'} o Windows
-                    {settings.powerPrefs.skipRestartConfirmation || settings.powerPrefs.skipShutdownConfirmation
-                      ? ` em ${pendingPower.secondsLeft}s.`
-                      : ' — aguardando sua confirmação.'}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {!((pendingPower.action === 'restart' && settings.powerPrefs.skipRestartConfirmation) ||
-                    (pendingPower.action === 'shutdown' && settings.powerPrefs.skipShutdownConfirmation)) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const act = pendingPower.action;
-                        setPendingPower(null);
-                        void window.tropaDesktop?.systemPower?.({ action: act, confirmedByUser: true });
-                        setStateAndSound('done', 'Comando de energia enviado ao Windows.');
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold"
-                    >
-                      Confirmar
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={cancelPowerCountdown}
-                    className="px-2.5 py-1 rounded-lg border border-zinc-600 hover:bg-zinc-800 text-white text-[11px] font-semibold"
-                  >
-                    Cancelar agora
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Status text */}
-            {statusMessage && (
-              <div className="flex items-start gap-1.5 text-[11px] text-zinc-200 leading-snug max-h-20 overflow-y-auto">
-                {pillState === 'done' ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
-                )}
-                <span>{statusMessage}</span>
-              </div>
-            )}
-
-            {/* Last screenshot thumbnail preview */}
-            {lastShotUrl && (
-              <div className="rounded-xl overflow-hidden border border-zinc-800 bg-black relative">
-                <img src={lastShotUrl} alt="Última captura" className="w-full h-24 object-cover" />
-                <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setStateAndSound('thinking', 'Analisando captura...');
-                      const r = await onAnalyzeScreen(lastShotUrl);
-                      setStateAndSound(
-                        r.ok ? 'done' : 'error',
-                        r.ok ? (r.analysis || '').slice(0, 180) : r.error || 'Falha na análise.'
-                      );
-                    }}
-                    className="px-2 py-0.5 rounded bg-black/80 border border-red-700/80 text-[10px] font-medium text-white hover:bg-red-900/70"
-                  >
-                    Analisar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLastShotUrl(null)}
-                    className="p-0.5 rounded bg-black/80 text-zinc-300 hover:text-white"
-                    aria-label="Fechar prévia"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Quick command input */}
-            <form onSubmit={handleFormSubmit} className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder='Pergunte ou diga "Abre o Bloco de Notas"...'
-                className="flex-1 bg-[#050505] border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-600"
-              />
               <button
-                type="submit"
-                disabled={!inputText.trim()}
-                className="w-8 h-8 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white flex items-center justify-center shrink-0"
-                title="Enviar comando"
+                type="button"
+                onClick={() => setExpanded((v) => !v)}
+                title={expanded ? 'Compactar' : 'Digitar comando'}
+                className="p-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 transition-colors"
               >
-                <Send className="w-3.5 h-3.5" />
+                {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
               </button>
-            </form>
 
-            {/* Footer controls */}
-            <div className="flex items-center justify-between text-[10px] text-zinc-500">
-              <span>Palavra: “{wakePhrase}”</span>
-              <div className="flex items-center gap-2">
-                {onOpenMainWindow && (
-                  <button
-                    type="button"
-                    onClick={onOpenMainWindow}
-                    className="hover:text-white"
-                  >
-                    Abrir janela
-                  </button>
-                )}
+              {standaloneMode && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (standaloneMode) {
-                      void window.tropaDesktop?.setPillVisible?.(false);
-                    } else {
-                      setHiddenTemp(true);
-                    }
-                  }}
-                  className="hover:text-red-300"
+                  onClick={() => void window.tropaDesktop?.setPillVisible?.(false)}
+                  title="Ocultar painel (IA continua em segundo plano)"
+                  className="p-1.5 rounded-xl bg-zinc-900 hover:bg-red-950/70 text-zinc-400 hover:text-red-300 transition-colors"
                 >
-                  Ocultar
+                  <X className="w-3.5 h-3.5" />
                 </button>
-              </div>
+              )}
             </div>
           </div>
-        )}
+
+          {/* Active Alarm Alert */}
+          {activeAlarm && (
+            <div className="mt-2.5 rounded-xl border border-amber-500/50 bg-amber-500/15 px-3 py-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <BellRing className="w-4 h-4 text-amber-300 animate-bounce shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-amber-200 truncate">{activeAlarm.label}</p>
+                  <p className="text-[10px] text-amber-300/80">{activeAlarm.timeHm}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveAlarm(null);
+                  scheduleIdleReset(500);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-amber-400 text-black text-[11px] font-bold hover:bg-amber-300 shrink-0"
+              >
+                Parar
+              </button>
+            </div>
+          )}
+
+          {/* Expanded Quick Command Area */}
+          {expanded && (
+            <div className="mt-2.5 pt-2.5 border-t border-zinc-800/80 space-y-2">
+              <form onSubmit={handleSubmit} className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder="Digite um comando rápido..."
+                  className="flex-1 min-w-0 rounded-xl bg-[#050506] border border-zinc-800 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600"
+                />
+                <button
+                  type="submit"
+                  className="p-2 rounded-xl text-white transition-opacity hover:opacity-90 shrink-0"
+                  style={{ backgroundColor: accentColor }}
+                  title="Enviar"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </form>
+
+              <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
+                <span className="truncate">
+                  {activeModelMode === 'local'
+                    ? `Local: ${activeModelName || 'Ollama'}`
+                    : `Online: ${activeModelName || 'Nuvem'}`}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {isExecutingTask && (
+                    <button
+                      type="button"
+                      onClick={onStopAll}
+                      className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold inline-flex items-center gap-1"
+                    >
+                      <OctagonX className="w-3 h-3" />
+                      Parar
+                    </button>
+                  )}
+                  {onOpenMainWindow && (
+                    <button
+                      type="button"
+                      onClick={onOpenMainWindow}
+                      className="px-2 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 inline-flex items-center gap-1"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Abrir app
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

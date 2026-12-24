@@ -10,6 +10,7 @@ import {
   Eye,
   Cpu,
   OctagonX,
+  BellRing,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { initAuth, googleSignIn, logout, translateFirebaseAuthError } from './lib/auth';
@@ -34,6 +35,15 @@ import {
 } from './lib/settings';
 import { runAutonomousPlanLoop } from './lib/autonomousAgent';
 import { runUnifiedAgentRequest } from './lib/unifiedAgent';
+import { companionSounds } from './lib/companionSounds';
+import {
+  broadcastPillWake,
+  formatLocalDateIso,
+  formatLocalTimeHm,
+  loadLocalAlarms,
+  saveLocalAlarms,
+  shouldAlarmFireAt,
+} from './lib/alarmEngine';
 import {
   applyPermissionResolution,
   loadPermissionStore,
@@ -76,6 +86,7 @@ import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { InteractiveBackground } from './components/InteractiveBackground';
 import { CustomCursorOverlay } from './components/CustomCursorOverlay';
 import { TropaPill } from './components/TropaPill';
+import { startDesktopRemoteAgent } from './lib/desktopRemoteAgent';
 
 const TROPA_ICON = '/src/assets/images/tropa_app_icon_1797724086505.jpg';
 const AUDIT_STORAGE_KEY = 'tropa_ai_audit_v2';
@@ -124,7 +135,13 @@ export default function App() {
   const permissionsRef = useRef<PermissionStore>(permissions);
   permissionsRef.current = permissions;
   const authorizedFoldersRef = useRef<AuthorizedFolderEntry[]>(authorizedFolders);
-  authorizedFoldersRef.current = authorizedFolders;
+  const settingsRef = useRef<TropaPersistentSettings>(settings);
+  useEffect(() => {
+    authorizedFoldersRef.current = authorizedFolders;
+  }, [authorizedFolders]);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
 
   useEffect(() => {
     void syncPermissionsFromDesktop().then((synced) => {
@@ -188,6 +205,14 @@ export default function App() {
     pairingToken: '',
   });
   const [bridgeTelemetry, setBridgeTelemetry] = useState<BridgeTelemetry | null>(null);
+  const bridgeConfigRef = useRef<BridgeConfig>(bridgeConfig);
+  const bridgeConnectedRef = useRef<boolean>(Boolean(bridgeTelemetry?.connected));
+  useEffect(() => {
+    bridgeConfigRef.current = bridgeConfig;
+  }, [bridgeConfig]);
+  useEffect(() => {
+    bridgeConnectedRef.current = Boolean(bridgeTelemetry?.connected);
+  }, [bridgeTelemetry]);
   const [bridgeConnecting, setBridgeConnecting] = useState(false);
   const [bridgeError, setBridgeError] = useState<string | null>(null);
 
@@ -375,9 +400,25 @@ export default function App() {
     });
   }, []);
 
-  // Opt-in Wake Word ("Tropa")
+  // Windows Desktop Remote Agent Worker (executes authorized commands from paired Android phone in real time)
   useEffect(() => {
-    if (needsAuth || !settings.wakeWord.enabled || floatingCallOpen || area === 'live') {
+    if (needsAuth || !user || !window.tropaDesktop?.isDesktopApp) return;
+    const accountId = user.uid || user.email || 'default-account';
+    return startDesktopRemoteAgent({
+      accountId,
+      getSettings: () => settingsRef.current,
+      getBridgeConfig: () => bridgeConfigRef.current,
+      isBridgeConnected: () => bridgeConnectedRef.current,
+      getAuthorizedFolders: () => authorizedFoldersRef.current,
+      onRequestPermission: requestPermission,
+      onAuditLog: (title, detail, severity) => pushAudit(title, detail, severity, 'system'),
+    });
+  }, [needsAuth, user, requestPermission, pushAudit]);
+
+  // Opt-in Wake Word ("Tropa") — activates floating pill in background without opening full window
+  useEffect(() => {
+    const micAllowed = settings.companion?.micEnabled !== false;
+    if (needsAuth || !settings.wakeWord.enabled || !micAllowed || floatingCallOpen || area === 'live') {
       if (wakeRecRef.current) {
         try {
           wakeRecRef.current.onend = null;
@@ -419,11 +460,15 @@ export default function App() {
               } catch {
                 // Ignore
               }
-              void window.tropaDesktop?.restoreWindow?.();
-              setDevViewOpen(false);
-              setArea('live');
-              setLiveAutoStartSignal((n) => n + 1);
-              pushAudit('Wake word detectada', `Ativado por "${phrase}".`, 'info', 'voice');
+              // Keep the main window untouched — illuminate & listen in the floating pill!
+              if (window.tropaDesktop?.isDesktopApp || settings.companion?.enabled !== false) {
+                broadcastPillWake('wake_word');
+              } else {
+                setDevViewOpen(false);
+                setArea('live');
+                setLiveAutoStartSignal((n) => n + 1);
+              }
+              pushAudit('Wake word detectada', `Ativado em segundo plano por "${phrase}".`, 'info', 'voice');
               return;
             }
           }
@@ -466,6 +511,8 @@ export default function App() {
     needsAuth,
     settings.wakeWord.enabled,
     settings.wakeWord.phrase,
+    settings.companion?.micEnabled,
+    settings.companion?.enabled,
     settings.language,
     floatingCallOpen,
     area,
@@ -1150,6 +1197,51 @@ export default function App() {
     };
   }, [isPillWindow]);
 
+  const [firedAlarmBanner, setFiredAlarmBanner] = useState<{
+    id: string;
+    label: string;
+    timeHm: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (isPillWindow) return;
+    const handleFired = (alarm: any) => {
+      setFiredAlarmBanner({
+        id: String(alarm?.id || 'alarm'),
+        label: String(alarm?.label || 'Alarme TROPA AI'),
+        timeHm: String(alarm?.timeHm || ''),
+      });
+      companionSounds.playAlarmChime(3);
+      pushAudit('Alarme disparado', `${alarm?.label || 'Alarme'} (${alarm?.timeHm || ''})`, 'info', 'system');
+    };
+    const offIpc = window.tropaDesktop?.onAlarmFired?.(handleFired);
+    const interval = window.tropaDesktop?.isDesktopApp
+      ? null
+      : window.setInterval(() => {
+          const list = loadLocalAlarms();
+          if (!list.length) return;
+          const now = new Date();
+          const key = `${formatLocalDateIso(now)} ${formatLocalTimeHm(now)}`;
+          let changed = false;
+          for (const alarm of list) {
+            if (!shouldAlarmFireAt(alarm, now)) continue;
+            alarm.lastTriggeredKey = key;
+            if (alarm.repeat === 'once') alarm.enabled = false;
+            changed = true;
+            handleFired(alarm);
+          }
+          if (changed) saveLocalAlarms(list);
+        }, 15000);
+    return () => {
+      offIpc?.();
+      if (interval) window.clearInterval(interval);
+    };
+  }, [isPillWindow, pushAudit]);
+
+  const activeModelMode: 'local' | 'online' =
+    settings.selectedAiProvider === 'local' ? 'local' : 'online';
+  const activeModelName = settings.selectedAiModel || settings.selectedAiProvider;
+
   if (isPillWindow) {
     return (
       <div className="w-screen h-screen bg-transparent overflow-hidden">
@@ -1160,6 +1252,9 @@ export default function App() {
           language={settings.language}
           isExecutingTask={isExecuting}
           activeTaskLabel={activeTaskLabel}
+          activeModelMode={activeModelMode}
+          activeModelName={activeModelName}
+          selectedMicDeviceId={settings.selectedMicDeviceId}
           onUpdateSettings={handlePillUpdateSettings}
           onRunCommand={handlePillRunCommand}
           onStopAll={() => {
@@ -1497,6 +1592,23 @@ export default function App() {
         onResolve={(res) => activePermissionRequest?.onResolve(res)}
       />
 
+      {firedAlarmBanner && (
+        <div className="fixed bottom-4 right-4 z-[60] max-w-sm rounded-2xl border border-amber-500/70 bg-[#141008]/95 backdrop-blur-xl shadow-2xl p-4 flex items-center gap-3">
+          <BellRing className="w-6 h-6 text-amber-300 animate-bounce shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-bold text-amber-100 truncate">{firedAlarmBanner.label}</p>
+            <p className="text-xs text-amber-300/80">Alarme · {firedAlarmBanner.timeHm}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFiredAlarmBanner(null)}
+            className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black text-xs font-bold shrink-0"
+          >
+            Parar
+          </button>
+        </div>
+      )}
+
       {!window.tropaDesktop?.isDesktopApp && (
         <TropaPill
           settings={companionSettings}
@@ -1504,6 +1616,9 @@ export default function App() {
           language={settings.language}
           isExecutingTask={isExecuting}
           activeTaskLabel={activeTaskLabel}
+          activeModelMode={activeModelMode}
+          activeModelName={activeModelName}
+          selectedMicDeviceId={settings.selectedMicDeviceId}
           onUpdateSettings={handlePillUpdateSettings}
           onRunCommand={handlePillRunCommand}
           onStopAll={() => {

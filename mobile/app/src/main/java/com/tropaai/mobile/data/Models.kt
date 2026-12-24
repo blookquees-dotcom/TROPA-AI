@@ -1,5 +1,12 @@
 package com.tropaai.mobile.data
 
+data class DeviceLocationFix(
+    val lat: Double,
+    val lng: Double,
+    val accuracyM: Int?,
+    val updatedAt: String,
+)
+
 data class PairedDevice(
     val id: String,
     val name: String,
@@ -9,6 +16,15 @@ data class PairedDevice(
     val executionState: String,
     val allowRemoteScreen: Boolean,
     val lastSeenAt: String,
+    val pcState: String = "idle",
+    val manufacturer: String? = null,
+    val model: String? = null,
+    val connectionType: String? = null,
+    val batteryPct: Int? = null,
+    val isCharging: Boolean? = null,
+    val locationSharingEnabled: Boolean = false,
+    val lastLocation: DeviceLocationFix? = null,
+    val locationRequestedAt: String? = null,
 )
 
 data class RemoteTask(
@@ -21,6 +37,26 @@ data class RemoteTask(
     val resultSummary: String?,
     val errorMessage: String?,
     val screenshotDataUrl: String?,
+    val createdAt: String,
+    val pcState: String? = null,
+    val replyText: String? = null,
+    val audioReplyDataUrl: String? = null,
+    val audioMimeType: String? = null,
+    val executedActions: List<String> = emptyList(),
+    val requiresConfirmation: Boolean = false,
+    val confirmationPrompt: String? = null,
+    val voiceMode: Boolean = false,
+)
+
+data class SharedMessage(
+    val id: String,
+    val role: String,
+    val text: String,
+    val source: String,
+    val taskId: String? = null,
+    val voiceMode: Boolean = false,
+    val audioReplyDataUrl: String? = null,
+    val audioMimeType: String? = null,
     val createdAt: String,
 )
 
@@ -40,10 +76,21 @@ data class PairingPreview(
     val pcDeviceId: String,
     val pcName: String,
     val pcOsLabel: String,
+    val pcManufacturer: String? = null,
+    val pcModel: String? = null,
 )
 
 data class DevicesOverview(
     val devices: List<PairedDevice>,
     val tasks: List<RemoteTask>,
+    val messages: List<SharedMessage>,
     val pcAlarms: List<TropaAlarm>,
 )
+
+fun normalizePairingCode(raw: String): String =
+    raw.filter { it.isDigit() }.take(6)
+
+fun isValidSixDigitPairingCode(raw: String): Boolean {
+    val clean = raw.filter { it.isDigit() }
+    return clean.length == 6 && raw.all { it.isDigit() || it == '-' || it == ' ' }
+}

@@ -149,6 +149,30 @@ export function ChatView({
     message: string;
     needsSettings?: boolean;
   } | null>(null);
+  const [localRuntimeStatus, setLocalRuntimeStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+
+  useEffect(() => {
+    if (settings.selectedAiProvider !== 'local') return;
+    let cancelled = false;
+    const probe = async () => {
+      try {
+        const res = await fetch('/api/local-models/runtime');
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled) {
+          setLocalRuntimeStatus(res.ok && data?.runtime?.ollamaRunning ? 'online' : 'offline');
+        }
+      } catch {
+        if (!cancelled) setLocalRuntimeStatus('offline');
+      }
+    };
+    setLocalRuntimeStatus('checking');
+    void probe();
+    const timer = window.setInterval(probe, 20000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [settings.selectedAiProvider]);
 
   const speechRef = useRef<SpeechHandle | null>(null);
   const inputBaseRef = useRef<string>('');
@@ -629,14 +653,48 @@ export function ChatView({
         )}
       </div>
 
-      {settings.selectedAiProvider === 'local' && (
-        <div className="mt-1.5 rounded-xl border border-emerald-800/60 bg-emerald-950/25 px-3 py-1.5 flex items-center justify-between gap-2 text-xs text-emerald-200 shrink-0">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-            <span>Modelo local ativo — processamento no computador.</span>
+      {settings.selectedAiProvider === 'local' ? (
+        <div
+          className={`mt-1.5 rounded-xl border px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 ${
+            localRuntimeStatus === 'offline'
+              ? 'border-amber-700/70 bg-amber-950/30 text-amber-100'
+              : 'border-emerald-800/70 bg-emerald-950/25 text-emerald-100'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2 font-semibold">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                localRuntimeStatus === 'online'
+                  ? 'bg-emerald-400'
+                  : localRuntimeStatus === 'offline'
+                    ? 'bg-amber-400'
+                    : 'bg-zinc-400 animate-pulse'
+              }`}
+            />
+            <span>MODELO LOCAL ATIVO</span>
+            <span className="font-normal text-[11px] opacity-85">
+              · {localRuntimeStatus === 'online'
+                ? 'Ollama conectado · processamento local'
+                : localRuntimeStatus === 'offline'
+                  ? 'Ollama desconectado (inicie o runtime local)'
+                  : 'Verificando conexão local...'}
+            </span>
           </span>
-          <span className="text-[10px] text-emerald-300/80 font-mono truncate max-w-[180px]">
-            {settings.selectedAiModel}
+          <span className="text-[10px] font-mono opacity-90 truncate max-w-[200px]">
+            {settings.selectedAiModel || 'Sem modelo selecionado'}
+          </span>
+        </div>
+      ) : (
+        <div className="mt-1.5 rounded-xl border border-sky-900/60 bg-sky-950/20 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-100 shrink-0">
+          <span className="inline-flex items-center gap-2 font-semibold">
+            <span className="w-2 h-2 rounded-full bg-sky-400 shrink-0" />
+            <span>MODELO ONLINE ATIVO</span>
+            <span className="font-normal text-[11px] text-sky-200/80">
+              · {String(settings.selectedAiProvider || 'cloud').toUpperCase()} · processamento em nuvem
+            </span>
+          </span>
+          <span className="text-[10px] text-sky-300/90 font-mono truncate max-w-[200px]">
+            {settings.selectedAiModel || 'Padrão'}
           </span>
         </div>
       )}

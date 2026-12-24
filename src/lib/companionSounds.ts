@@ -138,6 +138,17 @@ class CompanionSoundEngine {
       this.tickTimer = null;
     }
   }
+
+  public playAlarmChime(repeats = 3) {
+    if (typeof window === 'undefined') return;
+    const total = Math.min(5, Math.max(1, Math.round(repeats)));
+    for (let r = 0; r < total; r++) {
+      const offset = r * 1.15;
+      this.playTone(659.25, 659.25, 0.16, 'triangle', 1.25, offset);
+      this.playTone(880, 880, 0.18, 'triangle', 1.25, offset + 0.18);
+      this.playTone(1046.5, 1046.5, 0.34, 'sine', 1.35, offset + 0.36);
+    }
+  }
 }
 
 export const companionSounds = new CompanionSoundEngine();

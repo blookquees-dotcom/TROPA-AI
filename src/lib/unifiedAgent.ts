@@ -16,6 +16,7 @@ import type {
   YouTubeSearchResult,
 } from '../types';
 import { executeBridgeAction } from './bridge';
+import { createOrSyncAlarm, parseAlarmIntentPtBr, type AlarmRepeatMode } from './alarmEngine';
 import { redactSecrets } from './security';
 
 export interface UnifiedAgentContext {
@@ -139,7 +140,7 @@ export function looksLikeUnifiedActionIntent(text: string): boolean {
     }
   }
 
-  return /\b(abra|abrir|abre|feche|fechar|fecha|toque|tocar|toca|reproduza|reproduzir|coloca|coloque|pausa|pausar|pause|retoma|retomar|continua|continuar|proxima musica|proxima faixa|musica anterior|faixa anterior|avanca|voltar musica|volume|aumenta o som|abaixa o som|muta|silencia|youtube|musica|spotify|pesquise no|pesquisa no|procure no|procura no|busque no|busca no|leia a pagina|ler pagina|leia esse site|leia este site|ler site|resuma o site|resuma esse site|resuma este site|inspecione a aba|inspecionar aba|inspecione a pagina|clique no|clicar no|preencha o|preencher o|execute|executar|rode|rodar|powershell|terminal|cmd|vscode|vs code|brackets|cursor|roblox|chrome|edge|firefox|brave|discord|notepad|bloco de notas|calculadora|explorer|organize|organizar|organiza|copia o arquivo|copie o arquivo|copiar arquivo|mova o arquivo|move o arquivo|mover arquivo|renomeia|renomeie|renomear|crie uma pasta|cria uma pasta|criar pasta|crie um arquivo|cria um arquivo|criar arquivo|crie um projeto|cria um projeto|criar projeto|crie uma ilha|cria uma ilha|desligue o|desliga o|desligar o|reinicie o|reinicia o|reiniciar o|bloqueie o pc|bloqueia o pc|compacte|compactar|compacta|extraia|extrair|extrai|descompacte|descompacta|gerar zip|gera zip|criar zip|cria zip|liste os arquivos|lista os arquivos|listar arquivos|liste as abas|lista as abas|listar abas|troca de aba|troque de aba|trocar de aba|muda de aba|mude de aba|mudar de aba|janelas abertas|apague o arquivo|apaga o arquivo|exclua o arquivo|exclui o arquivo|delete o arquivo|deleta o arquivo|print|screenshot|captura de tela|capture a tela|tirar print|tira print|comparar versoes|compare as versoes|diff|backup|restaurar backup|mcp|open |close |play |pause |resume |next track|previous track|volume |launch |shutdown|restart|search youtube|create folder|create file|create project|create zip|extract zip|list windows|focus window|list tabs|switch tab|read webpage|inspect tab|interact tab|screenshot|compare versions)\b/.test(
+  return /\b(abra|abrir|abre|feche|fechar|fecha|toque|tocar|toca|reproduza|reproduzir|coloca|coloque|pausa|pausar|pause|retoma|retomar|continua|continuar|proxima musica|proxima faixa|musica anterior|faixa anterior|avanca|voltar musica|volume|aumenta o som|abaixa o som|muta|silencia|youtube|musica|spotify|github|alarme|alarm|despertador|acordar|pesquise no|pesquisa no|procure no|procura no|busque no|busca no|leia a pagina|ler pagina|leia esse site|leia este site|ler site|resuma o site|resuma esse site|resuma este site|inspecione a aba|inspecionar aba|inspecione a pagina|clique no|clicar no|preencha o|preencher o|execute|executar|rode|rodar|powershell|terminal|cmd|vscode|vs code|brackets|cursor|roblox|chrome|edge|firefox|brave|discord|notepad|bloco de notas|calculadora|explorer|organize|organizar|organiza|copia o arquivo|copie o arquivo|copiar arquivo|mova o arquivo|move o arquivo|mover arquivo|renomeia|renomeie|renomear|crie uma pasta|cria uma pasta|criar pasta|crie um arquivo|cria um arquivo|criar arquivo|crie um projeto|cria um projeto|criar projeto|crie uma ilha|cria uma ilha|desligue o|desliga o|desligar o|reinicie o|reinicia o|reiniciar o|bloqueie o pc|bloqueia o pc|compacte|compactar|compacta|extraia|extrair|extrai|descompacte|descompacta|gerar zip|gera zip|criar zip|cria zip|liste os arquivos|lista os arquivos|listar arquivos|liste as abas|lista as abas|listar abas|troca de aba|troque de aba|trocar de aba|muda de aba|mude de aba|mudar de aba|janelas abertas|apague o arquivo|apaga o arquivo|exclua o arquivo|exclui o arquivo|delete o arquivo|deleta o arquivo|print|screenshot|captura de tela|capture a tela|tirar print|tira print|comparar versoes|compare as versoes|diff|backup|restaurar backup|mcp|open |close |play |pause |resume |next track|previous track|volume |launch |shutdown|restart|search youtube|create folder|create file|create project|create zip|extract zip|list windows|focus window|list tabs|switch tab|read webpage|inspect tab|interact tab|screenshot|compare versions)\b/.test(
     norm
   );
 }
@@ -1134,6 +1135,38 @@ export async function runUnifiedAgentRequest(
             ctx.onLog('Ferramenta MCP', toolName, 'success');
             testsPassed.push(`MCP: ${toolName}`);
             ctx.onTestResult?.(true, `MCP: ${toolName}`);
+            completedCount++;
+            break;
+          }
+
+          case 'create_alarm': {
+            const rawRepeat = String(action.params.repeat || 'once').trim();
+            const repeat: AlarmRepeatMode =
+              rawRepeat === 'daily' || rawRepeat === 'weekdays' || rawRepeat === 'weekends' ? rawRepeat : 'once';
+            const parsedFallback = parseAlarmIntentPtBr(ctx.message);
+            const timeHm = String(action.params.timeHm || parsedFallback?.timeHm || '').trim();
+            const dateIso = String(action.params.dateIso || parsedFallback?.dateIso || new Date().toISOString().slice(0, 10)).trim();
+            const label = String(action.params.label || parsedFallback?.label || 'Alarme TROPA').trim();
+            if (!/^\d{2}:\d{2}$/.test(timeHm) || !/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
+              throw new Error('Data ou horário do alarme ausente ou inválido. Informe a hora (ex: 08:00).');
+            }
+            const saved = await createOrSyncAlarm({
+              label,
+              dateIso,
+              timeHm,
+              repeat,
+              soundMode: 'default_chime',
+              enabled: true,
+              source: 'chat',
+            });
+            setStep(i, {
+              status: 'completed',
+              detail: `Alarme salvo: "${saved.label}" em ${saved.dateIso} às ${saved.timeHm}`,
+            });
+            extraReportLines.push(
+              `Alarme confirmado e salvo no agendador: **${saved.label}** — **${saved.dateIso} às ${saved.timeHm}** (${repeat === 'once' ? 'único' : repeat}).`
+            );
+            ctx.onLog('Alarme agendado', `${saved.label} · ${saved.dateIso} ${saved.timeHm}`, 'success');
             completedCount++;
             break;
           }

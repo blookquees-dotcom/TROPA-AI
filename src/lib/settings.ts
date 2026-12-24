@@ -48,6 +48,9 @@ export const DEFAULT_COMPANION_SETTINGS: DesktopCompanionSettings = {
     skipShutdownConfirmation: false,
     countdownSeconds: 10,
   },
+  accentColor: '#ef4444',
+  rgbMode: 'rgb_cycle',
+  micEnabled: true,
 };
 
 export const DEFAULT_CURSOR_SETTINGS: CursorSettings = {

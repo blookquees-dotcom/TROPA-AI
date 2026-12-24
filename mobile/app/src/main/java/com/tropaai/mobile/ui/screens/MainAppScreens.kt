@@ -1,26 +1,22 @@
 package com.tropaai.mobile.ui.screens
 
 import android.Manifest
-import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
-import android.os.Build
-import android.provider.Settings
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.os.Bundle
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
-import android.speech.tts.TextToSpeech
+import android.speech.SpeechRecognizer
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,32 +27,31 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.Chat
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Logout
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ScreenshotMonitor
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.TaskAlt
-import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BatteryStd
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,14 +65,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -86,24 +81,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.tropaai.mobile.BuildConfig
-import com.tropaai.mobile.alarms.AlarmScheduler
-import com.tropaai.mobile.data.DevicesOverview
+import com.tropaai.mobile.data.DeviceTelemetry
 import com.tropaai.mobile.data.PairedDevice
 import com.tropaai.mobile.data.PairingPreview
+import com.tropaai.mobile.data.PhoneTelemetrySnapshot
 import com.tropaai.mobile.data.RemoteTask
 import com.tropaai.mobile.data.SecureStore
-import com.tropaai.mobile.data.TropaAlarm
+import com.tropaai.mobile.data.SharedMessage
 import com.tropaai.mobile.data.TropaApiClient
+import com.tropaai.mobile.data.isValidSixDigitPairingCode
+import com.tropaai.mobile.data.normalizePairingCode
+import com.tropaai.mobile.ui.components.OrbVisualState
 import com.tropaai.mobile.ui.components.TropaOrb
 import com.tropaai.mobile.ui.theme.TropaAmber
 import com.tropaai.mobile.ui.theme.TropaBlack
@@ -113,20 +110,14 @@ import com.tropaai.mobile.ui.theme.TropaRed
 import com.tropaai.mobile.ui.theme.TropaSurface
 import com.tropaai.mobile.ui.theme.TropaSurfaceBorder
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+import java.io.File
+import java.io.FileOutputStream
 
-private enum class MobileTab(val label: String, val icon: ImageVector) {
-    HOME("Início", Icons.Rounded.Home),
-    CHAT("Chat", Icons.Rounded.Chat),
-    DEVICES("Dispositivos", Icons.Rounded.Devices),
-    TASKS("Tarefas", Icons.Rounded.TaskAlt),
-    SETTINGS("Config.", Icons.Rounded.Settings),
+private enum class MainTab(val label: String) {
+    AI("AI"),
+    CONNECT("CONECTAR"),
 }
 
 @Composable
@@ -135,59 +126,10 @@ private fun tropaFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedBorderColor = TropaSurfaceBorder,
     focusedTextColor = Color.White,
     unfocusedTextColor = Color.White,
+    cursorColor = TropaRed,
     focusedLabelColor = TropaRed,
     unfocusedLabelColor = TropaMuted,
-    cursorColor = TropaRed,
 )
-
-private fun loadLocalAlarms(context: Context): List<TropaAlarm> {
-    val raw = context.getSharedPreferences("tropa_local_alarms", Context.MODE_PRIVATE)
-        .getString("items", "[]") ?: "[]"
-    return runCatching {
-        val arr = JSONArray(raw)
-        (0 until arr.length()).map { i ->
-            val obj = arr.getJSONObject(i)
-            TropaAlarm(
-                id = obj.getString("id"),
-                label = obj.optString("label", "Alarme local"),
-                dateIso = obj.optString("dateIso", ""),
-                timeHm = obj.optString("timeHm", "08:00"),
-                repeat = obj.optString("repeat", "once"),
-                enabled = obj.optBoolean("enabled", true),
-                isPhoneLocal = true,
-            )
-        }
-    }.getOrDefault(emptyList())
-}
-
-private fun saveLocalAlarms(context: Context, list: List<TropaAlarm>) {
-    val arr = JSONArray()
-    list.forEach { a ->
-        arr.put(
-            JSONObject()
-                .put("id", a.id)
-                .put("label", a.label)
-                .put("dateIso", a.dateIso)
-                .put("timeHm", a.timeHm)
-                .put("repeat", a.repeat)
-                .put("enabled", a.enabled)
-        )
-    }
-    context.getSharedPreferences("tropa_local_alarms", Context.MODE_PRIVATE)
-        .edit()
-        .putString("items", arr.toString())
-        .apply()
-}
-
-private fun decodeDataUrlBitmap(dataUrl: String?): android.graphics.Bitmap? {
-    if (dataUrl.isNullOrBlank()) return null
-    return runCatching {
-        val base64 = dataUrl.substringAfter("base64,", "")
-        if (base64.isBlank()) return null
-        val bytes = Base64.decode(base64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-    }.getOrNull()
-}
 
 @Composable
 fun MainAppScaffold(
@@ -200,83 +142,290 @@ fun MainAppScaffold(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var currentTab by remember { mutableStateOf(MobileTab.HOME) }
-    var overview by remember { mutableStateOf(DevicesOverview(emptyList(), emptyList(), emptyList())) }
-    var loadingOverview by remember { mutableStateOf(false) }
-    var globalFeedback by remember { mutableStateOf<String?>(null) }
-    var triggerVoiceOnChat by remember { mutableIntStateOf(0) }
-    var localAlarms by remember { mutableStateOf(loadLocalAlarms(context)) }
+    var currentTab by remember { mutableStateOf(MainTab.AI) }
+    var devices by remember { mutableStateOf<List<PairedDevice>>(emptyList()) }
+    var tasks by remember { mutableStateOf<List<RemoteTask>>(emptyList()) }
+    var messages by remember { mutableStateOf<List<SharedMessage>>(emptyList()) }
+    var phoneTelemetry by remember { mutableStateOf(DeviceTelemetry.readSnapshot(context)) }
+    var pairedPcId by remember { mutableStateOf(store.pairedPcId) }
+    var pairedPcName by remember { mutableStateOf(store.pairedPcName) }
+    var locationSharing by remember { mutableStateOf(store.locationSharingEnabled) }
+    var lastLocationSent by remember { mutableStateOf(store.lastLocationUpdatedAt) }
+    var isSyncing by remember { mutableStateOf(false) }
+    var lastSyncError by remember { mutableStateOf<String?>(null) }
 
-    // Android TTS for speaking remote task results
-    var ttsReady by remember { mutableStateOf(false) }
+    // Pairing flow state (6-digit code)
+    var pendingPreview by remember { mutableStateOf<PairingPreview?>(null) }
+    var pairingFeedback by remember { mutableStateOf<String?>(null) }
+
+    // Voice playback & microphone states
+    var isListening by remember { mutableStateOf(false) }
     var isSpeaking by remember { mutableStateOf(false) }
-    val tts = remember {
-        var instance: TextToSpeech? = null
-        instance = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                instance?.language = Locale("pt", "BR")
-                ttsReady = true
+    var playingMessageId by remember { mutableStateOf<String?>(null) }
+    var lastAutoPlayedTaskId by remember { mutableStateOf<String?>(null) }
+    var activeMediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var activeAudioFile by remember { mutableStateOf<File?>(null) }
+    var voiceStatusError by remember { mutableStateOf<String?>(null) }
+
+    fun stopAudioPlayback() {
+        runCatching { activeMediaPlayer?.stop() }
+        runCatching { activeMediaPlayer?.release() }
+        activeMediaPlayer = null
+        runCatching { activeAudioFile?.delete() }
+        activeAudioFile = null
+        isSpeaking = false
+        playingMessageId = null
+    }
+
+    fun playAudioDataUrl(dataUrl: String, messageKey: String) {
+        stopAudioPlayback()
+        runCatching {
+            val commaIdx = dataUrl.indexOf(',')
+            if (commaIdx <= 0) return
+            val header = dataUrl.substring(0, commaIdx)
+            val b64 = dataUrl.substring(commaIdx + 1)
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            val ext = when {
+                header.contains("wav") -> "wav"
+                header.contains("ogg") -> "ogg"
+                header.contains("mp4") || header.contains("m4a") -> "m4a"
+                else -> "mp3"
             }
+            val tmp = File(context.cacheDir, "tropa_reply_${System.currentTimeMillis()}.$ext")
+            FileOutputStream(tmp).use { it.write(bytes) }
+            activeAudioFile = tmp
+
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(tmp.absolutePath)
+                setOnCompletionListener { stopAudioPlayback() }
+                setOnErrorListener { _, _, _ ->
+                    stopAudioPlayback()
+                    true
+                }
+                prepare()
+                start()
+            }
+            activeMediaPlayer = mp
+            isSpeaking = true
+            playingMessageId = messageKey
+        }.onFailure {
+            stopAudioPlayback()
+            voiceStatusError = "Não foi possível reproduzir o áudio da resposta."
         }
-        instance
     }
 
     DisposableEffect(Unit) {
-        onDispose {
-            tts.stop()
-            tts.shutdown()
+        onDispose { stopAudioPlayback() }
+    }
+
+    suspend fun uploadLocationIfAuthorized() {
+        if (!store.locationSharingEnabled) return
+        if (!DeviceTelemetry.hasLocationPermission(context)) return
+        val fix = DeviceTelemetry.readBestLastKnownLocation(context) ?: return
+        api.sendLocationFix(fix).onSuccess { updatedAt ->
+            if (updatedAt.isNotBlank()) lastLocationSent = updatedAt
         }
     }
 
-    fun speakText(text: String) {
-        if (!ttsReady) return
-        isSpeaking = true
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "tropa_tts")
-    }
+    suspend fun refreshOverview() {
+        isSyncing = true
+        phoneTelemetry = DeviceTelemetry.readSnapshot(context)
+        api.fetchOverview(accountId).onSuccess { ov ->
+            devices = ov.devices
+            tasks = ov.tasks
+            messages = ov.messages
+            lastSyncError = null
 
-    fun stopSpeaking() {
-        tts.stop()
-        isSpeaking = false
-    }
+            // Check if paired PC was revoked remotely
+            val currentPc = store.pairedPcId
+            val currentDev = store.deviceId
+            if (!currentPc.isNullOrBlank() && ov.devices.none { it.id == currentPc && it.role == "desktop_host" }) {
+                if (currentDev.isNullOrBlank() || ov.devices.none { it.id == currentDev }) {
+                    store.clearPairing()
+                    pairedPcId = null
+                    pairedPcName = null
+                    locationSharing = false
+                    lastLocationSent = null
+                }
+            } else if (!currentPc.isNullOrBlank()) {
+                val pcDev = ov.devices.firstOrNull { it.id == currentPc }
+                if (pcDev != null) {
+                    pairedPcName = pcDev.name
+                    store.pairedPcName = pcDev.name
+                    if (pcDev.osLabel.isNotBlank()) store.pairedPcOsLabel = pcDev.osLabel
+                    if (!pcDev.manufacturer.isNullOrBlank()) store.pairedPcManufacturer = pcDev.manufacturer
+                    if (!pcDev.model.isNullOrBlank()) store.pairedPcModel = pcDev.model
+                }
+            }
 
-    fun refreshOverview() {
-        scope.launch {
-            loadingOverview = true
-            api.fetchOverview(accountId)
-                .onSuccess {
-                    overview = it
-                    globalFeedback = null
-                }
-                .onFailure {
-                    globalFeedback = it.localizedMessage ?: "Sem conexão com o servidor."
-                }
-            loadingOverview = false
+            // Auto-play fresh voice reply synthesized on PC using the user's configured TROPA AI voice
+            val newestVoiceReply = ov.tasks.firstOrNull {
+                it.status == "completed" &&
+                    it.voiceMode &&
+                    !it.audioReplyDataUrl.isNullOrBlank() &&
+                    it.id != lastAutoPlayedTaskId
+            }
+            if (newestVoiceReply != null && !newestVoiceReply.audioReplyDataUrl.isNullOrBlank()) {
+                lastAutoPlayedTaskId = newestVoiceReply.id
+                playAudioDataUrl(newestVoiceReply.audioReplyDataUrl, newestVoiceReply.id)
+            }
+        }.onFailure { err ->
+            lastSyncError = err.message
         }
+        isSyncing = false
     }
 
-    LaunchedEffect(accountId) {
+    // Real-time SSE listener with automatic reconnect + fallback polling
+    LaunchedEffect(accountId, pairedPcId) {
         refreshOverview()
+        launch {
+            while (isActive) {
+                runCatching {
+                    api.listenEvents(accountId) { evt ->
+                        when (evt) {
+                            "location_requested" -> {
+                                uploadLocationIfAuthorized()
+                                refreshOverview()
+                            }
+                            "pairing_updated",
+                            "device_updated",
+                            "device_revoked",
+                            "task_queued",
+                            "task_updated",
+                            "message_created",
+                            "location_updated" -> refreshOverview()
+                        }
+                    }
+                }
+                delay(4000)
+            }
+        }
+        launch {
+            while (isActive) {
+                if (!store.deviceId.isNullOrBlank()) {
+                    val snap = DeviceTelemetry.readSnapshot(context)
+                    phoneTelemetry = snap
+                    val locRequestedAt = api.sendHeartbeat(snap).getOrNull()
+                    if (locRequestedAt != null && store.locationSharingEnabled) {
+                        uploadLocationIfAuthorized()
+                    }
+                }
+                delay(20_000)
+            }
+        }
+        launch {
+            while (isActive) {
+                delay(8_000)
+                refreshOverview()
+            }
+        }
     }
 
-    val pairedPc = remember(overview, store.pairedPcId) {
-        overview.devices.firstOrNull { it.id == store.pairedPcId && it.role == "desktop_host" }
-            ?: overview.devices.firstOrNull { it.role == "desktop_host" }
+    // Pending pairing claim loop (auto-hides 6-digit code panel the instant PC confirms!)
+    LaunchedEffect(pendingPreview?.pairingId) {
+        val prev = pendingPreview ?: return@LaunchedEffect
+        while (isActive && pendingPreview?.pairingId == prev.pairingId) {
+            delay(2000)
+            val status = api.claimPairing(prev.pairingId, prev.candidateId).getOrNull() ?: "pending"
+            when (status) {
+                "confirmed" -> {
+                    pairedPcId = store.pairedPcId
+                    pairedPcName = store.pairedPcName
+                    pendingPreview = null
+                    pairingFeedback = "Computador conectado com sucesso!"
+                    refreshOverview()
+                    val snap = DeviceTelemetry.readSnapshot(context)
+                    api.sendHeartbeat(snap)
+                }
+                "rejected" -> {
+                    pendingPreview = null
+                    pairingFeedback = "Conexão recusada no computador."
+                }
+                "expired" -> {
+                    pendingPreview = null
+                    pairingFeedback = "Código expirado. Gere um novo código de 6 dígitos no PC."
+                }
+            }
+        }
+    }
+
+    val pairedPc: PairedDevice? = remember(devices, pairedPcId) {
+        devices.firstOrNull { it.id == pairedPcId && it.role == "desktop_host" }
+            ?: devices.firstOrNull { it.role == "desktop_host" }
+    }
+    val isPaired = !pairedPcId.isNullOrBlank() && !store.deviceId.isNullOrBlank()
+    val isPcOnline = isPaired && pairedPc?.status == "online"
+
+    val latestActiveTask = remember(tasks) {
+        tasks.firstOrNull { it.status == "queued" || it.status == "running" }
+    }
+    val pendingConfirmationTask = remember(tasks) {
+        tasks.firstOrNull { it.status == "awaiting_confirmation" }
+    }
+
+    val orbState = remember(isListening, isSpeaking, isPaired, isPcOnline, latestActiveTask, pairedPc?.pcState) {
+        when {
+            isListening -> OrbVisualState.LISTENING
+            isSpeaking -> OrbVisualState.SPEAKING
+            !isPaired || !isPcOnline -> OrbVisualState.OFFLINE
+            latestActiveTask != null -> when (latestActiveTask.pcState ?: pairedPc?.pcState) {
+                "executing" -> OrbVisualState.EXECUTING
+                "speaking" -> OrbVisualState.SPEAKING
+                else -> OrbVisualState.THINKING
+            }
+            pairedPc?.pcState == "executing" -> OrbVisualState.EXECUTING
+            pairedPc?.pcState == "thinking" -> OrbVisualState.THINKING
+            pairedPc?.pcState == "speaking" -> OrbVisualState.SPEAKING
+            else -> OrbVisualState.IDLE
+        }
+    }
+
+    val orbStatusText = remember(orbState, isPaired, isPcOnline, pairedPcName) {
+        when (orbState) {
+            OrbVisualState.LISTENING -> "OUVINDO SUA VOZ..."
+            OrbVisualState.SPEAKING -> "FALANDO RESPOSTA..."
+            OrbVisualState.EXECUTING -> "EXECUTANDO NO PC..."
+            OrbVisualState.THINKING -> "PROCESSANDO NO PC..."
+            OrbVisualState.OFFLINE -> if (!isPaired) "SEM PC CONECTADO" else "PC OFFLINE"
+            OrbVisualState.IDLE -> "CONECTADO A ${pairedPcName ?: pairedPc?.name ?: "PC"}"
+        }
     }
 
     Scaffold(
         containerColor = TropaBlack,
         bottomBar = {
-            NavigationBar(containerColor = TropaSurface, tonalElevation = 0.dp) {
-                MobileTab.entries.forEach { tab ->
+            // Strictly 2 tabs as requested: AI and CONECTAR
+            NavigationBar(containerColor = TropaSurface) {
+                MainTab.entries.forEach { tab ->
                     NavigationBarItem(
                         selected = currentTab == tab,
                         onClick = { currentTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label, fontSize = 10.sp) },
+                        icon = {
+                            Icon(
+                                imageVector = when (tab) {
+                                    MainTab.AI -> Icons.Default.AutoAwesome
+                                    MainTab.CONNECT -> Icons.Default.Link
+                                },
+                                contentDescription = tab.label
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = tab.label,
+                                fontWeight = if (currentTab == tab) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 12.sp
+                            )
+                        },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Color.White,
-                            selectedTextColor = TropaRed,
-                            indicatorColor = TropaRed.copy(alpha = 0.25f),
+                            selectedTextColor = Color.White,
+                            indicatorColor = TropaRed,
                             unselectedIconColor = TropaMuted,
                             unselectedTextColor = TropaMuted,
                         )
@@ -292,1105 +441,952 @@ fun MainAppScaffold(
                 .background(TropaBlack)
         ) {
             when (currentTab) {
-                MobileTab.HOME -> HomeTab(
-                    email = email,
-                    pairedPc = pairedPc,
-                    tasks = overview.tasks,
-                    pcAlarmsCount = overview.pcAlarms.size,
-                    localAlarmsCount = localAlarms.size,
-                    loading = loadingOverview,
-                    feedback = globalFeedback,
-                    onRefresh = { refreshOverview() },
-                    onQuickVoice = {
-                        currentTab = MobileTab.CHAT
-                        triggerVoiceOnChat++
-                    },
-                    onOpenDevices = { currentTab = MobileTab.DEVICES },
-                    onOpenTasks = { currentTab = MobileTab.TASKS },
-                )
-
-                MobileTab.CHAT -> ChatTab(
-                    pairedPc = pairedPc,
-                    store = store,
-                    api = api,
-                    tasks = overview.tasks,
-                    triggerVoiceCounter = triggerVoiceOnChat,
+                MainTab.AI -> AiTabScreen(
+                    isPaired = isPaired,
+                    isPcOnline = isPcOnline,
+                    pcName = pairedPc?.name ?: pairedPcName,
+                    orbState = orbState,
+                    orbStatusText = orbStatusText,
+                    messages = messages,
+                    pendingConfirmationTask = pendingConfirmationTask,
+                    isListening = isListening,
                     isSpeaking = isSpeaking,
-                    onSpeak = ::speakText,
-                    onStopSpeak = ::stopSpeaking,
-                    onTaskSent = { refreshOverview() },
-                    onOpenDevices = { currentTab = MobileTab.DEVICES },
-                )
-
-                MobileTab.DEVICES -> DevicesTab(
-                    accountId = accountId,
-                    store = store,
-                    api = api,
-                    devices = overview.devices,
-                    tasks = overview.tasks,
-                    pairedPc = pairedPc,
-                    loading = loadingOverview,
-                    onRefresh = { refreshOverview() },
-                )
-
-                MobileTab.TASKS -> TasksAndAlarmsTab(
-                    accountId = accountId,
-                    pairedPc = pairedPc,
-                    api = api,
-                    tasks = overview.tasks,
-                    pcAlarms = overview.pcAlarms,
-                    localAlarms = localAlarms,
-                    onRefresh = { refreshOverview() },
-                    onLocalAlarmsChange = { updated ->
-                        localAlarms = updated
-                        saveLocalAlarms(context, updated)
-                    },
-                )
-
-                MobileTab.SETTINGS -> SettingsTab(
-                    accountId = accountId,
-                    email = email,
-                    store = store,
-                    api = api,
-                    pairedPc = pairedPc,
-                    onOpenDevices = { currentTab = MobileTab.DEVICES },
-                    onRefresh = { refreshOverview() },
-                    onLogout = onLogout,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScreenHeader(title: String, subtitle: String, onRefresh: (() -> Unit)? = null, loading: Boolean = false) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black)
-            Text(subtitle, color = TropaMuted, fontSize = 12.sp)
-        }
-        if (onRefresh != null) {
-            IconButton(onClick = onRefresh, enabled = !loading) {
-                if (loading) {
-                    CircularProgressIndicator(color = TropaRed, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                } else {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Atualizar", tint = TropaMuted)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Surface(
-        color = TropaSurface,
-        border = BorderStroke(1.dp, TropaSurfaceBorder),
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            content()
-        }
-    }
-}
-
-@Composable
-private fun HomeTab(
-    email: String,
-    pairedPc: PairedDevice?,
-    tasks: List<RemoteTask>,
-    pcAlarmsCount: Int,
-    localAlarmsCount: Int,
-    loading: Boolean,
-    feedback: String?,
-    onRefresh: () -> Unit,
-    onQuickVoice: () -> Unit,
-    onOpenDevices: () -> Unit,
-    onOpenTasks: () -> Unit,
-) {
-    val displayName = email.substringBefore("@").replaceFirstChar { it.uppercase() }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            ScreenHeader(
-                title = "Olá, $displayName",
-                subtitle = "TROPA AI Mobile • Conectado ao seu ecossistema",
-                onRefresh = onRefresh,
-                loading = loading
-            )
-        }
-
-        if (feedback != null) {
-            item {
-                Text(
-                    feedback,
-                    color = TropaAmber,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-        }
-
-        item {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TropaOrb(size = 112.dp, active = pairedPc?.status == "online")
-            }
-        }
-
-        item {
-            SectionCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(
-                            Icons.Rounded.Computer,
-                            contentDescription = null,
-                            tint = if (pairedPc?.status == "online") TropaGreen else TropaMuted
-                        )
-                        Column {
-                            Text(
-                                pairedPc?.name ?: "Nenhum PC conectado",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                if (pairedPc != null) {
-                                    "${pairedPc.osLabel.ifBlank { "Windows" }} • ${if (pairedPc.status == "online") "Online" else "Offline"} • ${pairedPc.executionState}"
-                                } else {
-                                    "Toque para parear com um código de 8 dígitos"
-                                },
-                                color = TropaMuted,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-                    TextButton(onClick = onOpenDevices) {
-                        Text(if (pairedPc != null) "Gerenciar" else "Conectar", color = TropaRed, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onQuickVoice,
-                    colors = ButtonDefaults.buttonColors(containerColor = TropaRed),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp)
-                ) {
-                    Icon(Icons.Rounded.Mic, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Comando por voz", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(
-                    onClick = onOpenTasks,
-                    border = BorderStroke(1.dp, TropaSurfaceBorder),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp)
-                ) {
-                    Icon(Icons.Rounded.Alarm, contentDescription = null, tint = Color.White)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        "Alarmes (${pcAlarmsCount + localAlarmsCount})",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-
-        item {
-            Text(
-                "Últimas tarefas remotas",
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            )
-        }
-
-        if (tasks.isEmpty()) {
-            item {
-                SectionCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text(
-                        "Nenhuma tarefa enviada ainda. Use o Chat ou o microfone para enviar comandos ao seu PC.",
-                        color = TropaMuted,
-                        fontSize = 12.sp
-                    )
-                }
-            }
-        } else {
-            items(tasks.take(4), key = { it.id }) { task ->
-                TaskRowCard(task = task, modifier = Modifier.padding(horizontal = 16.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChatTab(
-    pairedPc: PairedDevice?,
-    store: SecureStore,
-    api: TropaApiClient,
-    tasks: List<RemoteTask>,
-    triggerVoiceCounter: Int,
-    isSpeaking: Boolean,
-    onSpeak: (String) -> Unit,
-    onStopSpeak: () -> Unit,
-    onTaskSent: () -> Unit,
-    onOpenDevices: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var input by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var statusMsg by remember { mutableStateOf<String?>(null) }
-
-    val voiceLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val transcript = matches?.firstOrNull().orEmpty()
-            if (transcript.isNotBlank()) {
-                input = transcript
-                statusMsg = "Transcrição pronta — revise ou envie para o PC."
-            }
-        }
-    }
-
-    fun launchSpeechRecognizer() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale seu comando para a TROPA AI")
-        }
-        runCatching { voiceLauncher.launch(intent) }
-            .onFailure { statusMsg = "Reconhecimento de voz indisponível neste aparelho." }
-    }
-
-    val micPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) launchSpeechRecognizer()
-        else statusMsg = "Permissão de microfone negada. Digite seu comando abaixo."
-    }
-
-    fun startVoiceInput() {
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        if (granted) launchSpeechRecognizer()
-        else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-    }
-
-    LaunchedEffect(triggerVoiceCounter) {
-        if (triggerVoiceCounter > 0) startVoiceInput()
-    }
-
-    fun sendCommand() {
-        val text = input.trim()
-        val pcId = pairedPc?.id ?: store.pairedPcId
-        if (text.isBlank()) return
-        if (pcId.isNullOrBlank()) {
-            statusMsg = "Pareie um computador em Dispositivos antes de enviar comandos."
-            return
-        }
-        sending = true
-        statusMsg = null
-        scope.launch {
-            api.sendRemoteTask(
-                targetPcId = pcId,
-                kind = "chat",
-                title = text.take(48),
-                prompt = text
-            ).onSuccess {
-                input = ""
-                statusMsg = "Comando enviado para ${pairedPc?.name ?: "seu PC"}."
-                onTaskSent()
-            }.onFailure {
-                statusMsg = it.localizedMessage ?: "Erro ao enviar comando."
-            }
-            sending = false
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader(
-            title = "Chat & Voz",
-            subtitle = if (pairedPc != null) "Enviando comandos para ${pairedPc.name}" else "Nenhum PC conectado"
-        )
-
-        if (pairedPc == null) {
-            SectionCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-                Text("Conecte um computador Windows para executar comandos remotos.", color = TropaMuted, fontSize = 12.sp)
-                Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = onOpenDevices,
-                    colors = ButtonDefaults.buttonColors(containerColor = TropaRed),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Ir para Dispositivos", fontSize = 12.sp)
-                }
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(tasks, key = { it.id }) { task ->
-                Surface(
-                    color = TropaSurface,
-                    border = BorderStroke(1.dp, TropaSurfaceBorder),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(task.prompt.ifBlank { task.title }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Status: ${task.status}", color = TropaMuted, fontSize = 11.sp)
-                        if (!task.resultSummary.isNullOrBlank()) {
-                            HorizontalDivider(color = TropaSurfaceBorder)
-                            Text(task.resultSummary, color = Color(0xFFE4E4E7), fontSize = 12.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { onSpeak(task.resultSummary) }) {
-                                    Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp), tint = TropaRed)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Ouvir", color = TropaRed, fontSize = 11.sp)
-                                }
-                                if (isSpeaking) {
-                                    TextButton(onClick = onStopSpeak) {
-                                        Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp), tint = TropaMuted)
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Parar", color = TropaMuted, fontSize = 11.sp)
-                                    }
+                    playingMessageId = playingMessageId,
+                    voiceError = voiceStatusError,
+                    syncError = lastSyncError,
+                    onOpenConnectTab = { currentTab = MainTab.CONNECT },
+                    onClearVoiceError = { voiceStatusError = null },
+                    onListeningChange = { isListening = it },
+                    onVoiceError = { voiceStatusError = it },
+                    onSendPrompt = { text, voiceMode ->
+                        val targetId = pairedPc?.id ?: pairedPcId
+                        if (targetId.isNullOrBlank()) {
+                            voiceStatusError = "Conecte um computador na aba CONECTAR primeiro."
+                        } else if (!isPcOnline) {
+                            voiceStatusError = "Seu PC está offline no momento. Abra o TROPA AI no Windows para executar comandos."
+                        } else {
+                            scope.launch {
+                                val kind = if (voiceMode) "voice_command" else "chat"
+                                api.sendRemoteTask(
+                                    targetPcId = targetId,
+                                    kind = kind,
+                                    title = text.take(64),
+                                    prompt = text,
+                                    voiceMode = voiceMode
+                                ).onSuccess {
+                                    voiceStatusError = null
+                                    refreshOverview()
+                                }.onFailure { err ->
+                                    voiceStatusError = err.message ?: "Erro ao enviar comando ao PC."
                                 }
                             }
                         }
-                        if (!task.errorMessage.isNullOrBlank()) {
-                            Text(task.errorMessage, color = Color(0xFFFDA4AF), fontSize = 11.sp)
+                    },
+                    onConfirmTask = { taskId, approved ->
+                        scope.launch {
+                            api.confirmRemoteTask(taskId, approved)
+                            refreshOverview()
                         }
+                    },
+                    onPlayAudio = { dataUrl, key -> playAudioDataUrl(dataUrl, key) },
+                    onStopAudio = { stopAudioPlayback() },
+                )
+
+                MainTab.CONNECT -> ConnectTabScreen(
+                    email = email,
+                    isPaired = isPaired,
+                    isPcOnline = isPcOnline,
+                    pairedPc = pairedPc,
+                    storedPcName = pairedPcName,
+                    storedPcOs = store.pairedPcOsLabel,
+                    storedPcManufacturer = store.pairedPcManufacturer,
+                    storedPcModel = store.pairedPcModel,
+                    phoneTelemetry = phoneTelemetry,
+                    pendingPreview = pendingPreview,
+                    feedback = pairingFeedback,
+                    isSyncing = isSyncing,
+                    locationSharingEnabled = locationSharing,
+                    lastLocationSentAt = lastLocationSent,
+                    onRefresh = { scope.launch { refreshOverview() } },
+                    onSubmitCode = { code ->
+                        scope.launch {
+                            pairingFeedback = null
+                            val snap = DeviceTelemetry.readSnapshot(context)
+                            phoneTelemetry = snap
+                            api.redeemPairingCode(code, snap)
+                                .onSuccess { preview ->
+                                    pendingPreview = preview
+                                    pairingFeedback = "Confirme este celular na janela do TROPA AI no computador."
+                                }
+                                .onFailure { err ->
+                                    pairingFeedback = err.message ?: "Código inválido ou expirado."
+                                }
+                        }
+                    },
+                    onCancelPending = {
+                        pendingPreview = null
+                        pairingFeedback = null
+                    },
+                    onToggleLocationSharing = { enabled ->
+                        scope.launch {
+                            if (enabled && !DeviceTelemetry.hasLocationPermission(context)) {
+                                pairingFeedback = "Permissão de localização necessária para ativar este recurso."
+                                return@launch
+                            }
+                            api.setLocationSharing(enabled)
+                                .onSuccess {
+                                    locationSharing = enabled
+                                    if (enabled) {
+                                        uploadLocationIfAuthorized()
+                                        pairingFeedback = "Localização autorizada e ativada."
+                                    } else {
+                                        lastLocationSent = null
+                                        pairingFeedback = "Compartilhamento de localização desativado."
+                                    }
+                                }
+                                .onFailure { err ->
+                                    pairingFeedback = err.message ?: "Não foi possível alterar a localização."
+                                }
+                        }
+                    },
+                    onSendLocationNow = {
+                        scope.launch {
+                            uploadLocationIfAuthorized()
+                            pairingFeedback = "Solicitação de envio de localização concluída."
+                        }
+                    },
+                    onDisconnect = {
+                        scope.launch {
+                            val devId = store.deviceId ?: pairedPcId
+                            if (!devId.isNullOrBlank()) {
+                                api.revokeDevice(accountId, devId)
+                            }
+                            store.clearPairing()
+                            pairedPcId = null
+                            pairedPcName = null
+                            locationSharing = false
+                            lastLocationSent = null
+                            pendingPreview = null
+                            pairingFeedback = "Computador desconectado."
+                            refreshOverview()
+                        }
+                    },
+                    onLogout = {
+                        stopAudioPlayback()
+                        onLogout()
                     }
-                }
-            }
-        }
-
-        if (statusMsg != null) {
-            Text(
-                statusMsg!!,
-                color = TropaAmber,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(TropaSurface)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            IconButton(
-                onClick = { startVoiceInput() },
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(TropaRed.copy(alpha = 0.2f))
-            ) {
-                Icon(Icons.Rounded.Mic, contentDescription = "Falar", tint = TropaRed)
-            }
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                placeholder = { Text("Comando para o PC...", color = TropaMuted, fontSize = 13.sp) },
-                singleLine = true,
-                colors = tropaFieldColors(),
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(
-                onClick = { sendCommand() },
-                enabled = !sending && input.isNotBlank(),
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(TropaRed)
-            ) {
-                if (sending) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                } else {
-                    Icon(Icons.Rounded.Send, contentDescription = "Enviar", tint = Color.White)
-                }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun DevicesTab(
-    accountId: String,
-    store: SecureStore,
-    api: TropaApiClient,
-    devices: List<PairedDevice>,
-    tasks: List<RemoteTask>,
-    pairedPc: PairedDevice?,
-    loading: Boolean,
-    onRefresh: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var pairingCode by remember { mutableStateOf("") }
-    var pairingBusy by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<PairingPreview?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var screenBusy by remember { mutableStateOf(false) }
-
-    // Poll until PC confirms/rejects pairing
-    LaunchedEffect(preview) {
-        val p = preview ?: return@LaunchedEffect
-        var attempts = 0
-        while (attempts < 40) {
-            delay(2500)
-            attempts++
-            val res = api.claimPairing(p.pairingId, p.candidateId).getOrNull()
-            when (res) {
-                "confirmed" -> {
-                    preview = null
-                    pairingCode = ""
-                    message = "Computador ${p.pcName} pareado com sucesso!"
-                    onRefresh()
-                    return@LaunchedEffect
-                }
-                "rejected" -> {
-                    preview = null
-                    message = "Pareamento recusado no computador."
-                    return@LaunchedEffect
-                }
-                "expired" -> {
-                    preview = null
-                    message = "Código expirado. Gere um novo código no Desktop."
-                    return@LaunchedEffect
-                }
-            }
-        }
-    }
-
-    val latestScreenTask = remember(tasks) {
-        tasks.firstOrNull { it.kind == "capture_screen" && !it.screenshotDataUrl.isNullOrBlank() }
-    }
-    val screenBitmap = remember(latestScreenTask?.screenshotDataUrl) {
-        decodeDataUrlBitmap(latestScreenTask?.screenshotDataUrl)
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            ScreenHeader(
-                title = "Dispositivos",
-                subtitle = "Pareamento seguro e captura sob demanda",
-                onRefresh = onRefresh,
-                loading = loading
-            )
-        }
-
-        item {
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Link, contentDescription = null, tint = TropaRed, modifier = Modifier.size(18.dp))
-                    Text("Conectar meu computador", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    "No TROPA AI Desktop, abra Configurações → Dispositivos conectados e gere o código de 8 dígitos.",
-                    color = TropaMuted,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = pairingCode,
-                    onValueChange = { if (it.length <= 8) pairingCode = it.filter(Char::isDigit) },
-                    label = { Text("Código de 8 dígitos") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    colors = tropaFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        pairingBusy = true
-                        message = null
-                        scope.launch {
-                            api.redeemPairingCode(pairingCode)
-                                .onSuccess {
-                                    preview = it
-                                    message = "Aguardando confirmação explícita no PC '${it.pcName}'..."
-                                }
-                                .onFailure {
-                                    message = it.localizedMessage ?: "Código inválido ou expirado."
-                                }
-                            pairingBusy = false
-                        }
-                    },
-                    enabled = pairingCode.length == 8 && !pairingBusy,
-                    colors = ButtonDefaults.buttonColors(containerColor = TropaRed),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (pairingBusy) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                    } else {
-                        Text("Solicitar pareamento", fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                if (preview != null) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        color = Color(0xFF1F0A0A),
-                        border = BorderStroke(1.dp, TropaRed.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text("Aguardando aprovação em: ${preview!!.pcName}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text("${preview!!.pcOsLabel} • ID: ${preview!!.pcDeviceId.take(12)}", color = TropaMuted, fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (message != null) {
-            item {
-                Text(message!!, color = TropaAmber, fontSize = 12.sp)
-            }
-        }
-
-        item {
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.ScreenshotMonitor, contentDescription = null, tint = TropaRed, modifier = Modifier.size(18.dp))
-                    Text("Tela remota sob demanda", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                val allowed = pairedPc?.allowRemoteScreen == true
-                Text(
-                    if (allowed) {
-                        "Permitida pelo PC '${pairedPc?.name}'. A captura só acontece quando você tocar abaixo."
-                    } else {
-                        "Bloqueada no PC. Ative 'Permitir captura remota' nas configurações do TROPA Desktop."
-                    },
-                    color = TropaMuted,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        val pcId = pairedPc?.id ?: return@Button
-                        screenBusy = true
-                        scope.launch {
-                            api.sendRemoteTask(pcId, "capture_screen", "Captura remota sob demanda", "Capturar tela atual do PC")
-                                .onSuccess {
-                                    message = "Solicitação enviada. Atualize em instantes para ver a imagem."
-                                    onRefresh()
-                                }
-                                .onFailure { message = it.localizedMessage ?: "Captura bloqueada pelo PC." }
-                            screenBusy = false
-                        }
-                    },
-                    enabled = allowed && !screenBusy,
-                    colors = ButtonDefaults.buttonColors(containerColor = TropaRed),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (screenBusy) "Solicitando..." else "Capturar tela agora")
-                }
-
-                if (screenBitmap != null) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Image(
-                        bitmap = screenBitmap.asImageBitmap(),
-                        contentDescription = "Captura remota do PC",
-                        contentScale = ContentScale.FillWidth,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                    )
-                }
-            }
-        }
-
-        item {
-            Text("Meus dispositivos (${devices.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        }
-
-        items(devices, key = { it.id }) { dev ->
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(dev.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            "${dev.osLabel.ifBlank { dev.role }} • ${if (dev.status == "online") "Online" else "Offline"} • Tela: ${if (dev.allowRemoteScreen) "Permitida" else "Bloqueada"}",
-                            color = TropaMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-                    TextButton(onClick = {
-                        scope.launch {
-                            api.revokeDevice(accountId, dev.id)
-                                .onSuccess {
-                                    message = "Dispositivo '${dev.name}' revogado."
-                                    onRefresh()
-                                }
-                                .onFailure { message = it.localizedMessage }
-                        }
-                    }) {
-                        Text("Revogar", color = Color(0xFFFDA4AF), fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TasksAndAlarmsTab(
-    accountId: String,
-    pairedPc: PairedDevice?,
-    api: TropaApiClient,
-    tasks: List<RemoteTask>,
-    pcAlarms: List<TropaAlarm>,
-    localAlarms: List<TropaAlarm>,
-    onRefresh: () -> Unit,
-    onLocalAlarmsChange: (List<TropaAlarm>) -> Unit,
+private fun AiTabScreen(
+    isPaired: Boolean,
+    isPcOnline: Boolean,
+    pcName: String?,
+    orbState: OrbVisualState,
+    orbStatusText: String,
+    messages: List<SharedMessage>,
+    pendingConfirmationTask: RemoteTask?,
+    isListening: Boolean,
+    isSpeaking: Boolean,
+    playingMessageId: String?,
+    voiceError: String?,
+    syncError: String?,
+    onOpenConnectTab: () -> Unit,
+    onClearVoiceError: () -> Unit,
+    onListeningChange: (Boolean) -> Unit,
+    onVoiceError: (String) -> Unit,
+    onSendPrompt: (text: String, voiceMode: Boolean) -> Unit,
+    onConfirmTask: (taskId: String, approved: Boolean) -> Unit,
+    onPlayAudio: (dataUrl: String, key: String) -> Unit,
+    onStopAudio: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    var inputText by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
 
-    var showLocalForm by remember { mutableStateOf(false) }
-    var alarmLabel by remember { mutableStateOf("") }
-    var alarmTime by remember { mutableStateOf("08:00") }
-    var feedback by remember { mutableStateOf<String?>(null) }
+    val recognizer = remember {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } else null
+    }
 
-    val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            ScreenHeader("Tarefas & Alarmes", "Fila real sem porcentagens fictícias", onRefresh = onRefresh)
+    DisposableEffect(recognizer) {
+        onDispose {
+            runCatching { recognizer?.destroy() }
         }
+    }
 
-        if (feedback != null) {
-            item { Text(feedback!!, color = TropaAmber, fontSize = 12.sp) }
+    fun startVoiceCapture() {
+        val sr = recognizer ?: run {
+            onVoiceError("Reconhecimento de voz não disponível neste aparelho.")
+            return
         }
-
-        item {
-            Text("Tarefas recentes (${tasks.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        }
-
-        if (tasks.isEmpty()) {
-            item {
-                SectionCard {
-                    Text("Nenhuma tarefa registrada.", color = TropaMuted, fontSize = 12.sp)
+        onClearVoiceError()
+        onStopAudio()
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) = onListeningChange(true)
+            override fun onBeginningOfSpeech() = onListeningChange(true)
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() = onListeningChange(false)
+            override fun onError(error: Int) {
+                onListeningChange(false)
+                if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_CLIENT) {
+                    onVoiceError("Não foi possível captar o áudio (código $error). Tente novamente.")
                 }
             }
-        } else {
-            items(tasks, key = { it.id }) { task -> TaskRowCard(task) }
+            override fun onResults(results: Bundle?) {
+                onListeningChange(false)
+                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                val spoken = matches?.firstOrNull()?.trim().orEmpty()
+                if (spoken.isNotBlank()) {
+                    onSendPrompt(spoken, true)
+                }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o TROPA AI")
         }
+        runCatching { sr.startListening(intent) }.onFailure {
+            onListeningChange(false)
+            onVoiceError("Erro ao iniciar o microfone.")
+        }
+    }
 
-        item {
-            HorizontalDivider(color = TropaSurfaceBorder, modifier = Modifier.padding(vertical = 4.dp))
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startVoiceCapture()
+        else onVoiceError("Permissão de microfone negada. Ative nas configurações do Android para falar com o TROPA AI.")
+    }
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.size - 1)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        // Header + animated Orb synced with AI/PC state
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = TropaRed, modifier = Modifier.size(18.dp))
-                    Text("Alarmes locais do Celular (${localAlarms.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(
+                    "TROPA AI",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                val badgeColor = when {
+                    isPcOnline -> TropaGreen
+                    isPaired -> TropaAmber
+                    else -> TropaMuted
                 }
-                TextButton(onClick = { showLocalForm = !showLocalForm }) {
-                    Text(if (showLocalForm) "Fechar" else "+ Novo", color = TropaRed, fontSize = 12.sp)
-                }
-            }
-        }
-
-        if (showLocalForm) {
-            item {
-                SectionCard {
-                    OutlinedTextField(
-                        value = alarmLabel,
-                        onValueChange = { alarmLabel = it },
-                        label = { Text("Título do alarme") },
-                        singleLine = true,
-                        colors = tropaFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(badgeColor.copy(alpha = 0.14f))
+                        .border(1.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(badgeColor)
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = alarmTime,
-                        onValueChange = { if (it.length <= 5) alarmTime = it },
-                        label = { Text("Horário (HH:mm)") },
-                        singleLine = true,
-                        colors = tropaFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        when {
+                            isPcOnline -> "PC ONLINE"
+                            isPaired -> "PC OFFLINE"
+                            else -> "DESCONECTADO"
+                        },
+                        color = badgeColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = {
-                                val parts = alarmTime.split(":")
-                                val h = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 8
-                                val m = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
-                                val cal = Calendar.getInstance().apply {
-                                    set(Calendar.HOUR_OF_DAY, h)
-                                    set(Calendar.MINUTE, m)
-                                    set(Calendar.SECOND, 0)
-                                    if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
-                                }
-                                val idNum = (System.currentTimeMillis() % 1_000_000).toInt()
-                                val label = alarmLabel.trim().ifBlank { "Alarme TROPA" }
-                                val scheduled = AlarmScheduler.scheduleLocalAlarm(context, idNum, cal.timeInMillis, label)
-                                if (scheduled) {
-                                    val entry = TropaAlarm(idNum.toString(), label, todayIso, String.format(Locale.US, "%02d:%02d", h, m), "once", true, true)
-                                    onLocalAlarmsChange(listOf(entry) + localAlarms)
-                                    alarmLabel = ""
-                                    showLocalForm = false
-                                    feedback = "Alarme local agendado no Android."
-                                } else {
-                                    feedback = "Permissão de alarme exato bloqueada nas configurações do Android."
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = TropaRed),
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Salvar no Celular", fontSize = 11.sp) }
-
-                        OutlinedButton(
-                            onClick = {
-                                val pcId = pairedPc?.id ?: return@OutlinedButton
-                                scope.launch {
-                                    api.createPcAlarm(accountId, pcId, alarmLabel.trim().ifBlank { "Alarme PC" }, todayIso, alarmTime, "once")
-                                        .onSuccess {
-                                            feedback = "Alarme salvo no PC (depende do computador ligado)."
-                                            showLocalForm = false
-                                            onRefresh()
-                                        }
-                                        .onFailure { feedback = it.localizedMessage }
-                                }
-                            },
-                            enabled = pairedPc != null,
-                            border = BorderStroke(1.dp, TropaSurfaceBorder),
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Salvar no PC", color = Color.White, fontSize = 11.sp) }
-                    }
                 }
             }
-        }
 
-        items(localAlarms, key = { "local_${it.id}" }) { alarm ->
-            SectionCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text("${alarm.timeHm} • ${alarm.label}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text("Alarme local (AlarmManager)", color = TropaMuted, fontSize = 11.sp)
-                    }
-                    IconButton(onClick = {
-                        alarm.id.toIntOrNull()?.let { AlarmScheduler.cancelLocalAlarm(context, it) }
-                        onLocalAlarmsChange(localAlarms.filterNot { it.id == alarm.id })
-                    }) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Remover", tint = TropaMuted, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-        }
-
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.Computer, contentDescription = null, tint = TropaAmber, modifier = Modifier.size(18.dp))
-                Text("Alarmes do PC (${pcAlarms.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            }
+            Spacer(Modifier.height(10.dp))
+            TropaOrb(size = 116.dp, state = orbState)
+            Spacer(Modifier.height(6.dp))
             Text(
-                "Alarmes do PC exigem o computador ligado e o TROPA Desktop aberto.",
-                color = TropaMuted,
-                fontSize = 11.sp
+                orbStatusText,
+                color = if (orbState == OrbVisualState.OFFLINE) TropaAmber else Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp
+            )
+            if (isSpeaking) {
+                TextButton(onClick = onStopAudio) {
+                    Icon(Icons.Default.Stop, contentDescription = null, tint = TropaRed, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Parar voz", color = TropaRed, fontSize = 12.sp)
+                }
+            }
+        }
+
+        // Honest warning when unpaired or PC offline
+        if (!isPaired) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(TropaSurface)
+                    .border(1.dp, TropaSurfaceBorder, RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "Conecte seu PC Windows para executar comandos e usar sua IA.",
+                    color = TropaMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onOpenConnectTab) {
+                    Text("CONECTAR", color = TropaRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        } else if (!isPcOnline) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF451A03).copy(alpha = 0.45f))
+                    .border(1.dp, TropaAmber.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = TropaAmber, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "${pcName ?: "Computador"} está offline. Ligue o PC e abra o TROPA AI para comandos remotos.",
+                    color = Color(0xFFFDE68A),
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        // Sensitive remote action explicit confirmation banner
+        if (pendingConfirmationTask != null) {
+            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF451A03).copy(alpha = 0.55f))
+                    .border(1.dp, TropaAmber, RoundedCornerShape(12.dp))
+                    .padding(12.dp)
+            ) {
+                Text(
+                    "Confirmação necessária no PC",
+                    color = Color(0xFFFDE68A),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    pendingConfirmationTask.confirmationPrompt ?: pendingConfirmationTask.prompt,
+                    color = Color.White,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onConfirmTask(pendingConfirmationTask.id, false) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Cancelar", color = Color.White, fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = { onConfirmTask(pendingConfirmationTask.id, true) },
+                        colors = ButtonDefaults.buttonColors(containerColor = TropaAmber),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Autorizar", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        if (!voiceError.isNullOrBlank() || !syncError.isNullOrBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                voiceError ?: syncError.orEmpty(),
+                color = Color(0xFFFCA5A5),
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF450A0A).copy(alpha = 0.65f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             )
         }
 
-        items(pcAlarms, key = { "pc_${it.id}" }) { alarm ->
-            SectionCard {
-                Text("${alarm.timeHm} • ${alarm.label}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text("${alarm.dateIso} • ${alarm.repeat} • ${if (alarm.enabled) "Ativo" else "Pausado"}", color = TropaMuted, fontSize = 11.sp)
+        Spacer(Modifier.height(8.dp))
+
+        // Shared conversation messages synced with PC
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (messages.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "Fale ou digite um comando.\nEx.: “Abrir Spotify no computador” ou “Abrir YouTube em nova aba”.",
+                            color = TropaMuted,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+            items(messages, key = { it.id }) { msg ->
+                val isUser = msg.role == "user"
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth(0.88f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isUser) TropaRed else TropaSurface)
+                            .border(
+                                1.dp,
+                                if (isUser) TropaRed else TropaSurfaceBorder,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = if (isUser) "Você" else "TROPA AI",
+                            color = if (isUser) Color(0xFFFEE2E2) else TropaMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(msg.text, color = Color.White, fontSize = 14.sp)
+
+                        if (!msg.audioReplyDataUrl.isNullOrBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            val isPlayingThis = playingMessageId == msg.id
+                            TextButton(
+                                onClick = {
+                                    if (isPlayingThis) onStopAudio()
+                                    else onPlayAudio(msg.audioReplyDataUrl, msg.id)
+                                },
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Icon(
+                                    if (isPlayingThis) Icons.Default.Stop else Icons.Default.VolumeUp,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    if (isPlayingThis) "Parar áudio" else "Ouvir voz",
+                                    color = Color.White,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Composer: text input + Talk (mic) button + Send button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(
+                onClick = {
+                    if (isListening) {
+                        runCatching { recognizer?.stopListening() }
+                        onListeningChange(false)
+                    } else {
+                        val hasPerm = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasPerm) startVoiceCapture()
+                        else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(if (isListening) TropaRed else TropaSurface)
+                    .border(1.dp, if (isListening) TropaRed else TropaSurfaceBorder, CircleShape)
+            ) {
+                Icon(
+                    if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
+                    contentDescription = "Falar",
+                    tint = Color.White
+                )
+            }
+
+            OutlinedTextField(
+                value = inputText,
+                onValueChange = { inputText = it },
+                placeholder = { Text("Mensagem ou comando...", color = TropaMuted, fontSize = 13.sp) },
+                singleLine = true,
+                colors = tropaFieldColors(),
+                modifier = Modifier.weight(1f)
+            )
+
+            IconButton(
+                onClick = {
+                    val trimmed = inputText.trim()
+                    if (trimmed.isNotBlank()) {
+                        inputText = ""
+                        onSendPrompt(trimmed, false)
+                    }
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(TropaRed)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar", tint = Color.White)
             }
         }
     }
 }
 
 @Composable
-private fun TaskRowCard(task: RemoteTask, modifier: Modifier = Modifier) {
-    SectionCard(modifier = modifier) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(task.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            val statusColor = when (task.status) {
-                "completed" -> TropaGreen
-                "failed" -> Color(0xFFFDA4AF)
-                "running" -> TropaAmber
-                else -> TropaMuted
-            }
-            Text(task.status, color = statusColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
-        if (task.progressPct != null) {
-            Text("Progresso informado pelo PC: ${task.progressPct}%", color = TropaMuted, fontSize = 11.sp)
-        }
-        if (!task.resultSummary.isNullOrBlank()) {
-            Text(task.resultSummary, color = Color(0xFFD4D4D8), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
-        }
-        if (!task.errorMessage.isNullOrBlank()) {
-            Text(task.errorMessage, color = Color(0xFFFDA4AF), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
-        }
-    }
-}
-
-@Composable
-private fun SettingsTab(
-    accountId: String,
+private fun ConnectTabScreen(
     email: String,
-    store: SecureStore,
-    api: TropaApiClient,
+    isPaired: Boolean,
+    isPcOnline: Boolean,
     pairedPc: PairedDevice?,
-    onOpenDevices: () -> Unit,
+    storedPcName: String?,
+    storedPcOs: String?,
+    storedPcManufacturer: String?,
+    storedPcModel: String?,
+    phoneTelemetry: PhoneTelemetrySnapshot,
+    pendingPreview: PairingPreview?,
+    feedback: String?,
+    isSyncing: Boolean,
+    locationSharingEnabled: Boolean,
+    lastLocationSentAt: String?,
     onRefresh: () -> Unit,
+    onSubmitCode: (String) -> Unit,
+    onCancelPending: () -> Unit,
+    onToggleLocationSharing: (Boolean) -> Unit,
+    onSendLocationNow: () -> Unit,
+    onDisconnect: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    var codeInput by remember { mutableStateOf("") }
+    var showDisconnectConfirm by remember { mutableStateOf(false) }
 
-    var showTermsDialog by remember { mutableStateOf(false) }
-    var showPermissionsDialog by remember { mutableStateOf(false) }
-    var notifStatus by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            } else true
-        )
+    val locationPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val ok = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (ok) onToggleLocationSharing(true)
     }
 
-    val notifLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted -> notifStatus = granted }
-
-    if (showTermsDialog) {
-        AlertDialog(
-            onDismissRequest = { showTermsDialog = false },
-            containerColor = TropaSurface,
-            title = { Text("Termos & Privacidade", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "Versão aceita: ${store.acceptedTermsVersion ?: BuildConfig.TROPA_TERMS_VERSION}\n\n" +
-                        "Conta: $email\n" +
-                        "Tokens armazenados com criptografia Android Keystore (AES-256-GCM).\n" +
-                        "Nenhuma permissão de contatos, SMS ou localização é utilizada.",
-                    color = TropaMuted,
-                    fontSize = 12.sp
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showTermsDialog = false }) {
-                    Text("Fechar", color = TropaRed)
-                }
-            }
-        )
-    }
-
-    if (showPermissionsDialog) {
-        AlertDialog(
-            onDismissRequest = { showPermissionsDialog = false },
-            containerColor = TropaSurface,
-            title = { Text("Permissões do Android", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "• INTERNET: comunicação HTTPS segura.\n" +
-                        "• RECORD_AUDIO: comandos por voz no Chat.\n" +
-                        "• POST_NOTIFICATIONS: alertas de tarefas e alarmes.\n" +
-                        "• SCHEDULE_EXACT_ALARM: alarmes locais precisos.\n" +
-                        "• RECEIVE_BOOT_COMPLETED & VIBRATE: suporte a alarmes locais.\n\n" +
-                        "Nenhuma permissão sensível (contatos, SMS, câmera ou localização) é solicitada.",
-                    color = TropaMuted,
-                    fontSize = 12.sp
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showPermissionsDialog = false
-                    runCatching {
-                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = android.net.Uri.parse("package:${context.packageName}")
-                        })
-                    }
-                }) { Text("Abrir ajustes", color = TropaRed) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPermissionsDialog = false }) { Text("Fechar", color = TropaMuted) }
-            }
-        )
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item {
-            ScreenHeader("Configurações", "TROPA AI Mobile v${BuildConfig.VERSION_NAME}")
-        }
-
-        item {
-            SectionCard {
-                Text("Conta", color = TropaRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(email, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text("ID: ${accountId.take(18)}...", color = TropaMuted, fontSize = 11.sp)
-            }
-        }
-
-        item {
-            SettingsRow(
-                icon = Icons.Rounded.Devices,
-                title = "Dispositivos conectados",
-                subtitle = pairedPc?.name ?: "Nenhum PC pareado",
-                onClick = onOpenDevices
-            )
-        }
-        item {
-            SettingsRow(
-                icon = Icons.Rounded.Notifications,
-                title = "Notificações",
-                subtitle = if (notifStatus) "Permitidas" else "Toque para ativar alertas",
-                onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifStatus) {
-                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                }
-            )
-        }
-        item {
-            SettingsRow(
-                icon = Icons.Rounded.Palette,
-                title = "Aparência",
-                subtitle = "Preto e Vermelho TROPA (padrão oficial)",
-                onClick = {}
-            )
-        }
-        item {
-            SettingsRow(
-                icon = Icons.Rounded.Security,
-                title = "Privacidade e Permissões",
-                subtitle = "Explicação transparente das permissões",
-                onClick = { showPermissionsDialog = true }
-            )
-        }
-        item {
-            SettingsRow(
-                icon = Icons.Rounded.CheckCircle,
-                title = "Termos de Uso e Política",
-                subtitle = "Versão ${store.acceptedTermsVersion ?: BuildConfig.TROPA_TERMS_VERSION}",
-                onClick = { showTermsDialog = true }
-            )
-        }
-
-        if (pairedPc != null) {
-            item {
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            api.revokeDevice(accountId, store.deviceId ?: pairedPc.id)
-                            store.clearPairing()
-                            onRefresh()
-                        }
-                    },
-                    border = BorderStroke(1.dp, TropaSurfaceBorder),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Desconectar pareamento deste celular", color = Color(0xFFFDA4AF), fontSize = 12.sp)
-                }
-            }
-        }
-
-        item {
-            Button(
-                onClick = onLogout,
-                colors = ButtonDefaults.buttonColors(containerColor = TropaRed),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Sair da conta", fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    Surface(
-        color = TropaSurface,
-        border = BorderStroke(1.dp, TropaSurfaceBorder),
-        shape = RoundedCornerShape(14.dp),
+    Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = TropaRed, modifier = Modifier.size(20.dp))
-            Column {
-                Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, color = TropaMuted, fontSize = 11.sp)
+            Text(
+                "CONECTAR",
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            IconButton(onClick = onRefresh) {
+                if (isSyncing) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = TropaRed, strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.Refresh, contentDescription = "Atualizar", tint = Color.White)
+                }
+            }
+        }
+
+        // CRITICAL: When connected, the 6-digit code panel MUST disappear automatically!
+        if (!isPaired) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(TropaSurface)
+                    .border(1.dp, TropaSurfaceBorder, RoundedCornerShape(16.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Computer, contentDescription = null, tint = TropaRed)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Parear com Windows",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    "No computador, abra Configurações → Dispositivos conectados e gere o código de 6 dígitos.",
+                    color = TropaMuted,
+                    fontSize = 12.sp
+                )
+
+                if (pendingPreview != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF451A03).copy(alpha = 0.45f))
+                            .border(1.dp, TropaAmber, RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            "Aguardando confirmação no PC",
+                            color = Color(0xFFFDE68A),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            "Clique em “Confirmar pareamento” em ${pendingPreview.pcName}.",
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+                        TextButton(onClick = onCancelPending) {
+                            Text("Cancelar", color = TropaAmber, fontSize = 12.sp)
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = codeInput,
+                        onValueChange = { codeInput = normalizePairingCode(it) },
+                        label = { Text("Código de 6 dígitos") },
+                        placeholder = { Text("123456") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = tropaFieldColors(),
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 22.sp,
+                            letterSpacing = 6.sp,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Button(
+                        onClick = { onSubmitCode(codeInput) },
+                        enabled = isValidSixDigitPairingCode(codeInput),
+                        colors = ButtonDefaults.buttonColors(containerColor = TropaRed),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Conectar computador", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        } else {
+            // CONNECTED VIEW — replaces pairing code input automatically
+            val pcDisplayName = pairedPc?.name ?: storedPcName ?: "Computador Windows"
+            val pcHardware = listOfNotNull(
+                pairedPc?.manufacturer ?: storedPcManufacturer,
+                pairedPc?.model ?: storedPcModel
+            ).distinct().joinToString(" ")
+            val pcOs = pairedPc?.osLabel?.takeIf { it.isNotBlank() } ?: storedPcOs ?: "Windows"
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(TropaSurface)
+                    .border(
+                        1.dp,
+                        if (isPcOnline) TropaGreen.copy(alpha = 0.65f) else TropaAmber.copy(alpha = 0.65f),
+                        RoundedCornerShape(16.dp)
+                    )
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = if (isPcOnline) TropaGreen else TropaAmber
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (isPcOnline) "CONECTADO" else "PC OFFLINE",
+                            color = if (isPcOnline) TropaGreen else TropaAmber,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
+                    }
+                    Text(
+                        if (isPcOnline) "Tempo real" else "Aguardando PC",
+                        color = TropaMuted,
+                        fontSize = 11.sp
+                    )
+                }
+
+                HorizontalDivider(color = TropaSurfaceBorder)
+
+                Text(pcDisplayName, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                if (pcHardware.isNotBlank()) {
+                    Text(pcHardware, color = Color(0xFFE4E4E7), fontSize = 13.sp)
+                }
+                Text(pcOs, color = TropaMuted, fontSize = 12.sp)
+                if (!pairedPc?.lastSeenAt.isNullOrBlank()) {
+                    Text(
+                        "Última atividade: ${pairedPc?.lastSeenAt}",
+                        color = TropaMuted,
+                        fontSize = 11.sp
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                if (showDisconnectConfirm) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { showDisconnectConfirm = false },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Manter", color = Color.White)
+                        }
+                        Button(
+                            onClick = {
+                                showDisconnectConfirm = false
+                                onDisconnect()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = TropaRed),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Desconectar", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { showDisconnectConfirm = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.LinkOff, contentDescription = null, tint = TropaRed, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Desconectar computador", color = Color(0xFFFCA5A5))
+                    }
+                }
+            }
+
+            // Authorized Find My Phone toggle
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(TropaSurface)
+                    .border(1.dp, TropaSurfaceBorder, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = TropaRed)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text("Compartilhar localização", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Permite localizar este celular pelo TROPA AI no PC.",
+                                color = TropaMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = locationSharingEnabled,
+                        onCheckedChange = { wantEnable ->
+                            if (wantEnable && !DeviceTelemetry.hasLocationPermission(context)) {
+                                locationPermLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            } else {
+                                onToggleLocationSharing(wantEnable)
+                            }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = TropaRed
+                        )
+                    )
+                }
+                if (locationSharingEnabled) {
+                    Text(
+                        if (!lastLocationSentAt.isNullOrBlank())
+                            "Último envio: $lastLocationSentAt"
+                        else
+                            "Autorizado. A localização é atualizada quando solicitada pelo PC.",
+                        color = TropaGreen,
+                        fontSize = 11.sp
+                    )
+                    TextButton(onClick = onSendLocationNow) {
+                        Text("Enviar localização atual agora", color = TropaRed, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        if (!feedback.isNullOrBlank()) {
+            Text(
+                feedback,
+                color = Color.White,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(TropaSurface)
+                    .border(1.dp, TropaSurfaceBorder, RoundedCornerShape(12.dp))
+                    .padding(12.dp)
+            )
+        }
+
+        // Real Android device telemetry card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(TropaSurface)
+                .border(1.dp, TropaSurfaceBorder, RoundedCornerShape(16.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = TropaMuted, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Este celular", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Text("${phoneTelemetry.deviceName} · ${phoneTelemetry.osLabel}", color = TropaMuted, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Wifi, contentDescription = null, tint = TropaMuted, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(phoneTelemetry.connectionType, color = Color.White, fontSize = 12.sp)
+                }
+                if (phoneTelemetry.batteryPct != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            if (phoneTelemetry.isCharging == true) Icons.Default.BatteryChargingFull else Icons.Default.BatteryStd,
+                            contentDescription = null,
+                            tint = if (phoneTelemetry.isCharging == true) TropaGreen else TropaMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "${phoneTelemetry.batteryPct}%${if (phoneTelemetry.isCharging == true) " (carregando)" else ""}",
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        // Account footer & Logout
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(TropaSurface)
+                .border(1.dp, TropaSurfaceBorder, RoundedCornerShape(16.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                email.ifBlank { "Conta TROPA AI" },
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                "TROPA AI Mobile v${BuildConfig.VERSION_NAME}",
+                color = TropaMuted,
+                fontSize = 11.sp
+            )
+            OutlinedButton(
+                onClick = onLogout,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = TropaMuted, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Sair da conta", color = Color.White)
             }
         }
     }

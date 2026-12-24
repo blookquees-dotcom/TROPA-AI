@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
                 fun resolveStageAfterAuth(uid: String, userEmail: String) {
                     accountId = uid
                     email = userEmail
+                    store.accountId = uid
                     store.accountEmail = userEmail
                     stage = if (store.acceptedTermsVersion == BuildConfig.TROPA_TERMS_VERSION) {
                         AppStage.MAIN

@@ -26,7 +26,7 @@ class ModelsTest {
     }
 
     @Test
-    fun pairedDeviceDefaultsHonestRemoteScreenFlag() {
+    fun pairedDeviceDefaultsHonestRemoteScreenAndLocationFlags() {
         val pc = PairedDevice(
             id = "pc_1",
             name = "Meu PC",
@@ -38,7 +38,20 @@ class ModelsTest {
             lastSeenAt = "2026-12-23T20:00:00Z"
         )
         assertFalse(pc.allowRemoteScreen)
+        assertFalse(pc.locationSharingEnabled)
+        assertNull(pc.manufacturer)
+        assertNull(pc.lastLocation)
         assertEquals("desktop_host", pc.role)
+    }
+
+    @Test
+    fun sixDigitPairingCodeValidationWorksStrictly() {
+        assertTrue(isValidSixDigitPairingCode("123456"))
+        assertTrue(isValidSixDigitPairingCode("123 456"))
+        assertFalse(isValidSixDigitPairingCode("12345"))
+        assertFalse(isValidSixDigitPairingCode("12345678"))
+        assertFalse(isValidSixDigitPairingCode("12AB56"))
+        assertEquals("123456", normalizePairingCode("12a3-45678"))
     }
 
     @Test

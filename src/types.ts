@@ -428,6 +428,9 @@ export interface DesktopCompanionSettings {
   gameOverlayMode: 'borderless_top' | 'hide_fullscreen';
   sounds: CompanionSoundSettings;
   powerPrefs: PowerPreferences;
+  accentColor?: string;
+  rgbMode?: 'solid' | 'rgb_cycle';
+  micEnabled?: boolean;
 }
 
 export interface TropaPersistentSettings {
@@ -537,6 +540,7 @@ export type UnifiedActionType =
   | 'compare_versions'
   | 'run_command'
   | 'mcp_call_tool'
+  | 'create_alarm'
   | 'bridge_step';
 
 export interface UnifiedActionItem {

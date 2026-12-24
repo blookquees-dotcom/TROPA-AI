@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('tropaDesktop', {
   savePermissions: (store) => ipcRenderer.invoke('tropa:save-permissions', store),
   getMicAccessStatus: () => ipcRenderer.invoke('tropa:get-mic-access-status'),
   openWindowsPrivacyMic: () => ipcRenderer.invoke('tropa:open-windows-privacy-mic'),
+  getDeviceInfo: () => ipcRenderer.invoke('tropa:get-device-info'),
   setTrayStatus: (tooltip) => ipcRenderer.invoke('tropa:set-tray-status', tooltip),
   getGoogleOAuthStatus: () => ipcRenderer.invoke('tropa:google-oauth-status'),
   importGoogleOAuthJson: () => ipcRenderer.invoke('tropa:google-oauth-import-json'),
@@ -47,7 +48,14 @@ contextBridge.exposeInMainWorld('tropaDesktop', {
   restoreWindowsCursor: () => ipcRenderer.invoke('tropa:restore-windows-cursor'),
   setPillVisible: (visible) => ipcRenderer.invoke('tropa:set-pill-visible', visible),
   movePillWindow: (x, y) => ipcRenderer.invoke('tropa:move-pill-window', x, y),
+  resizePillWindow: (width, height) => ipcRenderer.invoke('tropa:resize-pill-window', width, height),
+  wakePill: (reason) => ipcRenderer.invoke('tropa:wake-pill', reason),
   setPillIgnoreMouse: (ignore) => ipcRenderer.invoke('tropa:set-pill-ignore-mouse', ignore),
+  alarmsList: () => ipcRenderer.invoke('tropa:alarms-list'),
+  alarmsUpsert: (alarm) => ipcRenderer.invoke('tropa:alarms-upsert', alarm),
+  alarmsSync: (alarms) => ipcRenderer.invoke('tropa:alarms-sync', alarms),
+  alarmsDelete: (alarmId) => ipcRenderer.invoke('tropa:alarms-delete', alarmId),
+  alarmsTestSound: () => ipcRenderer.invoke('tropa:alarms-test-sound'),
   findInstalledApps: (query) => ipcRenderer.invoke('tropa:find-installed-apps', query),
   visualAutomate: (payload) => ipcRenderer.invoke('tropa:visual-automate', payload),
   getLocalModelsDir: () => ipcRenderer.invoke('tropa:get-local-models-dir'),
@@ -63,5 +71,15 @@ contextBridge.exposeInMainWorld('tropaDesktop', {
     const listener = () => callback();
     ipcRenderer.on('tropa:open-live-call', listener);
     return () => ipcRenderer.removeListener('tropa:open-live-call', listener);
+  },
+  onPillWake: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('tropa:pill-wake', listener);
+    return () => ipcRenderer.removeListener('tropa:pill-wake', listener);
+  },
+  onAlarmFired: (callback) => {
+    const listener = (_event, alarm) => callback(alarm);
+    ipcRenderer.on('tropa:alarm-fired', listener);
+    return () => ipcRenderer.removeListener('tropa:alarm-fired', listener);
   },
 });

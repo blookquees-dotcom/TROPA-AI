@@ -22,9 +22,8 @@ export const GMAIL_SCOPES = [
   'https://www.googleapis.com/auth/gmail.send',
 ] as const;
 
-// Temporarily disabled in v4.1 while preserving all Google OAuth + Firebase code
-// for one-flag reactivation later.
-export const GOOGLE_LOGIN_ENABLED = false;
+// Google Login enabled for Web & Windows Desktop (Firebase Auth + RFC 8252 loopback OAuth on Electron).
+export const GOOGLE_LOGIN_ENABLED = true;
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -143,13 +142,11 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
       // Standard Web browser flow (Cloud / Railway / browser)
       const result = await signInWithPopup(auth, provider);
       const credential = GoogleAuthProvider.credentialFromResult(result);
-      if (!credential?.accessToken) {
-        throw new Error('Não foi possível obter a autorização de acesso do Gmail.');
-      }
-      cachedAccessToken = credential.accessToken;
+      const accessToken = typeof credential?.accessToken === 'string' ? credential.accessToken : '';
+      cachedAccessToken = accessToken || null;
       isGoogleOAuthInFlight = false;
       broadcastAuthenticatedUser(result.user);
-      return { user: result.user, accessToken: cachedAccessToken };
+      return { user: result.user, accessToken };
     } finally {
       isGoogleOAuthInFlight = false;
       activeGoogleAuthPromise = null;

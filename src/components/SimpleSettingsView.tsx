@@ -84,6 +84,14 @@ declare global {
       savePermissions?: (store: PermissionStore) => Promise<boolean>;
       getMicAccessStatus?: () => Promise<string>;
       openWindowsPrivacyMic?: () => Promise<boolean>;
+      getDeviceInfo?: () => Promise<{
+        hostname: string;
+        platform: string;
+        arch: string;
+        osLabel: string;
+        manufacturer?: string;
+        model?: string;
+      }>;
       setTrayStatus?: (tooltip: string) => Promise<boolean>;
       getGoogleOAuthStatus?: () => Promise<{
         configured: boolean;
@@ -268,7 +276,16 @@ declare global {
       onOpenLiveCall: (cb: () => void) => () => void;
       setPillVisible?: (visible: boolean) => Promise<{ ok: boolean; visible: boolean }>;
       movePillWindow?: (x: number, y: number) => Promise<boolean>;
+      resizePillWindow?: (width: number, height: number) => Promise<boolean>;
+      wakePill?: (reason: string) => Promise<boolean>;
       setPillIgnoreMouse?: (ignore: boolean) => Promise<boolean>;
+      onPillWake?: (cb: (payload: { reason: string; at: number }) => void) => () => void;
+      alarmsList?: () => Promise<any[]>;
+      alarmsUpsert?: (alarm: any) => Promise<{ ok: boolean; alarm?: any }>;
+      alarmsSync?: (alarms: any[]) => Promise<{ ok: boolean; count?: number }>;
+      alarmsDelete?: (alarmId: string) => Promise<{ ok: boolean }>;
+      alarmsTestSound?: () => Promise<{ ok: boolean }>;
+      onAlarmFired?: (cb: (alarm: any) => void) => () => void;
       findInstalledApps?: (query: string) => Promise<{
         ok: boolean;
         unsupported?: boolean;

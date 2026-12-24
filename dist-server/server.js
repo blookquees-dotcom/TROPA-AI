@@ -86079,15 +86079,52 @@ var REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1e3;
 var MAX_PAIRING_ATTEMPTS = 5;
 var LOCKOUT_MS = 10 * 60 * 1e3;
 var NONCE_WINDOW_MS = 120 * 1e3;
+var DEVICE_ONLINE_WINDOW_MS = 9e4;
+var MAX_SHARED_MESSAGES_PER_ACCOUNT = 120;
+var MAX_AUDIO_DATA_URL_LEN = 28e5;
 var CURRENT_TERMS_VERSION = "2026-12-23-v1";
 var emptyStore = () => ({
   devices: [],
   pairings: [],
   tasks: [],
+  messages: [],
   alarms: [],
   termsAcceptances: [],
   audit: []
 });
+var eventSubscribers = /* @__PURE__ */ new Map();
+function subscribeRelayEvents(accountIdRaw, listener) {
+  const accountId = sanitizeAccountId(accountIdRaw);
+  let set = eventSubscribers.get(accountId);
+  if (!set) {
+    set = /* @__PURE__ */ new Set();
+    eventSubscribers.set(accountId, set);
+  }
+  set.add(listener);
+  return () => {
+    const cur = eventSubscribers.get(accountId);
+    if (!cur) return;
+    cur.delete(listener);
+    if (cur.size === 0) eventSubscribers.delete(accountId);
+  };
+}
+function emitRelayEvent(accountIdRaw, type, data) {
+  const accountId = sanitizeAccountId(accountIdRaw);
+  const set = eventSubscribers.get(accountId);
+  if (!set || set.size === 0) return;
+  const evt = {
+    type,
+    accountId,
+    at: (/* @__PURE__ */ new Date()).toISOString(),
+    data
+  };
+  for (const listener of set) {
+    try {
+      listener(evt);
+    } catch {
+    }
+  }
+}
 function loadStore() {
   try {
     const storeFile = getStoreFile();
@@ -86098,6 +86135,7 @@ function loadStore() {
       devices: Array.isArray(parsed?.devices) ? parsed.devices : [],
       pairings: Array.isArray(parsed?.pairings) ? parsed.pairings : [],
       tasks: Array.isArray(parsed?.tasks) ? parsed.tasks : [],
+      messages: Array.isArray(parsed?.messages) ? parsed.messages : [],
       alarms: Array.isArray(parsed?.alarms) ? parsed.alarms : [],
       termsAcceptances: Array.isArray(parsed?.termsAcceptances) ? parsed.termsAcceptances : [],
       audit: Array.isArray(parsed?.audit) ? parsed.audit : []
@@ -86122,6 +86160,25 @@ function safeEqualHex(a, b) {
   const bb = Buffer.from(b, "hex");
   if (ab.length !== bb.length || ab.length === 0) return false;
   return crypto5.timingSafeEqual(ab, bb);
+}
+function cleanOptionalText(raw, maxLen = 64) {
+  if (typeof raw !== "string") return void 0;
+  const trimmed = raw.trim().slice(0, maxLen);
+  if (!trimmed) return void 0;
+  return trimmed;
+}
+function cleanBatteryPct(raw) {
+  if (raw === null) return null;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return void 0;
+  if (raw < 0 || raw > 100) return void 0;
+  return Math.round(raw);
+}
+function cleanAudioDataUrl(raw) {
+  if (typeof raw !== "string") return void 0;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("data:audio/") || !trimmed.includes(";base64,")) return void 0;
+  if (trimmed.length > MAX_AUDIO_DATA_URL_LEN) return void 0;
+  return trimmed;
 }
 function logSecurity(store, accountId, event, detail, severity = "info") {
   store.audit.unshift({
@@ -86204,10 +86261,8 @@ function verifyDeviceAccessToken(token) {
     return null;
   }
 }
-function generateReadableCode() {
-  const a = String(crypto5.randomInt(1e3, 1e4));
-  const b = String(crypto5.randomInt(1e3, 1e4));
-  return `${a}-${b}`;
+function generateSixDigitCode() {
+  return String(crypto5.randomInt(1e5, 1e6));
 }
 function sanitizeAccountId(raw) {
   const clean = String(raw || "").trim().toLowerCase().slice(0, 120);
@@ -86218,6 +86273,8 @@ function createPairingCode(params) {
   const store = loadStore();
   const accountId = sanitizeAccountId(params.accountId);
   const pcDeviceId = params.pcDeviceId || `pc-${crypto5.randomBytes(6).toString("hex")}`;
+  const manufacturer = cleanOptionalText(params.pcManufacturer, 64);
+  const model = cleanOptionalText(params.pcModel, 64);
   let pcDev = store.devices.find((d) => d.id === pcDeviceId && d.accountId === accountId && !d.revokedAt);
   if (!pcDev) {
     const refreshRaw = crypto5.randomBytes(24).toString("base64url");
@@ -86226,12 +86283,15 @@ function createPairingCode(params) {
       accountId,
       name: params.pcName.slice(0, 64) || "Meu Computador Windows",
       platform: "windows",
-      osLabel: params.pcOsLabel.slice(0, 64) || "Windows 11",
+      osLabel: params.pcOsLabel.slice(0, 64) || "Windows",
       role: "desktop_host",
       status: "online",
       executionState: "idle",
+      pcState: "idle",
       allowRemoteScreen: false,
       // NEVER enabled silently!
+      manufacturer,
+      model,
       lastSeenAt: (/* @__PURE__ */ new Date()).toISOString(),
       pairedAt: (/* @__PURE__ */ new Date()).toISOString(),
       refreshTokenHash: hashSecret(refreshRaw),
@@ -86242,11 +86302,14 @@ function createPairingCode(params) {
     pcDev.status = "online";
     pcDev.lastSeenAt = (/* @__PURE__ */ new Date()).toISOString();
     pcDev.name = params.pcName.slice(0, 64) || pcDev.name;
+    pcDev.osLabel = params.pcOsLabel.slice(0, 64) || pcDev.osLabel;
+    if (manufacturer !== void 0) pcDev.manufacturer = manufacturer;
+    if (model !== void 0) pcDev.model = model;
   }
   for (const p of store.pairings) {
     if (p.pcDeviceId === pcDeviceId && !p.used) p.used = true;
   }
-  const code = generateReadableCode();
+  const code = generateSixDigitCode();
   const expiresAt = Date.now() + PAIRING_CODE_TTL_MS;
   const pairing = {
     id: `pair-${crypto5.randomBytes(6).toString("hex")}`,
@@ -86254,7 +86317,9 @@ function createPairingCode(params) {
     pcDeviceId,
     pcName: pcDev.name,
     pcOsLabel: pcDev.osLabel,
-    codeHash: hashSecret(code.replace(/-/g, "")),
+    pcManufacturer: pcDev.manufacturer,
+    pcModel: pcDev.model,
+    codeHash: hashSecret(code),
     createdAt: (/* @__PURE__ */ new Date()).toISOString(),
     expiresAt,
     used: false,
@@ -86263,8 +86328,15 @@ function createPairingCode(params) {
   };
   store.pairings.unshift(pairing);
   store.pairings = store.pairings.slice(0, 100);
-  logSecurity(store, accountId, "PAIRING_CODE_CREATED", `C\xF3digo tempor\xE1rio gerado para ${pcDev.name}.`, "security");
+  logSecurity(
+    store,
+    accountId,
+    "PAIRING_CODE_CREATED",
+    `C\xF3digo de 6 d\xEDgitos gerado para ${pcDev.name}.`,
+    "security"
+  );
   saveStore(store);
+  emitRelayEvent(accountId, "pairing_updated", { pairingId: pairing.id, pcDeviceId });
   return { pairingId: pairing.id, code, expiresAt, pcDeviceId };
 }
 function redeemPairingCodeFromMobile(params) {
@@ -86277,9 +86349,9 @@ function redeemPairingCodeFromMobile(params) {
     };
   }
   const normalized = String(params.code || "").replace(/[^0-9]/g, "");
-  if (normalized.length !== 8) {
+  if (normalized.length !== 6) {
     recordFailedPairingAttempt(params.rateKey);
-    return { ok: false, statusCode: 400, error: "C\xF3digo de pareamento deve conter 8 d\xEDgitos." };
+    return { ok: false, statusCode: 400, error: "O c\xF3digo de pareamento deve conter exatamente 6 d\xEDgitos." };
   }
   const targetHash = hashSecret(normalized);
   const store = loadStore();
@@ -86302,6 +86374,8 @@ function redeemPairingCodeFromMobile(params) {
   req.mobileCandidate = {
     deviceName: params.deviceName.slice(0, 64) || "Celular Android",
     osLabel: params.osLabel.slice(0, 64) || "Android",
+    manufacturer: cleanOptionalText(params.manufacturer, 64),
+    model: cleanOptionalText(params.model, 64),
     candidateId
   };
   logSecurity(
@@ -86312,6 +86386,11 @@ function redeemPairingCodeFromMobile(params) {
     "security"
   );
   saveStore(store);
+  emitRelayEvent(req.accountId, "pairing_updated", {
+    pairingId: req.id,
+    pcDeviceId: req.pcDeviceId,
+    awaitingConfirmation: true
+  });
   return {
     ok: true,
     statusCode: 200,
@@ -86319,6 +86398,8 @@ function redeemPairingCodeFromMobile(params) {
     pcDeviceId: req.pcDeviceId,
     pcName: req.pcName,
     pcOsLabel: req.pcOsLabel,
+    pcManufacturer: req.pcManufacturer,
+    pcModel: req.pcModel,
     candidateId,
     awaitingPcConfirmation: true
   };
@@ -86348,6 +86429,7 @@ function confirmOrRejectPairingOnPc(params) {
       "warning"
     );
     saveStore(store);
+    emitRelayEvent(accountId, "pairing_updated", { pairingId: req.id, status: "rejected" });
     return { ok: true };
   }
   req.confirmedOnPc = true;
@@ -86363,6 +86445,11 @@ function confirmOrRejectPairingOnPc(params) {
     status: "online",
     executionState: "idle",
     allowRemoteScreen: false,
+    manufacturer: req.mobileCandidate.manufacturer,
+    model: req.mobileCandidate.model,
+    locationSharingEnabled: false,
+    lastLocation: null,
+    locationRequestedAt: null,
     lastSeenAt: (/* @__PURE__ */ new Date()).toISOString(),
     pairedAt: (/* @__PURE__ */ new Date()).toISOString(),
     refreshTokenHash: hashSecret(refreshRaw),
@@ -86379,9 +86466,12 @@ function confirmOrRejectPairingOnPc(params) {
     accessTokenExpiresAt: expiresAt,
     refreshToken: refreshRaw,
     deviceId: mobileDev.id,
+    accountId,
     pcDeviceId: req.pcDeviceId,
     pcName: req.pcName,
     pcOsLabel: req.pcOsLabel,
+    pcManufacturer: req.pcManufacturer,
+    pcModel: req.pcModel,
     expiresAt: Date.now() + 2 * 60 * 1e3
   });
   logSecurity(
@@ -86392,6 +86482,13 @@ function confirmOrRejectPairingOnPc(params) {
     "security"
   );
   saveStore(store);
+  emitRelayEvent(accountId, "pairing_updated", {
+    pairingId: req.id,
+    status: "confirmed",
+    deviceId: mobileDev.id,
+    pcDeviceId: req.pcDeviceId
+  });
+  emitRelayEvent(accountId, "device_updated", { deviceId: mobileDev.id });
   const { refreshTokenHash: _hidden, ...safe } = mobileDev;
   return { ok: true, device: safe };
 }
@@ -86438,13 +86535,14 @@ function getDevicesOverview(accountIdRaw) {
   const now = Date.now();
   const devices = store.devices.filter((d) => d.accountId === accountId && !d.revokedAt).map(({ refreshTokenHash: _h, ...safe }) => ({
     ...safe,
-    status: now - new Date(safe.lastSeenAt).getTime() < 9e4 ? safe.status : "offline"
+    status: now - new Date(safe.lastSeenAt).getTime() < DEVICE_ONLINE_WINDOW_MS ? safe.status : "offline"
   }));
   const pendingPairings = store.pairings.filter((p) => p.accountId === accountId && !p.used && p.expiresAt > now).map(({ codeHash: _ch, ...safe }) => safe);
   const tasks = store.tasks.filter((t2) => t2.accountId === accountId).slice(0, 40);
+  const messages = store.messages.filter((m2) => m2.accountId === accountId).slice(-MAX_SHARED_MESSAGES_PER_ACCOUNT);
   const alarms = store.alarms.filter((a) => a.accountId === accountId);
   const audit = store.audit.filter((a) => a.accountId === accountId).slice(0, 30);
-  return { devices, pendingPairings, tasks, alarms, audit };
+  return { devices, pendingPairings, tasks, messages, alarms, audit };
 }
 function revokeDevice(accountIdRaw, deviceId) {
   const accountId = sanitizeAccountId(accountIdRaw);
@@ -86454,8 +86552,12 @@ function revokeDevice(accountIdRaw, deviceId) {
   dev.revokedAt = (/* @__PURE__ */ new Date()).toISOString();
   dev.status = "offline";
   dev.refreshTokenHash = "";
+  dev.lastLocation = null;
+  dev.locationSharingEnabled = false;
+  dev.locationRequestedAt = null;
   logSecurity(store, accountId, "DEVICE_REVOKED", `Dispositivo revogado: ${dev.name} (${dev.osLabel}).`, "security");
   saveStore(store);
+  emitRelayEvent(accountId, "device_revoked", { deviceId: dev.id });
   return true;
 }
 function updateDeviceRemoteScreen(accountIdRaw, deviceId, allow) {
@@ -86474,7 +86576,123 @@ function updateDeviceRemoteScreen(accountIdRaw, deviceId, allow) {
     "security"
   );
   saveStore(store);
+  emitRelayEvent(accountId, "device_updated", { deviceId: dev.id, allowRemoteScreen: dev.allowRemoteScreen });
   return true;
+}
+function setDeviceLocationSharing(accountIdRaw, deviceId, enabled) {
+  const accountId = sanitizeAccountId(accountIdRaw);
+  const store = loadStore();
+  const dev = store.devices.find((d) => d.id === deviceId && d.accountId === accountId && !d.revokedAt);
+  if (!dev) return { ok: false };
+  dev.locationSharingEnabled = Boolean(enabled);
+  if (!enabled) {
+    dev.lastLocation = null;
+    dev.locationRequestedAt = null;
+  }
+  dev.lastSeenAt = (/* @__PURE__ */ new Date()).toISOString();
+  dev.status = "online";
+  logSecurity(
+    store,
+    accountId,
+    enabled ? "LOCATION_SHARING_ENABLED" : "LOCATION_SHARING_DISABLED",
+    `Compartilhamento de localiza\xE7\xE3o ${enabled ? "ativado" : "desativado"} em ${dev.name}.`,
+    "security"
+  );
+  saveStore(store);
+  emitRelayEvent(accountId, "location_updated", {
+    deviceId: dev.id,
+    locationSharingEnabled: dev.locationSharingEnabled,
+    lastLocation: dev.lastLocation
+  });
+  const { refreshTokenHash: _h, ...safe } = dev;
+  return { ok: true, device: safe };
+}
+function updateDeviceLocation(accountIdRaw, deviceId, coords) {
+  if (typeof coords.lat !== "number" || typeof coords.lng !== "number" || !Number.isFinite(coords.lat) || !Number.isFinite(coords.lng) || coords.lat < -90 || coords.lat > 90 || coords.lng < -180 || coords.lng > 180) {
+    return { ok: false, statusCode: 400, error: "Coordenadas de localiza\xE7\xE3o inv\xE1lidas." };
+  }
+  const accountId = sanitizeAccountId(accountIdRaw);
+  const store = loadStore();
+  const dev = store.devices.find((d) => d.id === deviceId && d.accountId === accountId && !d.revokedAt);
+  if (!dev) return { ok: false, statusCode: 404, error: "Dispositivo n\xE3o encontrado ou revogado." };
+  if (!dev.locationSharingEnabled) {
+    return {
+      ok: false,
+      statusCode: 403,
+      error: "O compartilhamento de localiza\xE7\xE3o est\xE1 desativado neste celular."
+    };
+  }
+  const fix = {
+    lat: Number(coords.lat.toFixed(6)),
+    lng: Number(coords.lng.toFixed(6)),
+    accuracyM: typeof coords.accuracyM === "number" && Number.isFinite(coords.accuracyM) && coords.accuracyM >= 0 ? Math.round(coords.accuracyM) : void 0,
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  dev.lastLocation = fix;
+  dev.locationRequestedAt = null;
+  dev.lastSeenAt = fix.updatedAt;
+  dev.status = "online";
+  saveStore(store);
+  emitRelayEvent(accountId, "location_updated", {
+    deviceId: dev.id,
+    locationSharingEnabled: true,
+    lastLocation: fix
+  });
+  return { ok: true, statusCode: 200, location: fix };
+}
+function requestDeviceLocation(accountIdRaw, deviceId) {
+  const accountId = sanitizeAccountId(accountIdRaw);
+  const store = loadStore();
+  const dev = store.devices.find((d) => d.id === deviceId && d.accountId === accountId && !d.revokedAt);
+  if (!dev) return { ok: false, statusCode: 404, error: "Celular n\xE3o encontrado." };
+  if (!dev.locationSharingEnabled) {
+    return {
+      ok: false,
+      statusCode: 403,
+      error: 'Localiza\xE7\xE3o desativada no celular. Ative "Compartilhar localiza\xE7\xE3o" na aba CONECTAR do app Android.'
+    };
+  }
+  const requestedAt = (/* @__PURE__ */ new Date()).toISOString();
+  dev.locationRequestedAt = requestedAt;
+  saveStore(store);
+  emitRelayEvent(accountId, "location_requested", { deviceId: dev.id, requestedAt });
+  return { ok: true, statusCode: 200, requestedAt };
+}
+function addSharedMessage(params) {
+  const store = loadStore();
+  const accountId = sanitizeAccountId(params.accountId);
+  const id = cleanOptionalText(params.id, 80) || `msg-${crypto5.randomBytes(6).toString("hex")}`;
+  const existing = store.messages.find((m2) => m2.id === id && m2.accountId === accountId);
+  if (existing) return existing;
+  const msg = {
+    id,
+    accountId,
+    role: params.role === "assistant" || params.role === "system" ? params.role : "user",
+    text: String(params.text || "").slice(0, 6e3),
+    source: params.source === "android" || params.source === "web" ? params.source : "pc",
+    taskId: cleanOptionalText(params.taskId, 80),
+    voiceMode: params.voiceMode === true ? true : void 0,
+    audioReplyDataUrl: cleanAudioDataUrl(params.audioReplyDataUrl),
+    audioMimeType: cleanOptionalText(params.audioMimeType, 64),
+    createdAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  store.messages.push(msg);
+  const perAccount = store.messages.filter((m2) => m2.accountId === accountId);
+  if (perAccount.length > MAX_SHARED_MESSAGES_PER_ACCOUNT) {
+    const dropIds = new Set(
+      perAccount.slice(0, perAccount.length - MAX_SHARED_MESSAGES_PER_ACCOUNT).map((m2) => m2.id)
+    );
+    store.messages = store.messages.filter((m2) => m2.accountId !== accountId || !dropIds.has(m2.id));
+  }
+  saveStore(store);
+  emitRelayEvent(accountId, "message_created", { messageId: msg.id, role: msg.role, source: msg.source });
+  return msg;
+}
+function getSharedMessages(accountIdRaw, limit = 80) {
+  const accountId = sanitizeAccountId(accountIdRaw);
+  const store = loadStore();
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 80), MAX_SHARED_MESSAGES_PER_ACCOUNT);
+  return store.messages.filter((m2) => m2.accountId === accountId).slice(-safeLimit);
 }
 function enqueueRemoteTask(params) {
   const store = loadStore();
@@ -86483,6 +86701,7 @@ function enqueueRemoteTask(params) {
     (d) => d.id === params.targetPcId && d.accountId === accountId && d.role === "desktop_host" && !d.revokedAt
   );
   if (!pc) return { ok: false, error: "Computador de destino n\xE3o encontrado ou revogado." };
+  const pcOnline = Date.now() - new Date(pc.lastSeenAt).getTime() < DEVICE_ONLINE_WINDOW_MS;
   if (params.kind === "capture_screen" && !pc.allowRemoteScreen) {
     return {
       ok: false,
@@ -86498,7 +86717,9 @@ function enqueueRemoteTask(params) {
     kind: params.kind,
     title: params.title.slice(0, 120) || "Tarefa remota",
     prompt: params.prompt.slice(0, 2e3),
+    voiceMode: params.voiceMode === true || params.kind === "voice_command",
     status: "queued",
+    pcState: pcOnline ? "thinking" : "idle",
     progressPct: null,
     artifacts: [],
     createdAt: nowIso,
@@ -86507,7 +86728,8 @@ function enqueueRemoteTask(params) {
   store.tasks.unshift(task);
   store.tasks = store.tasks.slice(0, 150);
   saveStore(store);
-  return { ok: true, task };
+  emitRelayEvent(accountId, "task_queued", { taskId: task.id, targetPcId: pc.id, kind: task.kind });
+  return { ok: true, task, pcOnline };
 }
 function updateRemoteTaskStatus(params) {
   const store = loadStore();
@@ -86515,13 +86737,62 @@ function updateRemoteTaskStatus(params) {
   const task = store.tasks.find((t2) => t2.id === params.taskId && t2.accountId === accountId);
   if (!task) return null;
   task.status = params.status;
+  if (params.pcState) task.pcState = params.pcState;
   if (params.progressPct !== void 0) task.progressPct = params.progressPct;
   if (params.resultSummary !== void 0) task.resultSummary = params.resultSummary.slice(0, 4e3);
+  if (params.replyText !== void 0) task.replyText = params.replyText.slice(0, 6e3);
+  if (params.audioReplyDataUrl !== void 0) {
+    task.audioReplyDataUrl = cleanAudioDataUrl(params.audioReplyDataUrl);
+  }
+  if (params.audioMimeType !== void 0) task.audioMimeType = cleanOptionalText(params.audioMimeType, 64);
+  if (Array.isArray(params.executedActions)) {
+    task.executedActions = params.executedActions.map((s2) => String(s2).slice(0, 200)).slice(0, 20);
+  }
+  if (params.requiresConfirmation !== void 0) task.requiresConfirmation = Boolean(params.requiresConfirmation);
+  if (params.confirmationPrompt !== void 0) task.confirmationPrompt = params.confirmationPrompt.slice(0, 600);
+  if (params.confirmed !== void 0) task.confirmed = Boolean(params.confirmed);
   if (params.errorMessage !== void 0) task.errorMessage = params.errorMessage.slice(0, 1e3);
   if (Array.isArray(params.artifacts)) task.artifacts = params.artifacts.slice(0, 20);
   if (params.screenshotDataUrl !== void 0) task.screenshotDataUrl = params.screenshotDataUrl;
   task.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
   saveStore(store);
+  emitRelayEvent(accountId, "task_updated", {
+    taskId: task.id,
+    status: task.status,
+    pcState: task.pcState,
+    requiresConfirmation: task.requiresConfirmation
+  });
+  return task;
+}
+function confirmOrCancelRemoteTask(params) {
+  const store = loadStore();
+  const accountId = sanitizeAccountId(params.accountId);
+  const task = store.tasks.find((t2) => t2.id === params.taskId && t2.accountId === accountId);
+  if (!task || task.status !== "awaiting_confirmation") return null;
+  if (params.approved) {
+    task.confirmed = true;
+    task.status = "queued";
+    task.pcState = "executing";
+  } else {
+    task.confirmed = false;
+    task.status = "canceled";
+    task.pcState = "idle";
+    task.resultSummary = "A\xE7\xE3o sens\xEDvel cancelada pelo usu\xE1rio.";
+  }
+  task.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+  logSecurity(
+    store,
+    accountId,
+    params.approved ? "REMOTE_TASK_CONFIRMED" : "REMOTE_TASK_CANCELED",
+    `Tarefa remota "${task.title}" ${params.approved ? "aprovada" : "cancelada"} pelo usu\xE1rio.`,
+    "security"
+  );
+  saveStore(store);
+  emitRelayEvent(accountId, params.approved ? "task_queued" : "task_updated", {
+    taskId: task.id,
+    status: task.status,
+    confirmed: task.confirmed
+  });
   return task;
 }
 function createPcAlarm(params) {
@@ -86535,15 +86806,38 @@ function createPcAlarm(params) {
   };
   store.alarms.unshift(alarm);
   saveStore(store);
+  emitRelayEvent(alarm.accountId, "alarm_updated", { alarmId: alarm.id });
   return alarm;
 }
-function togglePcAlarm(accountIdRaw, alarmId, enabled) {
+function updatePcAlarm(accountIdRaw, alarmId, patch) {
   const store = loadStore();
   const accountId = sanitizeAccountId(accountIdRaw);
   const alarm = store.alarms.find((a) => a.id === alarmId && a.accountId === accountId);
   if (!alarm) return null;
-  alarm.enabled = Boolean(enabled);
+  if (typeof patch.label === "string") {
+    const trimmed = patch.label.trim().slice(0, 80);
+    if (trimmed) alarm.label = trimmed;
+  }
+  if (typeof patch.dateIso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(patch.dateIso.trim())) {
+    alarm.dateIso = patch.dateIso.trim();
+  }
+  if (typeof patch.timeHm === "string" && /^\d{2}:\d{2}$/.test(patch.timeHm.trim())) {
+    alarm.timeHm = patch.timeHm.trim();
+  }
+  if (patch.repeat === "once" || patch.repeat === "daily" || patch.repeat === "weekdays" || patch.repeat === "weekends") {
+    alarm.repeat = patch.repeat;
+  }
+  if (patch.soundMode === "custom_mp3" || patch.soundMode === "default_chime") {
+    alarm.soundMode = patch.soundMode;
+  }
+  if (typeof patch.customMp3Name === "string") {
+    alarm.customMp3Name = patch.customMp3Name.slice(0, 120) || void 0;
+  }
+  if (typeof patch.enabled === "boolean") {
+    alarm.enabled = patch.enabled;
+  }
   saveStore(store);
+  emitRelayEvent(accountId, "alarm_updated", { alarmId: alarm.id, enabled: alarm.enabled });
   return alarm;
 }
 function deletePcAlarm(accountIdRaw, alarmId) {
@@ -86553,6 +86847,7 @@ function deletePcAlarm(accountIdRaw, alarmId) {
   store.alarms = store.alarms.filter((a) => !(a.id === alarmId && a.accountId === accountId));
   if (store.alarms.length === before) return false;
   saveStore(store);
+  emitRelayEvent(accountId, "alarm_updated", { alarmId, deleted: true });
   return true;
 }
 function recordTermsAcceptance(params) {
@@ -86567,24 +86862,81 @@ function recordTermsAcceptance(params) {
   };
   store.termsAcceptances.unshift(rec);
   store.termsAcceptances = store.termsAcceptances.slice(0, 200);
-  logSecurity(store, rec.accountId, "TERMS_ACCEPTED", `Termos ${rec.termsVersion} aceitos (${rec.platform} v${rec.appVersion}).`, "info");
+  logSecurity(
+    store,
+    rec.accountId,
+    "TERMS_ACCEPTED",
+    `Termos ${rec.termsVersion} aceitos (${rec.platform} v${rec.appVersion}).`,
+    "info"
+  );
   saveStore(store);
   return rec;
 }
 function getLatestTermsAcceptance(accountIdRaw) {
   const accountId = sanitizeAccountId(accountIdRaw);
   const store = loadStore();
-  return store.termsAcceptances.find((t2) => t2.accountId === accountId && t2.termsVersion === CURRENT_TERMS_VERSION) || null;
+  return store.termsAcceptances.find(
+    (t2) => t2.accountId === accountId && t2.termsVersion === CURRENT_TERMS_VERSION
+  ) || null;
 }
-function heartbeatDevice(accountIdRaw, deviceId, executionState = "idle") {
+function heartbeatDevice(accountIdRaw, deviceId, patch = "idle") {
   const store = loadStore();
   const accountId = sanitizeAccountId(accountIdRaw);
-  const dev = store.devices.find((d) => d.id === deviceId && d.accountId === accountId && !d.revokedAt);
-  if (!dev) return;
+  const normalized = typeof patch === "string" ? { executionState: patch } : patch || {};
+  let dev = store.devices.find((d) => d.id === deviceId && d.accountId === accountId && !d.revokedAt);
+  if (!dev && normalized.role === "desktop_host") {
+    const refreshRaw = crypto5.randomBytes(24).toString("base64url");
+    dev = {
+      id: deviceId.slice(0, 64),
+      accountId,
+      name: cleanOptionalText(normalized.name, 64) || "Meu Computador Windows",
+      platform: normalized.platform === "web" ? "web" : "windows",
+      osLabel: cleanOptionalText(normalized.osLabel, 64) || "Windows",
+      role: "desktop_host",
+      status: "online",
+      executionState: normalized.executionState || "idle",
+      pcState: normalized.pcState || "idle",
+      allowRemoteScreen: false,
+      manufacturer: cleanOptionalText(normalized.manufacturer, 64),
+      model: cleanOptionalText(normalized.model, 64),
+      lastSeenAt: (/* @__PURE__ */ new Date()).toISOString(),
+      pairedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      refreshTokenHash: hashSecret(refreshRaw),
+      refreshTokenExpiresAt: Date.now() + REFRESH_TOKEN_TTL_MS
+    };
+    store.devices.unshift(dev);
+  }
+  if (!dev) return null;
+  const prevState = `${dev.status}|${dev.pcState}|${dev.connectionType}|${dev.batteryPct}|${dev.isCharging}|${dev.manufacturer}|${dev.model}`;
   dev.lastSeenAt = (/* @__PURE__ */ new Date()).toISOString();
   dev.status = "online";
-  dev.executionState = executionState;
+  if (normalized.executionState) dev.executionState = normalized.executionState;
+  if (normalized.pcState) dev.pcState = normalized.pcState;
+  const cleanName = cleanOptionalText(normalized.name, 64);
+  if (cleanName) dev.name = cleanName;
+  const cleanOs = cleanOptionalText(normalized.osLabel, 64);
+  if (cleanOs) dev.osLabel = cleanOs;
+  const cleanManu = cleanOptionalText(normalized.manufacturer, 64);
+  if (cleanManu !== void 0) dev.manufacturer = cleanManu;
+  const cleanModel = cleanOptionalText(normalized.model, 64);
+  if (cleanModel !== void 0) dev.model = cleanModel;
+  const cleanConn = cleanOptionalText(normalized.connectionType, 32);
+  if (cleanConn !== void 0) dev.connectionType = cleanConn;
+  const cleanBatt = cleanBatteryPct(normalized.batteryPct);
+  if (cleanBatt !== void 0) dev.batteryPct = cleanBatt;
+  if (typeof normalized.isCharging === "boolean" || normalized.isCharging === null) {
+    dev.isCharging = normalized.isCharging;
+  }
   saveStore(store);
+  const nextState = `${dev.status}|${dev.pcState}|${dev.connectionType}|${dev.batteryPct}|${dev.isCharging}|${dev.manufacturer}|${dev.model}`;
+  if (prevState !== nextState) {
+    emitRelayEvent(accountId, "device_updated", {
+      deviceId: dev.id,
+      status: dev.status,
+      pcState: dev.pcState
+    });
+  }
+  return dev;
 }
 
 // server/webReader.ts
@@ -88259,6 +88611,7 @@ var UNIFIED_AGENT_SCHEMA = {
               "capture_screenshot",
               "run_command",
               "mcp_call_tool",
+              "create_alarm",
               "bridge_step"
             ]
           },
@@ -88387,7 +88740,7 @@ async function createApp() {
       res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
       res.setHeader(
         "Access-Control-Allow-Headers",
-        "Content-Type,Authorization,x-tropa-account,x-tropa-nonce,x-tropa-ts"
+        "Content-Type,Authorization,Last-Event-ID,Cache-Control,x-tropa-account,x-tropa-nonce,x-tropa-ts"
       );
       if (req.method === "OPTIONS") {
         res.status(204).end();
@@ -89794,13 +90147,24 @@ ${ctx.textContent}
           (t2) => `  * connectionId="${t2.connectionId}" (${t2.connectionName}, ${t2.connected ? "CONECTADA" : "desconectada"}), toolName="${t2.toolName}": ${t2.description || "sem descri\xE7\xE3o"}`
         )
       ].join("\n") : "- Ferramentas MCP autorizadas: nenhuma no momento.";
+      const todayStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
       const systemInstruction = [
-        "Voc\xEA \xE9 TROPA 4.3, um agente de desktop pessoal respeitoso, inteligente e completo para Windows 11.",
+        "Voc\xEA \xE9 TROPA AI 5.2.0, um agente pessoal de desktop respeitoso, preciso e completo para Windows 11.",
+        `Data de refer\xEAncia atual (UTC): ${todayStr}.`,
         language === "en-US" ? "Respond in English clearly and respectfully." : "Responda sempre em portugu\xEAs do Brasil com clareza, respeito e organiza\xE7\xE3o.",
-        "Chat e Live Call compartilham EXATAMENTE o mesmo n\xFAcleo de ferramentas.",
+        "Chat, Voz e Painel Flutuante compartilham EXATAMENTE o mesmo n\xFAcleo de ferramentas.",
         "CORRE\xC7\xC3O INTELIGENTE: Se o usu\xE1rio parecer ter errado uma palavra por erro de digita\xE7\xE3o ou voz, corrija automaticamente o termo ao pesquisar/executar e confirme naturalmente.",
         'Se o usu\xE1rio fizer apenas uma pergunta/conversa comum, retorne mode="chat" e actions=[].',
-        'Se o usu\xE1rio pedir qualquer a\xE7\xE3o (arquivos, pastas, copiar/mover/renomear, comparar vers\xF5es, ZIP, projetos/scripts incluindo Roblox Studio Luau, editores VS Code/Cursor/Brackets, YouTube/m\xFAsica, navegador inteligente, capturas de tela antes/depois, abrir/fechar apps Windows, desligar/reiniciar com confirma\xE7\xE3o, comandos PowerShell ou ferramentas MCP autorizadas), retorne mode="task", um taskTitle curto e a lista ordenada de actions reais.',
+        'Se o usu\xE1rio pedir qualquer a\xE7\xE3o (arquivos, pastas, copiar/mover/renomear, comparar vers\xF5es, ZIP, projetos/scripts incluindo Roblox Studio Luau, editores VS Code/Cursor/Brackets, YouTube/m\xFAsica, Spotify, GitHub, navegador inteligente, capturas de tela antes/depois, abrir/fechar apps Windows, desligar/reiniciar com confirma\xE7\xE3o, alarmes reais persistentes, comandos PowerShell ou ferramentas MCP autorizadas), retorne mode="task", um taskTitle curto e a lista ordenada de actions reais.',
+        "",
+        "FLUXO OBRIGAT\xD3RIO \u2014 EXECUTAR E VERIFICAR ANTES DE CONFIRMAR:",
+        "1. Entenda exatamente o que o usu\xE1rio pediu.",
+        '2. Se faltar informa\xE7\xE3o essencial (ex: nome do reposit\xF3rio no GitHub, data ou hora do alarme, nome do arquivo), retorne mode="chat" com actions=[] e PERGUNTE antes de agir.',
+        '3. Para a\xE7\xF5es sens\xEDveis/irrevers\xEDveis (excluir permanentemente, desligar/reiniciar, instalar programas ou a\xE7\xF5es administrativas), marque requiresConfirmation=true e riskLevel="high".',
+        "4. Execute a ferramenta real. Nunca finja ter criado alarme, aberto app, tocado m\xFAsica ou criado reposit\xF3rio sem a\xE7\xE3o real.",
+        "5. Em Spotify: abra o app/link oficial com launch_app ou open_url e informe honestamente que n\xE3o h\xE1 garantia de reprodu\xE7\xE3o iniciada se a API/m\xEDdia n\xE3o confirmar.",
+        "6. Em GitHub: s\xF3 crie reposit\xF3rios ap\xF3s confirmar nome e visibilidade com o usu\xE1rio.",
+        '7. Em assistantMessage, escreva de forma natural, clara e organizada o que ser\xE1 feito e s\xF3 diga "pronto/conclu\xEDdo" quando a etapa real retornar sucesso.',
         "",
         "REGRAS DE ABA, M\xDASICA E PRIVACIDADE (OBRIGAT\xD3RIO):",
         '- Ao abrir/trocar p\xE1gina ou m\xFAsica no mesmo site, use "newTab": false por padr\xE3o para REUTILIZAR a mesma aba.',
@@ -89809,6 +90173,7 @@ ${ctx.textContent}
         "- NUNCA capture telas de senhas ou campos sens\xEDveis.",
         "",
         "FERRAMENTAS DISPON\xCDVEIS (paramsJson como string JSON v\xE1lida):",
+        '- create_alarm: {"label":"Acordar","dateIso":"YYYY-MM-DD","timeHm":"HH:mm","repeat":"once|daily|weekdays|weekends"} (persiste no agendador real do app e toca notifica\xE7\xE3o + som)',
         '- create_folder: {"path":"pasta/subpasta"}',
         '- write_file: {"path":"pasta/arquivo.ext","content":"..."}',
         '- edit_file: {"path":"pasta/arquivo.ext","content":"conte\xFAdo completo atualizado"}',
@@ -90323,6 +90688,39 @@ ${message || "Analise os arquivos anexados."}`
     if (!auth.startsWith("Bearer ")) return null;
     return verifyDeviceAccessToken(auth.slice(7).trim());
   };
+  app.get("/api/devices/events", (req, res) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.query.accountId || req.headers["x-tropa-account"] || ""));
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+    const sendEvent = (event, data) => {
+      try {
+        res.write(`event: ${event}
+data: ${JSON.stringify(data)}
+
+`);
+      } catch {
+      }
+    };
+    sendEvent("connected", { ok: true, accountId, at: (/* @__PURE__ */ new Date()).toISOString() });
+    const unsubscribe = subscribeRelayEvents(accountId, (evt) => {
+      sendEvent(evt.type, evt);
+    });
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(": ping\n\n");
+      } catch {
+        clearInterval(keepAlive);
+      }
+    }, 15e3);
+    req.on("close", () => {
+      clearInterval(keepAlive);
+      unsubscribe();
+    });
+  });
   app.get("/api/devices/overview", (req, res) => {
     const claims = getBearerClaims(req);
     const accountId = claims?.accountId || sanitizeAccountId(String(req.query.accountId || req.headers["x-tropa-account"] || ""));
@@ -90331,9 +90729,11 @@ ${message || "Analise os arquivos anexados."}`
   app.post("/api/devices/pairing/create", (req, res) => {
     const accountId = sanitizeAccountId(String(req.body?.accountId || ""));
     const pcName = String(req.body?.pcName || "Meu Computador Windows").trim();
-    const pcOsLabel = String(req.body?.pcOsLabel || (process.platform === "win32" ? "Windows 11" : process.platform)).trim();
+    const pcOsLabel = String(req.body?.pcOsLabel || (process.platform === "win32" ? "Windows" : process.platform)).trim();
     const pcDeviceId = typeof req.body?.pcDeviceId === "string" && req.body.pcDeviceId.trim() ? req.body.pcDeviceId.trim() : void 0;
-    const out = createPairingCode({ accountId, pcDeviceId, pcName, pcOsLabel });
+    const pcManufacturer = typeof req.body?.pcManufacturer === "string" ? req.body.pcManufacturer : void 0;
+    const pcModel = typeof req.body?.pcModel === "string" ? req.body.pcModel : void 0;
+    const out = createPairingCode({ accountId, pcDeviceId, pcName, pcOsLabel, pcManufacturer, pcModel });
     res.json({ ok: true, ...out });
   });
   app.post("/api/devices/pairing/redeem", (req, res) => {
@@ -90342,7 +90742,9 @@ ${message || "Analise os arquivos anexados."}`
       rateKey,
       code: String(req.body?.code || ""),
       deviceName: String(req.body?.deviceName || "Celular Android"),
-      osLabel: String(req.body?.osLabel || "Android")
+      osLabel: String(req.body?.osLabel || "Android"),
+      manufacturer: typeof req.body?.manufacturer === "string" ? req.body.manufacturer : void 0,
+      model: typeof req.body?.model === "string" ? req.body.model : void 0
     });
     res.status(result.statusCode).json(result);
   });
@@ -90380,13 +90782,88 @@ ${message || "Analise os arquivos anexados."}`
       return;
     }
     const execState = req.body?.executionState === "running" || req.body?.executionState === "awaiting_confirmation" ? req.body.executionState : "idle";
-    heartbeatDevice(accountId, deviceId, execState);
-    res.json({ ok: true });
+    const pcStateRaw = req.body?.pcState;
+    const pcState = pcStateRaw === "listening" || pcStateRaw === "thinking" || pcStateRaw === "executing" || pcStateRaw === "speaking" ? pcStateRaw : "idle";
+    const updated = heartbeatDevice(accountId, deviceId, {
+      executionState: execState,
+      pcState,
+      name: typeof req.body?.name === "string" ? req.body.name : void 0,
+      osLabel: typeof req.body?.osLabel === "string" ? req.body.osLabel : void 0,
+      manufacturer: typeof req.body?.manufacturer === "string" ? req.body.manufacturer : void 0,
+      model: typeof req.body?.model === "string" ? req.body.model : void 0,
+      connectionType: typeof req.body?.connectionType === "string" ? req.body.connectionType : void 0,
+      batteryPct: typeof req.body?.batteryPct === "number" || req.body?.batteryPct === null ? req.body.batteryPct : void 0,
+      isCharging: typeof req.body?.isCharging === "boolean" || req.body?.isCharging === null ? req.body.isCharging : void 0,
+      role: req.body?.role === "desktop_host" ? "desktop_host" : void 0,
+      platform: req.body?.platform === "windows" || req.body?.platform === "web" ? req.body.platform : void 0
+    });
+    res.json({
+      ok: Boolean(updated),
+      locationRequestedAt: updated?.locationRequestedAt || null,
+      locationSharingEnabled: Boolean(updated?.locationSharingEnabled)
+    });
   });
   app.post("/api/devices/:deviceId/remote-screen", (req, res) => {
     const accountId = sanitizeAccountId(String(req.body?.accountId || ""));
     const ok = updateDeviceRemoteScreen(accountId, String(req.params.deviceId), Boolean(req.body?.allow));
     res.status(ok ? 200 : 404).json({ ok });
+  });
+  app.post("/api/devices/location-sharing", (req, res) => {
+    const claims = getBearerClaims(req);
+    if (!claims) {
+      res.status(401).json({ ok: false, error: "Dispositivo n\xE3o autenticado ou sess\xE3o expirada." });
+      return;
+    }
+    const result = setDeviceLocationSharing(claims.accountId, claims.deviceId, Boolean(req.body?.enabled));
+    res.status(result.ok ? 200 : 404).json(result);
+  });
+  app.post("/api/devices/location", (req, res) => {
+    const claims = getBearerClaims(req);
+    if (!claims) {
+      res.status(401).json({ ok: false, error: "Dispositivo n\xE3o autenticado ou sess\xE3o expirada." });
+      return;
+    }
+    const result = updateDeviceLocation(claims.accountId, claims.deviceId, {
+      lat: Number(req.body?.lat),
+      lng: Number(req.body?.lng),
+      accuracyM: typeof req.body?.accuracyM === "number" ? req.body.accuracyM : void 0
+    });
+    res.status(result.statusCode).json(result);
+  });
+  app.post("/api/devices/:deviceId/location-request", (req, res) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ""));
+    const result = requestDeviceLocation(accountId, String(req.params.deviceId));
+    res.status(result.statusCode).json(result);
+  });
+  app.get("/api/devices/messages", (req, res) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.query.accountId || req.headers["x-tropa-account"] || ""));
+    const limit = Number(req.query.limit || 80);
+    res.json({ ok: true, messages: getSharedMessages(accountId, limit) });
+  });
+  app.post("/api/devices/messages", (req, res) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ""));
+    const text = String(req.body?.text || "").trim();
+    if (!text) {
+      res.status(400).json({ ok: false, error: "Mensagem vazia." });
+      return;
+    }
+    const role = req.body?.role === "assistant" || req.body?.role === "system" ? req.body.role : "user";
+    const source = claims?.role === "mobile_controller" ? "android" : req.body?.source === "android" || req.body?.source === "web" ? req.body.source : "pc";
+    const message = addSharedMessage({
+      id: typeof req.body?.id === "string" ? req.body.id : void 0,
+      accountId,
+      role,
+      text,
+      source,
+      taskId: typeof req.body?.taskId === "string" ? req.body.taskId : void 0,
+      voiceMode: req.body?.voiceMode === true,
+      audioReplyDataUrl: typeof req.body?.audioReplyDataUrl === "string" ? req.body.audioReplyDataUrl : void 0,
+      audioMimeType: typeof req.body?.audioMimeType === "string" ? req.body.audioMimeType : void 0
+    });
+    res.status(201).json({ ok: true, message });
   });
   app.delete("/api/devices/:deviceId", (req, res) => {
     const claims = getBearerClaims(req);
@@ -90407,30 +90884,82 @@ ${message || "Analise os arquivos anexados."}`
       res.status(409).json({ ok: false, code: "REPLAY_DETECTED", error: replayCheck.error });
       return;
     }
-    const kind = req.body?.kind === "voice_command" || req.body?.kind === "capture_screen" || req.body?.kind === "create_alarm" || req.body?.kind === "cancel_task" ? req.body.kind : "chat";
+    const kind = req.body?.kind === "voice_command" || req.body?.kind === "pc_action" || req.body?.kind === "capture_screen" || req.body?.kind === "create_alarm" || req.body?.kind === "cancel_task" || req.body?.kind === "location_update" ? req.body.kind : "chat";
     const result = enqueueRemoteTask({
       accountId: claims.accountId,
       sourceDeviceId: claims.deviceId,
       targetPcId: String(req.body?.targetPcId || ""),
       kind,
       title: String(req.body?.title || "Comando do celular"),
-      prompt: String(req.body?.prompt || "")
+      prompt: String(req.body?.prompt || ""),
+      voiceMode: req.body?.voiceMode === true || kind === "voice_command"
     });
+    if (result.ok && result.task && kind !== "location_update" && kind !== "cancel_task") {
+      const promptText = String(req.body?.prompt || "").trim();
+      if (promptText) {
+        addSharedMessage({
+          id: `msg-u-${result.task.id}`,
+          accountId: claims.accountId,
+          role: "user",
+          text: promptText,
+          source: "android",
+          taskId: result.task.id,
+          voiceMode: result.task.voiceMode
+        });
+      }
+    }
     res.status(result.ok ? 201 : 403).json(result);
+  });
+  app.post("/api/devices/tasks/:taskId/confirm", (req, res) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ""));
+    const approved = Boolean(req.body?.approved);
+    const updated = confirmOrCancelRemoteTask({
+      accountId,
+      taskId: String(req.params.taskId),
+      approved
+    });
+    res.status(updated ? 200 : 404).json({ ok: Boolean(updated), task: updated });
   });
   app.post("/api/devices/tasks/:taskId/status", (req, res) => {
     const accountId = sanitizeAccountId(String(req.body?.accountId || ""));
-    const status = req.body?.status === "running" || req.body?.status === "completed" || req.body?.status === "failed" || req.body?.status === "canceled" ? req.body.status : "running";
+    const status = req.body?.status === "queued" || req.body?.status === "running" || req.body?.status === "awaiting_confirmation" || req.body?.status === "completed" || req.body?.status === "failed" || req.body?.status === "canceled" ? req.body.status : "running";
+    const pcStateRaw = req.body?.pcState;
+    const pcState = pcStateRaw === "idle" || pcStateRaw === "listening" || pcStateRaw === "thinking" || pcStateRaw === "executing" || pcStateRaw === "speaking" ? pcStateRaw : void 0;
     const updated = updateRemoteTaskStatus({
       accountId,
       taskId: String(req.params.taskId),
       status,
+      pcState,
       progressPct: typeof req.body?.progressPct === "number" ? req.body.progressPct : null,
       resultSummary: typeof req.body?.resultSummary === "string" ? req.body.resultSummary : void 0,
+      replyText: typeof req.body?.replyText === "string" ? req.body.replyText : void 0,
+      audioReplyDataUrl: typeof req.body?.audioReplyDataUrl === "string" ? req.body.audioReplyDataUrl : void 0,
+      audioMimeType: typeof req.body?.audioMimeType === "string" ? req.body.audioMimeType : void 0,
+      executedActions: Array.isArray(req.body?.executedActions) ? req.body.executedActions : void 0,
+      requiresConfirmation: typeof req.body?.requiresConfirmation === "boolean" ? req.body.requiresConfirmation : void 0,
+      confirmationPrompt: typeof req.body?.confirmationPrompt === "string" ? req.body.confirmationPrompt : void 0,
+      confirmed: typeof req.body?.confirmed === "boolean" ? req.body.confirmed : void 0,
       errorMessage: typeof req.body?.errorMessage === "string" ? req.body.errorMessage : void 0,
       artifacts: Array.isArray(req.body?.artifacts) ? req.body.artifacts : void 0,
       screenshotDataUrl: typeof req.body?.screenshotDataUrl === "string" ? req.body.screenshotDataUrl : void 0
     });
+    if (updated && (updated.status === "completed" || updated.status === "failed" || updated.status === "awaiting_confirmation")) {
+      const assistantText = updated.replyText || updated.confirmationPrompt || updated.resultSummary || updated.errorMessage || "";
+      if (assistantText) {
+        addSharedMessage({
+          id: `msg-a-${updated.id}-${updated.status}`,
+          accountId,
+          role: "assistant",
+          text: assistantText,
+          source: "pc",
+          taskId: updated.id,
+          voiceMode: updated.voiceMode,
+          audioReplyDataUrl: updated.audioReplyDataUrl,
+          audioMimeType: updated.audioMimeType
+        });
+      }
+    }
     res.status(updated ? 200 : 404).json({ ok: Boolean(updated), task: updated });
   });
   app.get("/api/alarms", (req, res) => {
@@ -90458,7 +90987,16 @@ ${message || "Analise os arquivos anexados."}`
   app.patch("/api/alarms/:id", (req, res) => {
     const claims = getBearerClaims(req);
     const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ""));
-    const alarm = togglePcAlarm(accountId, String(req.params.id), Boolean(req.body?.enabled));
+    const body = req.body || {};
+    const alarm = updatePcAlarm(accountId, String(req.params.id), {
+      label: typeof body.label === "string" ? body.label : void 0,
+      dateIso: typeof body.dateIso === "string" ? body.dateIso : void 0,
+      timeHm: typeof body.timeHm === "string" ? body.timeHm : void 0,
+      repeat: body.repeat === "once" || body.repeat === "daily" || body.repeat === "weekdays" || body.repeat === "weekends" ? body.repeat : void 0,
+      soundMode: body.soundMode === "custom_mp3" || body.soundMode === "default_chime" ? body.soundMode : void 0,
+      customMp3Name: typeof body.customMp3Name === "string" ? body.customMp3Name : void 0,
+      enabled: typeof body.enabled === "boolean" ? body.enabled : void 0
+    });
     res.status(alarm ? 200 : 404).json({ ok: Boolean(alarm), alarm });
   });
   app.delete("/api/alarms/:id", (req, res) => {

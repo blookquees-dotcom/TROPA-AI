@@ -87,8 +87,10 @@ import {
 } from './server/localModels.ts';
 import {
   CURRENT_TERMS_VERSION,
+  addSharedMessage,
   checkAndRecordNonce,
   claimConfirmedPairingTokens,
+  confirmOrCancelRemoteTask,
   confirmOrRejectPairingOnPc,
   createPairingCode,
   createPcAlarm,
@@ -96,13 +98,19 @@ import {
   enqueueRemoteTask,
   getDevicesOverview,
   getLatestTermsAcceptance,
+  getSharedMessages,
   heartbeatDevice,
   recordTermsAcceptance,
   redeemPairingCodeFromMobile,
+  requestDeviceLocation,
   revokeDevice,
   rotateRefreshToken,
   sanitizeAccountId,
+  setDeviceLocationSharing,
+  subscribeRelayEvents,
   togglePcAlarm,
+  updatePcAlarm,
+  updateDeviceLocation,
   updateDeviceRemoteScreen,
   updateRemoteTaskStatus,
   verifyDeviceAccessToken,
@@ -648,6 +656,7 @@ const UNIFIED_AGENT_SCHEMA = {
               'capture_screenshot',
               'run_command',
               'mcp_call_tool',
+              'create_alarm',
               'bridge_step',
             ],
           },
@@ -791,7 +800,7 @@ async function createApp() {
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Content-Type,Authorization,x-tropa-account,x-tropa-nonce,x-tropa-ts'
+        'Content-Type,Authorization,Last-Event-ID,Cache-Control,x-tropa-account,x-tropa-nonce,x-tropa-ts'
       );
       if (req.method === 'OPTIONS') {
         res.status(204).end();
@@ -2422,15 +2431,26 @@ async function createApp() {
             ].join('\n')
           : '- Ferramentas MCP autorizadas: nenhuma no momento.';
 
+      const todayStr = new Date().toISOString().slice(0, 10);
       const systemInstruction = [
-        'Você é TROPA 4.3, um agente de desktop pessoal respeitoso, inteligente e completo para Windows 11.',
+        'Você é TROPA AI 5.2.0, um agente pessoal de desktop respeitoso, preciso e completo para Windows 11.',
+        `Data de referência atual (UTC): ${todayStr}.`,
         language === 'en-US'
           ? 'Respond in English clearly and respectfully.'
           : 'Responda sempre em português do Brasil com clareza, respeito e organização.',
-        'Chat e Live Call compartilham EXATAMENTE o mesmo núcleo de ferramentas.',
+        'Chat, Voz e Painel Flutuante compartilham EXATAMENTE o mesmo núcleo de ferramentas.',
         'CORREÇÃO INTELIGENTE: Se o usuário parecer ter errado uma palavra por erro de digitação ou voz, corrija automaticamente o termo ao pesquisar/executar e confirme naturalmente.',
         'Se o usuário fizer apenas uma pergunta/conversa comum, retorne mode="chat" e actions=[].',
-        'Se o usuário pedir qualquer ação (arquivos, pastas, copiar/mover/renomear, comparar versões, ZIP, projetos/scripts incluindo Roblox Studio Luau, editores VS Code/Cursor/Brackets, YouTube/música, navegador inteligente, capturas de tela antes/depois, abrir/fechar apps Windows, desligar/reiniciar com confirmação, comandos PowerShell ou ferramentas MCP autorizadas), retorne mode="task", um taskTitle curto e a lista ordenada de actions reais.',
+        'Se o usuário pedir qualquer ação (arquivos, pastas, copiar/mover/renomear, comparar versões, ZIP, projetos/scripts incluindo Roblox Studio Luau, editores VS Code/Cursor/Brackets, YouTube/música, Spotify, GitHub, navegador inteligente, capturas de tela antes/depois, abrir/fechar apps Windows, desligar/reiniciar com confirmação, alarmes reais persistentes, comandos PowerShell ou ferramentas MCP autorizadas), retorne mode="task", um taskTitle curto e a lista ordenada de actions reais.',
+        '',
+        'FLUXO OBRIGATÓRIO — EXECUTAR E VERIFICAR ANTES DE CONFIRMAR:',
+        '1. Entenda exatamente o que o usuário pediu.',
+        '2. Se faltar informação essencial (ex: nome do repositório no GitHub, data ou hora do alarme, nome do arquivo), retorne mode="chat" com actions=[] e PERGUNTE antes de agir.',
+        '3. Para ações sensíveis/irreversíveis (excluir permanentemente, desligar/reiniciar, instalar programas ou ações administrativas), marque requiresConfirmation=true e riskLevel="high".',
+        '4. Execute a ferramenta real. Nunca finja ter criado alarme, aberto app, tocado música ou criado repositório sem ação real.',
+        '5. Em Spotify: abra o app/link oficial com launch_app ou open_url e informe honestamente que não há garantia de reprodução iniciada se a API/mídia não confirmar.',
+        '6. Em GitHub: só crie repositórios após confirmar nome e visibilidade com o usuário.',
+        '7. Em assistantMessage, escreva de forma natural, clara e organizada o que será feito e só diga "pronto/concluído" quando a etapa real retornar sucesso.',
         '',
         'REGRAS DE ABA, MÚSICA E PRIVACIDADE (OBRIGATÓRIO):',
         '- Ao abrir/trocar página ou música no mesmo site, use "newTab": false por padrão para REUTILIZAR a mesma aba.',
@@ -2439,6 +2459,7 @@ async function createApp() {
         '- NUNCA capture telas de senhas ou campos sensíveis.',
         '',
         'FERRAMENTAS DISPONÍVEIS (paramsJson como string JSON válida):',
+        '- create_alarm: {"label":"Acordar","dateIso":"YYYY-MM-DD","timeHm":"HH:mm","repeat":"once|daily|weekdays|weekends"} (persiste no agendador real do app e toca notificação + som)',
         '- create_folder: {"path":"pasta/subpasta"}',
         '- write_file: {"path":"pasta/arquivo.ext","content":"..."}',
         '- edit_file: {"path":"pasta/arquivo.ext","content":"conteúdo completo atualizado"}',
@@ -3038,6 +3059,45 @@ async function createApp() {
     return verifyDeviceAccessToken(auth.slice(7).trim());
   };
 
+  // Real-time Server-Sent Events stream (zero-dep, works seamlessly on Railway HTTPS & Electron)
+  app.get('/api/devices/events', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.query.accountId || req.headers['x-tropa-account'] || ''));
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const sendEvent = (event: string, data: unknown) => {
+      try {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch {
+        // Ignore broken pipe; close listener cleans up.
+      }
+    };
+
+    sendEvent('connected', { ok: true, accountId, at: new Date().toISOString() });
+
+    const unsubscribe = subscribeRelayEvents(accountId, (evt) => {
+      sendEvent(evt.type, evt);
+    });
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(keepAlive);
+      }
+    }, 15_000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      unsubscribe();
+    });
+  });
+
   app.get('/api/devices/overview', (req: Request, res: Response) => {
     const claims = getBearerClaims(req);
     const accountId = claims?.accountId || sanitizeAccountId(String(req.query.accountId || req.headers['x-tropa-account'] || ''));
@@ -3047,9 +3107,11 @@ async function createApp() {
   app.post('/api/devices/pairing/create', (req: Request, res: Response) => {
     const accountId = sanitizeAccountId(String(req.body?.accountId || ''));
     const pcName = String(req.body?.pcName || 'Meu Computador Windows').trim();
-    const pcOsLabel = String(req.body?.pcOsLabel || (process.platform === 'win32' ? 'Windows 11' : process.platform)).trim();
+    const pcOsLabel = String(req.body?.pcOsLabel || (process.platform === 'win32' ? 'Windows' : process.platform)).trim();
     const pcDeviceId = typeof req.body?.pcDeviceId === 'string' && req.body.pcDeviceId.trim() ? req.body.pcDeviceId.trim() : undefined;
-    const out = createPairingCode({ accountId, pcDeviceId, pcName, pcOsLabel });
+    const pcManufacturer = typeof req.body?.pcManufacturer === 'string' ? req.body.pcManufacturer : undefined;
+    const pcModel = typeof req.body?.pcModel === 'string' ? req.body.pcModel : undefined;
+    const out = createPairingCode({ accountId, pcDeviceId, pcName, pcOsLabel, pcManufacturer, pcModel });
     res.json({ ok: true, ...out });
   });
 
@@ -3060,6 +3122,8 @@ async function createApp() {
       code: String(req.body?.code || ''),
       deviceName: String(req.body?.deviceName || 'Celular Android'),
       osLabel: String(req.body?.osLabel || 'Android'),
+      manufacturer: typeof req.body?.manufacturer === 'string' ? req.body.manufacturer : undefined,
+      model: typeof req.body?.model === 'string' ? req.body.model : undefined,
     });
     res.status(result.statusCode).json(result);
   });
@@ -3104,14 +3168,114 @@ async function createApp() {
       req.body?.executionState === 'running' || req.body?.executionState === 'awaiting_confirmation'
         ? req.body.executionState
         : 'idle';
-    heartbeatDevice(accountId, deviceId, execState);
-    res.json({ ok: true });
+    const pcStateRaw = req.body?.pcState;
+    const pcState =
+      pcStateRaw === 'listening' ||
+      pcStateRaw === 'thinking' ||
+      pcStateRaw === 'executing' ||
+      pcStateRaw === 'speaking'
+        ? pcStateRaw
+        : 'idle';
+    const updated = heartbeatDevice(accountId, deviceId, {
+      executionState: execState,
+      pcState,
+      name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+      osLabel: typeof req.body?.osLabel === 'string' ? req.body.osLabel : undefined,
+      manufacturer: typeof req.body?.manufacturer === 'string' ? req.body.manufacturer : undefined,
+      model: typeof req.body?.model === 'string' ? req.body.model : undefined,
+      connectionType: typeof req.body?.connectionType === 'string' ? req.body.connectionType : undefined,
+      batteryPct:
+        typeof req.body?.batteryPct === 'number' || req.body?.batteryPct === null
+          ? req.body.batteryPct
+          : undefined,
+      isCharging:
+        typeof req.body?.isCharging === 'boolean' || req.body?.isCharging === null
+          ? req.body.isCharging
+          : undefined,
+      role: req.body?.role === 'desktop_host' ? 'desktop_host' : undefined,
+      platform: req.body?.platform === 'windows' || req.body?.platform === 'web' ? req.body.platform : undefined,
+    });
+    res.json({
+      ok: Boolean(updated),
+      locationRequestedAt: updated?.locationRequestedAt || null,
+      locationSharingEnabled: Boolean(updated?.locationSharingEnabled),
+    });
   });
 
   app.post('/api/devices/:deviceId/remote-screen', (req: Request, res: Response) => {
     const accountId = sanitizeAccountId(String(req.body?.accountId || ''));
     const ok = updateDeviceRemoteScreen(accountId, String(req.params.deviceId), Boolean(req.body?.allow));
     res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  // Opt-in Find My Phone location sharing controls
+  app.post('/api/devices/location-sharing', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    if (!claims) {
+      res.status(401).json({ ok: false, error: 'Dispositivo não autenticado ou sessão expirada.' });
+      return;
+    }
+    const result = setDeviceLocationSharing(claims.accountId, claims.deviceId, Boolean(req.body?.enabled));
+    res.status(result.ok ? 200 : 404).json(result);
+  });
+
+  app.post('/api/devices/location', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    if (!claims) {
+      res.status(401).json({ ok: false, error: 'Dispositivo não autenticado ou sessão expirada.' });
+      return;
+    }
+    const result = updateDeviceLocation(claims.accountId, claims.deviceId, {
+      lat: Number(req.body?.lat),
+      lng: Number(req.body?.lng),
+      accuracyM: typeof req.body?.accuracyM === 'number' ? req.body.accuracyM : undefined,
+    });
+    res.status(result.statusCode).json(result);
+  });
+
+  app.post('/api/devices/:deviceId/location-request', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ''));
+    const result = requestDeviceLocation(accountId, String(req.params.deviceId));
+    res.status(result.statusCode).json(result);
+  });
+
+  // Shared conversation history across PC, Web & Android
+  app.get('/api/devices/messages', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.query.accountId || req.headers['x-tropa-account'] || ''));
+    const limit = Number(req.query.limit || 80);
+    res.json({ ok: true, messages: getSharedMessages(accountId, limit) });
+  });
+
+  app.post('/api/devices/messages', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ''));
+    const text = String(req.body?.text || '').trim();
+    if (!text) {
+      res.status(400).json({ ok: false, error: 'Mensagem vazia.' });
+      return;
+    }
+    const role =
+      req.body?.role === 'assistant' || req.body?.role === 'system' ? req.body.role : 'user';
+    const source =
+      claims?.role === 'mobile_controller'
+        ? 'android'
+        : req.body?.source === 'android' || req.body?.source === 'web'
+          ? req.body.source
+          : 'pc';
+    const message = addSharedMessage({
+      id: typeof req.body?.id === 'string' ? req.body.id : undefined,
+      accountId,
+      role,
+      text,
+      source,
+      taskId: typeof req.body?.taskId === 'string' ? req.body.taskId : undefined,
+      voiceMode: req.body?.voiceMode === true,
+      audioReplyDataUrl: typeof req.body?.audioReplyDataUrl === 'string' ? req.body.audioReplyDataUrl : undefined,
+      audioMimeType: typeof req.body?.audioMimeType === 'string' ? req.body.audioMimeType : undefined,
+    });
+    res.status(201).json({ ok: true, message });
   });
 
   app.delete('/api/devices/:deviceId', (req: Request, res: Response) => {
@@ -3137,9 +3301,11 @@ async function createApp() {
     }
     const kind =
       req.body?.kind === 'voice_command' ||
+      req.body?.kind === 'pc_action' ||
       req.body?.kind === 'capture_screen' ||
       req.body?.kind === 'create_alarm' ||
-      req.body?.kind === 'cancel_task'
+      req.body?.kind === 'cancel_task' ||
+      req.body?.kind === 'location_update'
         ? req.body.kind
         : 'chat';
     const result = enqueueRemoteTask({
@@ -3149,29 +3315,99 @@ async function createApp() {
       kind,
       title: String(req.body?.title || 'Comando do celular'),
       prompt: String(req.body?.prompt || ''),
+      voiceMode: req.body?.voiceMode === true || kind === 'voice_command',
     });
+    if (result.ok && result.task && kind !== 'location_update' && kind !== 'cancel_task') {
+      const promptText = String(req.body?.prompt || '').trim();
+      if (promptText) {
+        addSharedMessage({
+          id: `msg-u-${result.task.id}`,
+          accountId: claims.accountId,
+          role: 'user',
+          text: promptText,
+          source: 'android',
+          taskId: result.task.id,
+          voiceMode: result.task.voiceMode,
+        });
+      }
+    }
     res.status(result.ok ? 201 : 403).json(result);
+  });
+
+  app.post('/api/devices/tasks/:taskId/confirm', (req: Request, res: Response) => {
+    const claims = getBearerClaims(req);
+    const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ''));
+    const approved = Boolean(req.body?.approved);
+    const updated = confirmOrCancelRemoteTask({
+      accountId,
+      taskId: String(req.params.taskId),
+      approved,
+    });
+    res.status(updated ? 200 : 404).json({ ok: Boolean(updated), task: updated });
   });
 
   app.post('/api/devices/tasks/:taskId/status', (req: Request, res: Response) => {
     const accountId = sanitizeAccountId(String(req.body?.accountId || ''));
     const status =
+      req.body?.status === 'queued' ||
       req.body?.status === 'running' ||
+      req.body?.status === 'awaiting_confirmation' ||
       req.body?.status === 'completed' ||
       req.body?.status === 'failed' ||
       req.body?.status === 'canceled'
         ? req.body.status
         : 'running';
+    const pcStateRaw = req.body?.pcState;
+    const pcState =
+      pcStateRaw === 'idle' ||
+      pcStateRaw === 'listening' ||
+      pcStateRaw === 'thinking' ||
+      pcStateRaw === 'executing' ||
+      pcStateRaw === 'speaking'
+        ? pcStateRaw
+        : undefined;
     const updated = updateRemoteTaskStatus({
       accountId,
       taskId: String(req.params.taskId),
       status,
+      pcState,
       progressPct: typeof req.body?.progressPct === 'number' ? req.body.progressPct : null,
       resultSummary: typeof req.body?.resultSummary === 'string' ? req.body.resultSummary : undefined,
+      replyText: typeof req.body?.replyText === 'string' ? req.body.replyText : undefined,
+      audioReplyDataUrl: typeof req.body?.audioReplyDataUrl === 'string' ? req.body.audioReplyDataUrl : undefined,
+      audioMimeType: typeof req.body?.audioMimeType === 'string' ? req.body.audioMimeType : undefined,
+      executedActions: Array.isArray(req.body?.executedActions) ? req.body.executedActions : undefined,
+      requiresConfirmation: typeof req.body?.requiresConfirmation === 'boolean' ? req.body.requiresConfirmation : undefined,
+      confirmationPrompt: typeof req.body?.confirmationPrompt === 'string' ? req.body.confirmationPrompt : undefined,
+      confirmed: typeof req.body?.confirmed === 'boolean' ? req.body.confirmed : undefined,
       errorMessage: typeof req.body?.errorMessage === 'string' ? req.body.errorMessage : undefined,
       artifacts: Array.isArray(req.body?.artifacts) ? req.body.artifacts : undefined,
       screenshotDataUrl: typeof req.body?.screenshotDataUrl === 'string' ? req.body.screenshotDataUrl : undefined,
     });
+    if (
+      updated &&
+      (updated.status === 'completed' || updated.status === 'failed' || updated.status === 'awaiting_confirmation')
+    ) {
+      const assistantText =
+        updated.replyText ||
+        updated.confirmationPrompt ||
+        updated.resultSummary ||
+        updated.errorMessage ||
+        '';
+      if (assistantText) {
+        addSharedMessage({
+          id: `msg-a-${updated.id}-${updated.status}`,
+          accountId,
+          role: 'assistant',
+          text: assistantText,
+          source: 'pc',
+          taskId: updated.id,
+          voiceMode: updated.voiceMode,
+          audioReplyDataUrl: updated.audioReplyDataUrl,
+          audioMimeType: updated.audioMimeType,
+        });
+      }
+    }
     res.status(updated ? 200 : 404).json({ ok: Boolean(updated), task: updated });
   });
 
@@ -3206,7 +3442,19 @@ async function createApp() {
   app.patch('/api/alarms/:id', (req: Request, res: Response) => {
     const claims = getBearerClaims(req);
     const accountId = claims?.accountId || sanitizeAccountId(String(req.body?.accountId || ''));
-    const alarm = togglePcAlarm(accountId, String(req.params.id), Boolean(req.body?.enabled));
+    const body = req.body || {};
+    const alarm = updatePcAlarm(accountId, String(req.params.id), {
+      label: typeof body.label === 'string' ? body.label : undefined,
+      dateIso: typeof body.dateIso === 'string' ? body.dateIso : undefined,
+      timeHm: typeof body.timeHm === 'string' ? body.timeHm : undefined,
+      repeat:
+        body.repeat === 'once' || body.repeat === 'daily' || body.repeat === 'weekdays' || body.repeat === 'weekends'
+          ? body.repeat
+          : undefined,
+      soundMode: body.soundMode === 'custom_mp3' || body.soundMode === 'default_chime' ? body.soundMode : undefined,
+      customMp3Name: typeof body.customMp3Name === 'string' ? body.customMp3Name : undefined,
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+    });
     res.status(alarm ? 200 : 404).json({ ok: Boolean(alarm), alarm });
   });
 
