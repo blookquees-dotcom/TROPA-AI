@@ -17,21 +17,54 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
       - name: Setup Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+
+      - name: Diagnose Java, Android SDK & Gradle environment (non-sensitive)
+        run: |
+          echo "=== OS ==="
+          uname -a
+          echo "=== Java ==="
+          java -version
+          echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
+          echo "=== Android SDK ==="
+          echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ls -la "$SDK_DIR" || true
+          ls -la "$SDK_DIR/cmdline-tools" || true
+          ls -la "$SDK_DIR/platforms" || true
+          ls -la "$SDK_DIR/build-tools" || true
+          echo "=== Installed SDK Packages ==="
+          SDKMANAGER="$(command -v sdkmanager || echo "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager")"
+          if [ -x "$SDKMANAGER" ]; then
+            "$SDKMANAGER" --version || true
+            "$SDKMANAGER" --list_installed || true
+          else
+            echo "::error::sdkmanager executable not found at $SDKMANAGER"
+            exit 1
+          fi
+          echo "=== Gradle ==="
+          gradle --version
+          echo "=== Disk Space ==="
+          df -h .
 
       - name: Decode optional Firebase google-services.json
         env:
@@ -72,7 +105,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
+          gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --stacktrace
 
       - name: Rename APK artifacts cleanly
         run: |

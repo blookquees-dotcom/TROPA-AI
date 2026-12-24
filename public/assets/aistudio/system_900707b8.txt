@@ -1,0 +1,8 @@
+2026-12-24T04:23:49.4670000Z Requested labels: ubuntu-latest
+2026-12-24T04:23:49.4670000Z Job defined at: blookquees-dotcom/TROPA-AI/.github/workflows/build-android.yml@refs/heads/main
+2026-12-24T04:23:49.4670000Z Waiting for a runner to pick up this job...
+2026-12-24T04:23:49.4640000Z Evaluating build-android.if
+2026-12-24T04:23:49.4640000Z Evaluating: success()
+2026-12-24T04:23:49.4640000Z Result: true
+2026-12-24T04:23:49.7440000Z Job is about to start running on the hosted runner: GitHub Actions 1000000010
+2026-12-24T04:23:49.7430000Z Job is waiting for a hosted runner to come online.

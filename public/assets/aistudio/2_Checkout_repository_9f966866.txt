@@ -1,0 +1,73 @@
+﻿2026-12-24T04:24:15.2647502Z ##[group]Run actions/checkout@v4
+2026-12-24T04:24:15.2648042Z with:
+2026-12-24T04:24:15.2648315Z   repository: blookquees-dotcom/TROPA-AI
+2026-12-24T04:24:15.2650397Z   token: ***
+2026-12-24T04:24:15.2650644Z   ssh-strict: true
+2026-12-24T04:24:15.2650883Z   ssh-user: git
+2026-12-24T04:24:15.2651121Z   persist-credentials: true
+2026-12-24T04:24:15.2651404Z   clean: true
+2026-12-24T04:24:15.2651661Z   sparse-checkout-cone-mode: true
+2026-12-24T04:24:15.2651938Z   fetch-depth: 1
+2026-12-24T04:24:15.2652170Z   fetch-tags: false
+2026-12-24T04:24:15.2652417Z   show-progress: true
+2026-12-24T04:24:15.2652628Z   lfs: false
+2026-12-24T04:24:15.2652865Z   submodules: false
+2026-12-24T04:24:15.2653106Z   set-safe-directory: true
+2026-12-24T04:24:15.2653425Z   allow-unsafe-pr-checkout: false
+2026-12-24T04:24:15.2653817Z ##[endgroup]
+2026-12-24T04:24:15.3414830Z Syncing repository: blookquees-dotcom/TROPA-AI
+2026-12-24T04:24:15.3416180Z ##[group]Getting Git version info
+2026-12-24T04:24:15.3416859Z Working directory is '/home/runner/work/TROPA-AI/TROPA-AI'
+2026-12-24T04:24:15.3417723Z [command]/usr/bin/git version
+2026-12-24T04:24:15.3418052Z git version 2.56.1
+2026-12-24T04:24:15.3418962Z ##[endgroup]
+2026-12-24T04:24:15.3422536Z Temporarily overriding HOME='/home/runner/work/_temp/5c65f081-d6ac-4153-882c-7f8b347cdf2e' before making global git config changes
+2026-12-24T04:24:15.3423218Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-24T04:24:15.3425661Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/TROPA-AI/TROPA-AI
+2026-12-24T04:24:15.3494860Z Deleting the contents of '/home/runner/work/TROPA-AI/TROPA-AI'
+2026-12-24T04:24:15.3497332Z ##[group]Initializing the repository
+2026-12-24T04:24:15.3500958Z [command]/usr/bin/git init /home/runner/work/TROPA-AI/TROPA-AI
+2026-12-24T04:24:15.3629531Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-24T04:24:15.3630388Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-24T04:24:15.3630998Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-24T04:24:15.3631356Z hint: call:
+2026-12-24T04:24:15.3631566Z hint:
+2026-12-24T04:24:15.3631910Z hint: 	git config --global init.defaultBranch <name>
+2026-12-24T04:24:15.3632228Z hint:
+2026-12-24T04:24:15.3632563Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-24T04:24:15.3632995Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-24T04:24:15.3633342Z hint:
+2026-12-24T04:24:15.3633610Z hint: 	git branch -m <name>
+2026-12-24T04:24:15.3633858Z hint:
+2026-12-24T04:24:15.3634163Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-24T04:24:15.3662938Z Initialized empty Git repository in /home/runner/work/TROPA-AI/TROPA-AI/.git/
+2026-12-24T04:24:15.3667865Z [command]/usr/bin/git remote add origin https://github.com/blookquees-dotcom/TROPA-AI
+2026-12-24T04:24:15.3715408Z ##[endgroup]
+2026-12-24T04:24:15.3715906Z ##[group]Disabling automatic garbage collection
+2026-12-24T04:24:15.3719547Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-24T04:24:15.3761690Z ##[endgroup]
+2026-12-24T04:24:15.3762279Z ##[group]Setting up auth
+2026-12-24T04:24:15.3762817Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-24T04:24:15.3788666Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-24T04:24:15.4931036Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-24T04:24:15.4954486Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-24T04:24:15.5132516Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-24T04:24:15.5155498Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-24T04:24:15.5332638Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-24T04:24:15.5356735Z ##[endgroup]
+2026-12-24T04:24:15.5357327Z ##[group]Fetching the repository
+2026-12-24T04:24:15.5362395Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +95cd82a41d7e4c2813ea170b0a59894b45e7f091:refs/remotes/origin/main
+2026-12-24T04:24:16.4948159Z From https://github.com/blookquees-dotcom/TROPA-AI
+2026-12-24T04:24:16.4948836Z  * [new ref]         95cd82a41d7e4c2813ea170b0a59894b45e7f091 -> origin/main
+2026-12-24T04:24:16.4953220Z ##[endgroup]
+2026-12-24T04:24:16.4953747Z ##[group]Determining the checkout info
+2026-12-24T04:24:16.4954504Z ##[endgroup]
+2026-12-24T04:24:16.4959813Z [command]/usr/bin/git sparse-checkout disable
+2026-12-24T04:24:16.5003733Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-24T04:24:16.5023948Z ##[group]Checking out the ref
+2026-12-24T04:24:16.5026925Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-12-24T04:24:16.5404046Z Switched to a new branch 'main'
+2026-12-24T04:24:16.5409603Z branch 'main' set up to track 'origin/main'.
+2026-12-24T04:24:16.5413307Z ##[endgroup]
+2026-12-24T04:24:16.5453390Z [command]/usr/bin/git log -1 --format=%H
+2026-12-24T04:24:16.5469671Z 95cd82a41d7e4c2813ea170b0a59894b45e7f091

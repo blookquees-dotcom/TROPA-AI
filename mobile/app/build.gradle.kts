@@ -23,27 +23,22 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
 
-        // Official existing website & backend relay URL (never invents a new domain)
-        buildConfigField(
-            "String",
-            "TROPA_SITE_URL",
-            "\"${System.getenv("TROPA_SITE_URL") ?: "https://ais-pre-iztdgrl6nqzbgxv5w62b6r-198965435586.us-west2.run.app"}\""
-        )
-        buildConfigField(
-            "String",
-            "TROPA_API_BASE_URL",
-            "\"${System.getenv("TROPA_API_BASE_URL") ?: "https://ais-pre-iztdgrl6nqzbgxv5w62b6r-198965435586.us-west2.run.app"}\""
-        )
-        buildConfigField(
-            "String",
-            "TROPA_TERMS_VERSION",
-            "\"2026-12-23-v1\""
-        )
-        buildConfigField(
-            "String",
-            "GOOGLE_WEB_CLIENT_ID",
-            "\"${System.getenv("TROPA_GOOGLE_WEB_CLIENT_ID") ?: "475658542467-kaf0botufiq2h9mnofumi9nkilfsrb7k.apps.googleusercontent.com"}\""
-        )
+        // Official existing website & backend relay URL (never invents a new domain).
+        // Empty env vars from unset optional GitHub Secrets fall back cleanly.
+        val siteUrl = System.getenv("TROPA_SITE_URL")?.trim().takeUnless { it.isNullOrEmpty() }
+            ?: "https://ais-pre-iztdgrl6nqzbgxv5w62b6r-198965435586.us-west2.run.app"
+        val apiBaseUrl = System.getenv("TROPA_API_BASE_URL")?.trim().takeUnless { it.isNullOrEmpty() }
+            ?: "https://ais-pre-iztdgrl6nqzbgxv5w62b6r-198965435586.us-west2.run.app"
+        val googleWebClientId = System.getenv("TROPA_GOOGLE_WEB_CLIENT_ID")?.trim().takeUnless { it.isNullOrEmpty() }
+            ?: "475658542467-kaf0botufiq2h9mnofumi9nkilfsrb7k.apps.googleusercontent.com"
+
+        fun quoteForBuildConfig(value: String): String =
+            "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+
+        buildConfigField("String", "TROPA_SITE_URL", quoteForBuildConfig(siteUrl))
+        buildConfigField("String", "TROPA_API_BASE_URL", quoteForBuildConfig(apiBaseUrl))
+        buildConfigField("String", "TROPA_TERMS_VERSION", "\"2026-12-23-v1\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", quoteForBuildConfig(googleWebClientId))
     }
 
     signingConfigs {
