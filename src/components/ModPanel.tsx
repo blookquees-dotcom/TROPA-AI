@@ -167,12 +167,19 @@ interface RobloxAccountInfo {
 }
 
 interface RobloxStatusSnapshot {
-  state: 'OFFLINE' | 'INICIANDO' | 'ONLINE' | 'ERRO';
+  state: 'OFFLINE' | 'CONECTADO' | 'EM_JOGO' | 'ERRO';
   stateReason: string;
+  monitoringActive?: boolean;
+  technicalError?: string | null;
   platformSupported: boolean;
   checkedAt: string;
   activeVariant: 'web_installer' | 'microsoft_store' | 'studio' | null;
   processes: RobloxProcessInfo[];
+  installedVariants?: {
+    webInstaller: boolean;
+    microsoftStore: boolean;
+    studio: boolean;
+  };
   studioInstalled: boolean;
   studioPath: string | null;
   studioRunning: boolean;
@@ -341,28 +348,47 @@ export function ModPanel({
     }
   }, []);
 
-  const refreshRobloxStatus = useCallback(async () => {
-    setLoadingRoblox(true);
-    try {
-      const res = await fetch('/api/mod/roblox/status');
-      if (!res.ok) throw new Error('Falha ao consultar status do Roblox.');
-      const data: RobloxStatusSnapshot = await res.json();
-      setRoblox(data);
-    } catch (err: any) {
-      showToast('err', err?.message || 'Erro ao verificar Roblox.');
-    } finally {
-      setLoadingRoblox(false);
-    }
-  }, [showToast]);
+  const refreshRobloxStatus = useCallback(
+    async (manual = false) => {
+      setLoadingRoblox(true);
+      try {
+        const res = await fetch(manual ? '/api/mod/roblox/status?force=1' : '/api/mod/roblox/status');
+        if (!res.ok) throw new Error('Não foi possível consultar o status do Roblox.');
+        const data: RobloxStatusSnapshot = await res.json();
+        setRoblox(data);
+        if (data.technicalError) {
+          console.warn('[TROPA MOD] Diagnóstico da detecção Roblox:', data.technicalError);
+        }
+      } catch (err: any) {
+        if (manual) {
+          showToast('err', err?.message || 'Erro ao verificar Roblox.');
+        }
+      } finally {
+        setLoadingRoblox(false);
+      }
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     void loadWorkspace();
-    void refreshRobloxStatus();
+    void refreshRobloxStatus(false);
     const id = window.setInterval(() => {
-      void refreshRobloxStatus();
-    }, 5000);
+      if (document.visibilityState === 'visible') {
+        void refreshRobloxStatus(false);
+      }
+    }, 3000);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshRobloxStatus(true);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
     return () => {
       window.clearInterval(id);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
       aiAbortRef.current?.abort();
     };
   }, [loadWorkspace, refreshRobloxStatus]);
@@ -799,12 +825,36 @@ export function ModPanel({
     return analysis.diagnostics.filter((d) => d.category === diagFilter);
   }, [analysis, diagFilter]);
 
-  const stateBadgeCls =
-    roblox?.state === 'ONLINE'
+  const isInitialChecking = !roblox && loadingRoblox;
+  const effectiveState = roblox?.state || 'OFFLINE';
+
+  const stateBadgeLabel = isInitialChecking
+    ? 'VERIFICANDO'
+    : effectiveState === 'EM_JOGO'
+      ? 'EM JOGO'
+      : effectiveState === 'CONECTADO'
+        ? 'CONECTADO'
+        : effectiveState === 'ERRO'
+          ? 'ERRO'
+          : 'OFFLINE';
+
+  const stateDotCls = isInitialChecking
+    ? 'bg-sky-400 animate-pulse'
+    : effectiveState === 'EM_JOGO'
+      ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] animate-pulse'
+      : effectiveState === 'CONECTADO'
+        ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]'
+        : effectiveState === 'ERRO'
+          ? 'bg-rose-400'
+          : 'bg-zinc-400';
+
+  const stateBadgeCls = isInitialChecking
+    ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+    : effectiveState === 'EM_JOGO'
       ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-      : roblox?.state === 'INICIANDO'
+      : effectiveState === 'CONECTADO'
         ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-        : roblox?.state === 'ERRO'
+        : effectiveState === 'ERRO'
           ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
           : 'bg-zinc-800/80 text-zinc-300 border-zinc-700';
 
@@ -824,10 +874,11 @@ export function ModPanel({
       {/* Top Status Strip + CLOSE ALL */}
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 rounded-xl border border-zinc-800 bg-[#070709] px-2.5 py-2 shrink-0">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold tracking-wider ${stateBadgeCls}`}>
-            {roblox?.state || 'OFFLINE'}
+          <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold tracking-wider inline-flex items-center gap-1.5 ${stateBadgeCls}`}>
+            <span className={`w-2 h-2 rounded-full shrink-0 ${stateDotCls}`} />
+            {stateBadgeLabel}
           </span>
-          {roblox?.activeVariant && (
+          {roblox?.activeVariant && effectiveState !== 'OFFLINE' && (
             <span className="text-[10px] text-zinc-300 font-medium">
               {roblox.activeVariant === 'microsoft_store'
                 ? 'Microsoft Store'
@@ -836,14 +887,40 @@ export function ModPanel({
                   : 'Site Oficial'}
             </span>
           )}
-          <span className="text-[10px] text-zinc-500 truncate">
-            {roblox?.stateReason || 'Verificando processos oficiais...'}
+          <span
+            className={`text-[10px] truncate ${
+              effectiveState === 'ERRO'
+                ? 'text-rose-300'
+                : effectiveState === 'CONECTADO'
+                  ? 'text-amber-200/90'
+                  : effectiveState === 'EM_JOGO'
+                    ? 'text-emerald-200/95 font-medium'
+                    : 'text-zinc-500'
+            }`}
+            title={roblox?.technicalError || roblox?.stateReason || ''}
+          >
+            {effectiveState === 'CONECTADO'
+              ? 'Aguardando entrada no jogo'
+              : effectiveState === 'EM_JOGO'
+                ? `${mergedAccount?.experienceName || 'Experiência ativa'} · Monitoramento ativo`
+                : roblox?.stateReason || 'Verificando processos oficiais...'}
           </span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          {effectiveState === 'EM_JOGO' && (
+            <button
+              type="button"
+              onClick={() => setSubTab('studio')}
+              className="px-2 py-1 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-700/60 text-emerald-200 inline-flex items-center gap-1 text-[10px] font-semibold"
+              title="Testar scripts em projetos próprios no Roblox Studio (sem injeção em terceiros)"
+            >
+              <Wrench className="w-3 h-3" />
+              Testar no Studio
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => void refreshRobloxStatus()}
+            onClick={() => void refreshRobloxStatus(true)}
             disabled={loadingRoblox}
             className="px-2 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 inline-flex items-center gap-1 text-[10px]"
             title="Atualizar status do Roblox"
@@ -880,16 +957,19 @@ export function ModPanel({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white truncate">
               <span className="truncate">
-                {mergedAccount?.username || (mergedAccount?.userId ? `ID ${mergedAccount.userId}` : 'Conta não identificada')}
+                {mergedAccount?.username ||
+                  (mergedAccount?.userId ? `ID ${mergedAccount.userId}` : 'Conta não identificada')}
               </span>
-              {mergedAccount?.placeId && (
-                <span className="text-[9px] text-zinc-400 font-mono">Place #{mergedAccount.placeId}</span>
+              {effectiveState === 'EM_JOGO' && mergedAccount?.placeId && (
+                <span className="text-[9px] text-emerald-300/90 font-mono">Place #{mergedAccount.placeId}</span>
               )}
             </div>
             <p className="text-[10px] text-zinc-400 truncate">
-              {mergedAccount?.experienceName
+              {effectiveState === 'EM_JOGO' && mergedAccount?.experienceName
                 ? `${mergedAccount.experienceName}${mergedAccount.playingCount !== null ? ` · ${mergedAccount.playingCount.toLocaleString('pt-BR')} jogando` : ''}`
-                : mergedAccount?.sourceNote || 'Somente dados públicos autorizados.'}
+                : effectiveState === 'CONECTADO'
+                  ? 'Aguardando entrada no jogo · Processo conectado'
+                  : mergedAccount?.sourceNote || 'Nenhum processo Roblox detectado.'}
             </p>
           </div>
           <form onSubmit={handlePublicLookup} className="hidden lg:flex items-center gap-1 shrink-0">
@@ -920,29 +1000,33 @@ export function ModPanel({
 
         {/* Performance Monitor */}
         <div className="rounded-xl border border-zinc-800/90 bg-[#070709] px-2.5 py-2 flex items-center justify-between gap-2 text-[10px]">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex items-center gap-1" title="Uso de CPU dos processos Roblox">
               <Cpu className="w-3.5 h-3.5 text-zinc-500" />
               <span className="text-zinc-400">CPU:</span>
-              <span className="font-mono text-white">
+              <span className={`font-mono ${roblox?.performance.cpuPercent !== null && roblox?.performance.cpuPercent !== undefined ? 'text-white' : 'text-zinc-500'}`}>
                 {roblox?.performance.cpuPercent !== null && roblox?.performance.cpuPercent !== undefined
                   ? `${roblox.performance.cpuPercent}%`
-                  : '--'}
+                  : 'Indisp.'}
               </span>
             </div>
             <div className="flex items-center gap-1" title="Memória RAM dos processos Roblox">
               <HardDrive className="w-3.5 h-3.5 text-zinc-500" />
               <span className="text-zinc-400">RAM:</span>
-              <span className="font-mono text-white">
+              <span className={`font-mono ${roblox?.performance.memoryMb !== null && roblox?.performance.memoryMb !== undefined ? 'text-white' : 'text-zinc-500'}`}>
                 {roblox?.performance.memoryMb !== null && roblox?.performance.memoryMb !== undefined
                   ? `${roblox.performance.memoryMb} MB`
-                  : '--'}
+                  : 'Indisp.'}
               </span>
             </div>
             <div className="flex items-center gap-1" title={roblox?.performance.fpsNote || 'FPS indisponível externamente'}>
               <Activity className="w-3.5 h-3.5 text-zinc-500" />
               <span className="text-zinc-400">FPS:</span>
-              <span className="font-mono text-zinc-500">N/D</span>
+              <span className="font-mono text-zinc-500">
+                {roblox?.performance.fps !== null && roblox?.performance.fps !== undefined
+                  ? `${roblox.performance.fps}`
+                  : 'Indisp.'}
+              </span>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">

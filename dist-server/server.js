@@ -90787,25 +90787,95 @@ import os3 from "node:os";
 import path9 from "node:path";
 var sessionStartByPid = /* @__PURE__ */ new Map();
 var lastCpuSample = null;
+var cachedSnapshot = null;
+var inFlightSnapshotPromise = null;
+var SNAPSHOT_CACHE_TTL_MS = 1200;
+function resolveSystemExecutable(exeName) {
+  if (process.platform !== "win32") return exeName;
+  const sysRoot = process.env.SystemRoot || process.env.windir || "C:\\Windows";
+  const candidate = exeName === "powershell.exe" ? path9.join(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : path9.join(sysRoot, "System32", exeName);
+  try {
+    if (fs10.existsSync(candidate)) return candidate;
+  } catch {
+  }
+  return exeName;
+}
 function execFileAsync(cmd, args, timeoutMs = 6e3) {
   return new Promise((resolve, reject) => {
-    execFile2(cmd, args, { windowsHide: true, timeout: timeoutMs }, (err, stdout, stderr) => {
-      if (err) reject(err);
-      else resolve({ stdout: String(stdout || ""), stderr: String(stderr || "") });
+    execFile2(cmd, args, { windowsHide: true, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        const stderrText = String(stderr || "").trim();
+        const detail = stderrText ? `${err.message} (${stderrText})` : err.message;
+        const wrapped = new Error(detail);
+        reject(wrapped);
+      } else {
+        resolve({ stdout: String(stdout || ""), stderr: String(stderr || "") });
+      }
     });
   });
 }
-function classifyRobloxProcess(name, exePath) {
-  const lowerName = String(name || "").toLowerCase();
+function buildEncodedPowerShellCommand(script) {
+  return Buffer.from(script, "utf16le").toString("base64");
+}
+function parseCsvRow(line) {
+  const fields = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i2 = 0; i2 < line.length; i2++) {
+    const ch = line[i2];
+    if (ch === '"') {
+      if (inQuotes && line[i2 + 1] === '"') {
+        current += '"';
+        i2++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "," && !inQuotes) {
+      fields.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  fields.push(current);
+  return fields;
+}
+function parseTasklistCsv(csvText, hasVerboseTitle = false) {
+  const rows = [];
+  const lines = String(csvText || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    if (!line.startsWith('"')) continue;
+    const cols = parseCsvRow(line);
+    if (cols.length < 5) continue;
+    const imageName = String(cols[0] || "").trim();
+    const pid = Number.parseInt(String(cols[1] || "").trim(), 10);
+    if (!imageName || !Number.isInteger(pid) || pid <= 0) continue;
+    const memDigits = String(cols[4] || "").replace(/[^\d]/g, "");
+    const memKb = memDigits ? Number.parseInt(memDigits, 10) : 0;
+    const memoryMb = Number.isFinite(memKb) ? Math.round(memKb / 1024 * 10) / 10 : 0;
+    const windowTitle = hasVerboseTitle && cols.length >= 9 ? String(cols[8] || "").trim() : "";
+    rows.push({
+      imageName,
+      pid,
+      memoryMb,
+      windowTitle: windowTitle === "N/A" || windowTitle === "N/D" ? "" : windowTitle
+    });
+  }
+  return rows;
+}
+function classifyRobloxProcess(name, exePath, options) {
+  const lowerName = String(name || "").trim().toLowerCase().replace(/\.exe$/i, "");
   const lowerPath = String(exePath || "").toLowerCase();
+  const lowerCmd = String(options?.commandLine || "").toLowerCase();
+  const lowerTitle = String(options?.windowTitle || "").trim().toLowerCase();
   if (lowerName === "robloxstudiobeta" || lowerPath.endsWith("\\robloxstudiobeta.exe")) {
     return { variant: "studio", label: "Roblox Studio" };
   }
+  if (lowerPath.includes("\\windowsapps\\robloxcorporation.") || lowerCmd.includes("robloxcorporation.") || lowerName === "windows10universal" && options?.storeInstalled === true && (lowerTitle === "roblox" || lowerTitle.startsWith("roblox "))) {
+    return { variant: "microsoft_store", label: "Roblox (Microsoft Store)" };
+  }
   if (lowerName === "robloxplayerbeta" || lowerPath.endsWith("\\robloxplayerbeta.exe")) {
     return { variant: "web_installer", label: "Roblox (Site Oficial)" };
-  }
-  if (lowerName === "windows10universal" && lowerPath.includes("\\windowsapps\\robloxcorporation.")) {
-    return { variant: "microsoft_store", label: "Roblox (Microsoft Store)" };
   }
   return null;
 }
@@ -90828,38 +90898,173 @@ function findInstalledStudioOnWindows() {
   }
   return null;
 }
-function readPublicSessionIdsFromLogs() {
+function detectInstalledRobloxVariantsOnWindows() {
   if (process.platform !== "win32") {
-    return { placeId: null, universeId: null, userId: null };
+    return { webInstaller: false, microsoftStore: false, studio: false, studioPath: null };
   }
   const localAppData = process.env.LOCALAPPDATA?.trim() || path9.join(os3.homedir(), "AppData", "Local");
-  const logDir = path9.join(localAppData, "Roblox", "logs");
+  let webInstaller = false;
+  let studioPath = null;
+  let microsoftStore = false;
+  const roots = [
+    path9.join(localAppData, "Roblox", "Versions"),
+    "C:\\Program Files (x86)\\Roblox\\Versions",
+    "C:\\Program Files\\Roblox\\Versions"
+  ];
+  for (const root of roots) {
+    try {
+      if (!fs10.existsSync(root)) continue;
+      for (const entry of fs10.readdirSync(root)) {
+        const dir = path9.join(root, entry);
+        if (!webInstaller && fs10.existsSync(path9.join(dir, "RobloxPlayerBeta.exe"))) {
+          webInstaller = true;
+        }
+        if (!studioPath) {
+          const studioCandidate = path9.join(dir, "RobloxStudioBeta.exe");
+          if (fs10.existsSync(studioCandidate)) studioPath = studioCandidate;
+        }
+        if (webInstaller && studioPath) break;
+      }
+    } catch {
+    }
+  }
   try {
-    if (!fs10.existsSync(logDir)) return { placeId: null, universeId: null, userId: null };
-    const logs = fs10.readdirSync(logDir).filter((f3) => f3.endsWith(".log") && /player/i.test(f3)).map((f3) => ({ f: f3, mtime: fs10.statSync(path9.join(logDir, f3)).mtimeMs })).sort((a, b) => b.mtime - a.mtime).slice(0, 2);
-    for (const item of logs) {
-      const fullPath = path9.join(logDir, item.f);
-      const stat3 = fs10.statSync(fullPath);
-      const readSize = Math.min(stat3.size, 18e4);
-      const fd = fs10.openSync(fullPath, "r");
-      const buf = Buffer.alloc(readSize);
-      fs10.readSync(fd, buf, 0, readSize, Math.max(0, stat3.size - readSize));
-      fs10.closeSync(fd);
-      const text = buf.toString("utf8");
-      const placeMatch = text.match(/placeid[:=]\s*(\d{5,15})/i) || text.match(/Joining game '[^']*' place (\d{5,15})/i);
-      const universeMatch = text.match(/universeid[:=]\s*(\d{5,15})/i);
-      const userMatch = text.match(/"userid"\s*:\s*(\d{4,15})/i) || text.match(/userid[:=]\s*(\d{4,15})/i);
-      if (placeMatch || universeMatch || userMatch) {
-        return {
-          placeId: placeMatch?.[1] || null,
-          universeId: universeMatch?.[1] || null,
-          userId: userMatch?.[1] || null
-        };
+    const packagesDir = path9.join(localAppData, "Packages");
+    if (fs10.existsSync(packagesDir)) {
+      microsoftStore = fs10.readdirSync(packagesDir).some((name) => name.toUpperCase().startsWith("ROBLOXCORPORATION."));
+    }
+  } catch {
+  }
+  return {
+    webInstaller,
+    microsoftStore,
+    studio: Boolean(studioPath),
+    studioPath
+  };
+}
+var JOIN_PATTERNS = [
+  /!\s*Joining game\s+'[^']*'\s+place\s+(\d{5,15})/i,
+  /\[FLog::GameJoin[^\]]*\][^\n]*?\bplace(?:Id)?[:="\s]+(\d{5,15})/i,
+  /\[FLog::SingleSurfaceApp\][^\n]*?start(?:ing)?[^\n]*?(?:placeId|place)\D+(\d{5,15})/i,
+  /\bplaceId(?:=|":)\s*(\d{5,15})[^\n]*(?:universeId|joinScriptUrl|GameJoin)/i
+];
+var LEAVE_PATTERNS = [
+  /DataModel::shutdown/i,
+  /Disconnecting from server|Disconnect from server|Client:Disconnect|SignalTopic[^\n]*Disconnect|NetworkClient[^\n]*remove/i,
+  /Leaving game|leaveGame|SingleSurfaceApp::leaveUGCGame|Returning to Universal App|switchToLuaApp|Destroying DataModel|GuiService[^\n]*leave/i
+];
+function parseRobloxLogSessionTail(text) {
+  let inExperience = false;
+  let placeId = null;
+  let universeId = null;
+  let userId = null;
+  const lines = String(text || "").split(/\r?\n/);
+  for (const line of lines) {
+    if (!line) continue;
+    const uMatch = line.match(/"userId"\s*:\s*(\d{4,15})/i) || line.match(/\buserid[:=]\s*(\d{4,15})/i);
+    if (uMatch?.[1]) {
+      userId = uMatch[1];
+    }
+    let joinedPlace = null;
+    for (const pat of JOIN_PATTERNS) {
+      const m2 = line.match(pat);
+      if (m2?.[1]) {
+        joinedPlace = m2[1];
+        break;
+      }
+    }
+    if (joinedPlace) {
+      inExperience = true;
+      placeId = joinedPlace;
+      universeId = null;
+    }
+    if (inExperience) {
+      const uniMatch = line.match(/\buniverseId(?:=|":|\s*:)\s*(\d{5,15})/i);
+      if (uniMatch?.[1]) {
+        universeId = uniMatch[1];
+      }
+    }
+    if (LEAVE_PATTERNS.some((pat) => pat.test(line))) {
+      inExperience = false;
+      placeId = null;
+      universeId = null;
+    }
+  }
+  return { inExperience, placeId, universeId, userId };
+}
+function getRobloxLogDirectoriesForWindows(variant) {
+  const localAppData = process.env.LOCALAPPDATA?.trim() || path9.join(os3.homedir(), "AppData", "Local");
+  const standardDir = path9.join(localAppData, "Roblox", "logs");
+  const storeDirs = [];
+  try {
+    const packagesDir = path9.join(localAppData, "Packages");
+    if (fs10.existsSync(packagesDir)) {
+      for (const pkg of fs10.readdirSync(packagesDir)) {
+        if (pkg.toUpperCase().startsWith("ROBLOXCORPORATION.")) {
+          storeDirs.push(path9.join(packagesDir, pkg, "LocalState", "logs"));
+          storeDirs.push(path9.join(packagesDir, pkg, "LocalCache", "Local", "Roblox", "logs"));
+        }
       }
     }
   } catch {
   }
-  return { placeId: null, universeId: null, userId: null };
+  const ordered = variant === "microsoft_store" ? [...storeDirs, standardDir] : [standardDir, ...storeDirs];
+  return Array.from(new Set(ordered));
+}
+function readPublicSessionStateFromLogs(options) {
+  const activePlatform = options?.platformOverride ?? process.platform;
+  if (activePlatform !== "win32" && !options?.logDirsOverride) {
+    return { inExperience: false, placeId: null, universeId: null, userId: null, logSource: null };
+  }
+  const dirs = options?.logDirsOverride ?? getRobloxLogDirectoriesForWindows(options?.variant ?? null);
+  const candidates = [];
+  const filterStudio = options?.variant === "studio";
+  for (const dir of dirs) {
+    try {
+      if (!fs10.existsSync(dir)) continue;
+      for (const f3 of fs10.readdirSync(dir)) {
+        if (!f3.toLowerCase().endsWith(".log")) continue;
+        if (filterStudio && !/studio/i.test(f3)) continue;
+        if (!filterStudio && /studio/i.test(f3)) continue;
+        const fullPath = path9.join(dir, f3);
+        const stat3 = fs10.statSync(fullPath);
+        candidates.push({ fullPath, mtime: stat3.mtimeMs });
+      }
+    } catch {
+    }
+  }
+  candidates.sort((a, b) => b.mtime - a.mtime);
+  const minAcceptedMtime = typeof options?.processStartedAtMs === "number" && Number.isFinite(options.processStartedAtMs) ? options.processStartedAtMs - 2e4 : 0;
+  let newestSession = null;
+  for (const item of candidates.slice(0, 3)) {
+    if (minAcceptedMtime > 0 && item.mtime < minAcceptedMtime) continue;
+    try {
+      const stat3 = fs10.statSync(item.fullPath);
+      const readSize = Math.min(stat3.size, 32e4);
+      const fd = fs10.openSync(item.fullPath, "r");
+      const buf = Buffer.alloc(readSize);
+      fs10.readSync(fd, buf, 0, readSize, Math.max(0, stat3.size - readSize));
+      fs10.closeSync(fd);
+      const text = buf.toString("utf8");
+      const parsed = parseRobloxLogSessionTail(text);
+      if (!newestSession) {
+        newestSession = {
+          ...parsed,
+          logSource: path9.basename(item.fullPath)
+        };
+        if (newestSession.inExperience || newestSession.userId) {
+          return newestSession;
+        }
+      } else if (!newestSession.userId && parsed.userId) {
+        return {
+          ...newestSession,
+          userId: parsed.userId
+        };
+      }
+    } catch {
+    }
+  }
+  return newestSession ?? { inExperience: false, placeId: null, universeId: null, userId: null, logSource: null };
 }
 async function lookupPublicRobloxInfo(params) {
   const result = {};
@@ -90937,16 +91142,108 @@ async function lookupPublicRobloxInfo(params) {
   }
   return result;
 }
-async function getRobloxStatusSnapshot() {
+var TARGET_ROBLOX_NAMES_SET = /* @__PURE__ */ new Set([
+  "robloxplayerbeta.exe",
+  "robloxstudiobeta.exe",
+  "windows10universal.exe"
+]);
+var TARGET_LAUNCHER_NAMES_SET = /* @__PURE__ */ new Set([
+  "robloxplayerlauncher.exe",
+  "robloxstudiolauncherbeta.exe"
+]);
+var ROBLOX_POWERSHELL_PROBE_SCRIPT = `
+$ErrorActionPreference = 'SilentlyContinue'
+$names = @('RobloxPlayerBeta', 'RobloxStudioBeta', 'Windows10Universal')
+$procs = @(Get-Process -Name $names -ErrorAction SilentlyContinue)
+if ($procs.Count -eq 0) {
+  Write-Output '[]'
+  exit 0
+}
+$out = @()
+foreach ($proc in $procs) {
+  $p = ''
+  $cmd = ''
+  $st = $null
+  $cpu = $null
+  try { $p = [string]$proc.Path } catch {}
+  try { if ($proc.StartTime) { $st = $proc.StartTime.ToUniversalTime().ToString('o') } } catch {}
+  try { if ($null -ne $proc.CPU) { $cpu = [math]::Round([double]$proc.CPU, 2) } } catch {}
+  if ([string]::IsNullOrWhiteSpace($p) -or $proc.ProcessName -eq 'Windows10Universal') {
+    try {
+      $cim = Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId = " + $proc.Id) -ErrorAction SilentlyContinue
+      if ($cim) {
+        if ([string]::IsNullOrWhiteSpace($p) -and $cim.ExecutablePath) { $p = [string]$cim.ExecutablePath }
+        if ($cim.CommandLine) { $cmd = [string]$cim.CommandLine }
+        if (-not $st -and $cim.CreationDate) { $st = ([datetime]$cim.CreationDate).ToUniversalTime().ToString('o') }
+      }
+    } catch {}
+  }
+  $out += [PSCustomObject]@{
+    pid = [int]$proc.Id
+    name = [string]$proc.ProcessName
+    path = $p
+    cmd = $cmd
+    title = [string]$proc.MainWindowTitle
+    cpu = $cpu
+    ramMb = [math]::Round(($proc.WorkingSet64 / 1MB), 1)
+    start = $st
+  }
+}
+ConvertTo-Json -InputObject @($out) -Compress -Depth 2
+`.trim();
+async function probeRobloxProcessesPowerShell() {
+  const psExe = resolveSystemExecutable("powershell.exe");
+  const encoded = buildEncodedPowerShellCommand(ROBLOX_POWERSHELL_PROBE_SCRIPT);
+  try {
+    const { stdout } = await execFileAsync(
+      psExe,
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+      5500
+    );
+    const trimmed = stdout.trim();
+    if (!trimmed) return { rows: [], error: null };
+    const parsed = JSON.parse(trimmed);
+    return { rows: Array.isArray(parsed) ? parsed : [parsed], error: null };
+  } catch (err) {
+    const technical = err?.message || "Erro desconhecido ao executar consulta PowerShell.";
+    console.error("[TROPA MOD] Falha na consulta PowerShell de processos Roblox:", technical);
+    return { rows: [], error: technical };
+  }
+}
+var publicLookupCache = /* @__PURE__ */ new Map();
+var PUBLIC_LOOKUP_CACHE_TTL_MS = 6e4;
+async function lookupPublicRobloxInfoCached(params) {
+  const userId = params.userId || void 0;
+  const placeId = params.placeId || void 0;
+  const universeId = params.universeId || void 0;
+  if (!userId && !placeId && !universeId) return {};
+  const cacheKey = `${userId || ""}|${placeId || ""}|${universeId || ""}`;
+  const cached = publicLookupCache.get(cacheKey);
+  if (cached && Date.now() - cached.atMs < PUBLIC_LOOKUP_CACHE_TTL_MS) {
+    return cached.info;
+  }
+  const info = await lookupPublicRobloxInfo({ userId, placeId, universeId });
+  publicLookupCache.set(cacheKey, { atMs: Date.now(), info });
+  if (publicLookupCache.size > 40) {
+    const oldestKey = publicLookupCache.keys().next().value;
+    if (oldestKey) publicLookupCache.delete(oldestKey);
+  }
+  return info;
+}
+async function computeRobloxStatusSnapshotUncached(ops) {
   const checkedAt = (/* @__PURE__ */ new Date()).toISOString();
-  if (process.platform !== "win32") {
+  const activePlatform = ops?.platform ?? process.platform;
+  if (activePlatform !== "win32") {
     return {
       state: "OFFLINE",
       stateReason: "Detec\xE7\xE3o nativa de processos Roblox dispon\xEDvel apenas no Windows.",
+      monitoringActive: false,
+      technicalError: null,
       platformSupported: false,
       checkedAt,
       activeVariant: null,
       processes: [],
+      installedVariants: { webInstaller: false, microsoftStore: false, studio: false },
       studioInstalled: false,
       studioPath: null,
       studioRunning: false,
@@ -90954,7 +91251,7 @@ async function getRobloxStatusSnapshot() {
         cpuPercent: null,
         memoryMb: null,
         fps: null,
-        fpsNote: "N\xE3o dispon\xEDvel fora do Windows / sem telemetria do jogo.",
+        fpsNote: "Indispon\xEDvel fora do Windows.",
         sessionSeconds: null,
         stability: "offline",
         warnings: []
@@ -90973,55 +91270,167 @@ async function getRobloxStatusSnapshot() {
       }
     };
   }
-  const studioPath = findInstalledStudioOnWindows();
-  const psScript = [
-    '$procs = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -in @("RobloxPlayerBeta","RobloxStudioBeta","Windows10Universal") }',
-    "$out = @($procs | ForEach-Object {",
-    "  $p = $null; try { $p = $_.Path } catch {}",
-    '  $st = $null; try { $st = $_.StartTime.ToUniversalTime().ToString("o") } catch {}',
-    "  $cpu = $null; try { $cpu = [math]::Round($_.CPU, 2) } catch {}",
-    "  [PSCustomObject]@{",
-    '    pid = $_.Id; name = $_.ProcessName; path = ($p + ""); title = ($_.MainWindowTitle + "");',
-    "    cpu = $cpu; ramMb = [math]::Round($_.WorkingSet64 / 1MB, 1); start = $st",
-    "  }",
-    "})",
-    "ConvertTo-Json -InputObject $out -Compress -Depth 2"
-  ].join("; ");
-  let rawProcesses = [];
-  let probeError = null;
+  const installed = ops?.detectInstalled ? ops.detectInstalled() : detectInstalledRobloxVariantsOnWindows();
+  const anyInstalled = installed.webInstaller || installed.microsoftStore || installed.studio;
+  const tasklistExe = resolveSystemExecutable("tasklist.exe");
+  let tasklistEntries = [];
+  let tasklistError = null;
   try {
-    const { stdout } = await execFileAsync(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", psScript],
-      6e3
-    );
-    const trimmed = stdout.trim();
-    if (trimmed) {
-      const parsed = JSON.parse(trimmed);
-      rawProcesses = Array.isArray(parsed) ? parsed : [parsed];
-    }
+    const stdout = ops?.runTasklist ? await ops.runTasklist() : (await execFileAsync(tasklistExe, ["/FO", "CSV", "/NH"], 4500)).stdout;
+    tasklistEntries = parseTasklistCsv(stdout, false);
   } catch (err) {
-    probeError = err?.message || "Falha ao consultar processos do Windows.";
+    tasklistError = err?.message || "Falha ao executar tasklist.exe.";
+    console.error("[TROPA MOD] Falha no tasklist.exe:", tasklistError);
   }
-  if (probeError) {
+  const candidateTaskEntries = tasklistEntries.filter(
+    (e2) => TARGET_ROBLOX_NAMES_SET.has(e2.imageName.toLowerCase())
+  );
+  const launcherTaskEntries = tasklistEntries.filter(
+    (e2) => TARGET_LAUNCHER_NAMES_SET.has(e2.imageName.toLowerCase())
+  );
+  if (!tasklistError && candidateTaskEntries.length === 0) {
+    lastCpuSample = null;
+    sessionStartByPid.clear();
+    if (launcherTaskEntries.length > 0) {
+      return {
+        state: "CONECTADO",
+        stateReason: "Aguardando entrada no jogo (Roblox inicializando).",
+        monitoringActive: true,
+        technicalError: null,
+        platformSupported: true,
+        checkedAt,
+        activeVariant: launcherTaskEntries[0].imageName.toLowerCase().includes("studio") ? "studio" : "web_installer",
+        processes: [],
+        installedVariants: {
+          webInstaller: installed.webInstaller,
+          microsoftStore: installed.microsoftStore,
+          studio: installed.studio
+        },
+        studioInstalled: installed.studio,
+        studioPath: installed.studioPath,
+        studioRunning: false,
+        performance: {
+          cpuPercent: null,
+          memoryMb: launcherTaskEntries[0].memoryMb,
+          fps: null,
+          fpsNote: "Indispon\xEDvel (Roblox inicializando).",
+          sessionSeconds: null,
+          stability: "stable",
+          warnings: []
+        },
+        accountInfo: {
+          username: null,
+          userId: null,
+          avatarUrl: null,
+          experienceName: null,
+          placeId: null,
+          universeId: null,
+          playingCount: null,
+          connectionState: "CONECTADO",
+          sessionSeconds: null,
+          sourceNote: "Inicializador oficial em execu\xE7\xE3o \u2014 aguardando entrada no jogo."
+        }
+      };
+    }
     return {
-      state: "ERRO",
-      stateReason: probeError,
+      state: "OFFLINE",
+      stateReason: anyInstalled ? "Nenhum processo Roblox detectado." : "Nenhuma instala\xE7\xE3o ou processo Roblox em execu\xE7\xE3o.",
+      monitoringActive: false,
+      technicalError: null,
       platformSupported: true,
       checkedAt,
       activeVariant: null,
       processes: [],
-      studioInstalled: Boolean(studioPath),
-      studioPath,
+      installedVariants: {
+        webInstaller: installed.webInstaller,
+        microsoftStore: installed.microsoftStore,
+        studio: installed.studio
+      },
+      studioInstalled: installed.studio,
+      studioPath: installed.studioPath,
       studioRunning: false,
       performance: {
         cpuPercent: null,
         memoryMb: null,
         fps: null,
-        fpsNote: "Indispon\xEDvel (erro ao consultar processos).",
+        fpsNote: "Indispon\xEDvel (Roblox offline).",
         sessionSeconds: null,
         stability: "offline",
-        warnings: [probeError]
+        warnings: []
+      },
+      accountInfo: {
+        username: null,
+        userId: null,
+        avatarUrl: null,
+        experienceName: null,
+        placeId: null,
+        universeId: null,
+        playingCount: null,
+        connectionState: "OFFLINE",
+        sessionSeconds: null,
+        sourceNote: "Roblox fechado \u2014 nenhuma sess\xE3o ativa."
+      }
+    };
+  }
+  const psProbe = ops?.runPowerShell ? await ops.runPowerShell() : await probeRobloxProcessesPowerShell();
+  let rawProcesses = psProbe.rows;
+  if ((psProbe.error || rawProcesses.length === 0) && candidateTaskEntries.length > 0) {
+    let verboseEntries = candidateTaskEntries;
+    if (candidateTaskEntries.some((e2) => e2.imageName.toLowerCase() === "windows10universal.exe")) {
+      try {
+        const stdout = ops?.runTasklistVerboseUwp ? await ops.runTasklistVerboseUwp() : (await execFileAsync(
+          tasklistExe,
+          ["/V", "/FO", "CSV", "/NH", "/FI", "IMAGENAME eq Windows10Universal.exe"],
+          4e3
+        )).stdout;
+        const parsedVerbose = parseTasklistCsv(stdout, true);
+        if (parsedVerbose.length > 0) {
+          verboseEntries = [
+            ...candidateTaskEntries.filter((e2) => e2.imageName.toLowerCase() !== "windows10universal.exe"),
+            ...parsedVerbose
+          ];
+        }
+      } catch {
+      }
+    }
+    rawProcesses = verboseEntries.map((entry) => ({
+      pid: entry.pid,
+      name: entry.imageName.replace(/\.exe$/i, ""),
+      path: "",
+      cmd: "",
+      title: entry.windowTitle || "",
+      cpu: null,
+      ramMb: entry.memoryMb,
+      start: null
+    }));
+  }
+  if (tasklistError && psProbe.error && rawProcesses.length === 0) {
+    const combinedTechError = `tasklist: ${tasklistError} | powershell: ${psProbe.error}`;
+    return {
+      state: "ERRO",
+      stateReason: "N\xE3o foi poss\xEDvel consultar os processos do Windows automaticamente.",
+      monitoringActive: false,
+      technicalError: combinedTechError,
+      platformSupported: true,
+      checkedAt,
+      activeVariant: null,
+      processes: [],
+      installedVariants: {
+        webInstaller: installed.webInstaller,
+        microsoftStore: installed.microsoftStore,
+        studio: installed.studio
+      },
+      studioInstalled: installed.studio,
+      studioPath: installed.studioPath,
+      studioRunning: false,
+      performance: {
+        cpuPercent: null,
+        memoryMb: null,
+        fps: null,
+        fpsNote: "Indispon\xEDvel (falha ao consultar processos do sistema).",
+        sessionSeconds: null,
+        stability: "offline",
+        warnings: ["Consulta de processos do Windows indispon\xEDvel no momento."]
       },
       accountInfo: {
         username: null,
@@ -91033,7 +91442,7 @@ async function getRobloxStatusSnapshot() {
         playingCount: null,
         connectionState: "ERRO",
         sessionSeconds: null,
-        sourceNote: probeError
+        sourceNote: "Erro t\xE9cnico registrado na consulta de processos."
       }
     };
   }
@@ -91043,7 +91452,11 @@ async function getRobloxStatusSnapshot() {
   for (const row of rawProcesses) {
     const pid = Number(row?.pid || 0);
     if (!pid) continue;
-    const classified = classifyRobloxProcess(row?.name, row?.path);
+    const classified = classifyRobloxProcess(row?.name, row?.path, {
+      commandLine: row?.cmd,
+      windowTitle: row?.title,
+      storeInstalled: installed.microsoftStore
+    });
     if (!classified) continue;
     alivePids.add(pid);
     const parsedStart = row?.start ? Date.parse(String(row.start)) : NaN;
@@ -91071,21 +91484,8 @@ async function getRobloxStatusSnapshot() {
   const playerProc = processes.find((p) => p.variant === "web_installer" || p.variant === "microsoft_store") || null;
   const studioProc = processes.find((p) => p.variant === "studio") || null;
   const primaryProc = playerProc || studioProc;
-  let state2 = "OFFLINE";
-  let stateReason = "Nenhum processo oficial do Roblox em execu\xE7\xE3o.";
-  if (primaryProc) {
-    if (primaryProc.sessionSeconds !== null && primaryProc.sessionSeconds < 8 && !primaryProc.windowTitle) {
-      state2 = "INICIANDO";
-      stateReason = `${primaryProc.variantLabel} detectado \u2014 inicializando.`;
-    } else {
-      state2 = "ONLINE";
-      stateReason = `${primaryProc.variantLabel} ativo${primaryProc.windowTitle ? ` (${primaryProc.windowTitle})` : ""}.`;
-    }
-  } else {
-    lastCpuSample = null;
-  }
   let cpuPercent = null;
-  if (processes.length > 0) {
+  if (processes.length > 0 && processes.some((p) => p.cpuSeconds !== null)) {
     const totalCpuSec = processes.reduce((acc, p) => acc + (p.cpuSeconds || 0), 0);
     if (lastCpuSample && nowMs > lastCpuSample.atMs) {
       const elapsedSec = (nowMs - lastCpuSample.atMs) / 1e3;
@@ -91113,65 +91513,140 @@ async function getRobloxStatusSnapshot() {
   } else if (cpuPercent !== null && cpuPercent >= 60 && stability === "stable") {
     stability = "attention";
   }
-  let accountInfo = {
-    username: null,
-    userId: null,
-    avatarUrl: null,
-    experienceName: null,
-    placeId: null,
-    universeId: null,
-    playingCount: null,
-    connectionState: state2,
-    sessionSeconds: primaryProc?.sessionSeconds ?? null,
-    sourceNote: primaryProc ? "Aguardando identifica\xE7\xE3o p\xFAblica autorizada (logs locais n\xE3o cont\xEAm IDs ou UWP isolado)." : "Roblox fechado \u2014 nenhuma sess\xE3o ativa."
-  };
-  if (playerProc) {
-    const ids = readPublicSessionIdsFromLogs();
-    if (ids.userId || ids.placeId || ids.universeId) {
-      accountInfo = {
-        ...accountInfo,
-        userId: ids.userId,
-        placeId: ids.placeId,
-        universeId: ids.universeId,
-        sourceNote: "IDs p\xFAblicos obtidos dos logs locais (sem cookies/IPs privados)."
-      };
-    }
+  if (!primaryProc) {
+    lastCpuSample = null;
+    return {
+      state: "OFFLINE",
+      stateReason: anyInstalled ? "Nenhum processo Roblox detectado." : "Nenhuma instala\xE7\xE3o ou processo Roblox em execu\xE7\xE3o.",
+      monitoringActive: false,
+      technicalError: null,
+      platformSupported: true,
+      checkedAt,
+      activeVariant: null,
+      processes: [],
+      installedVariants: {
+        webInstaller: installed.webInstaller,
+        microsoftStore: installed.microsoftStore,
+        studio: installed.studio
+      },
+      studioInstalled: installed.studio,
+      studioPath: installed.studioPath,
+      studioRunning: false,
+      performance: {
+        cpuPercent: null,
+        memoryMb: null,
+        fps: null,
+        fpsNote: "Indispon\xEDvel (Roblox offline).",
+        sessionSeconds: null,
+        stability: "offline",
+        warnings: []
+      },
+      accountInfo: {
+        username: null,
+        userId: null,
+        avatarUrl: null,
+        experienceName: null,
+        placeId: null,
+        universeId: null,
+        playingCount: null,
+        connectionState: "OFFLINE",
+        sessionSeconds: null,
+        sourceNote: "Roblox fechado \u2014 nenhuma sess\xE3o ativa."
+      }
+    };
   }
+  const procStartMs = primaryProc.startedAt ? Date.parse(primaryProc.startedAt) : null;
+  const sessionLog = ops?.readSessionLogs ? ops.readSessionLogs({
+    variant: primaryProc.variant,
+    processStartedAtMs: Number.isFinite(procStartMs) ? procStartMs : null
+  }) : readPublicSessionStateFromLogs({
+    variant: primaryProc.variant,
+    processStartedAtMs: Number.isFinite(procStartMs) ? procStartMs : null
+  });
+  const isExperienceLoaded = Boolean(sessionLog.inExperience && (sessionLog.placeId || sessionLog.universeId));
+  const lookupFn = ops?.lookupPublicInfo ?? lookupPublicRobloxInfoCached;
+  const publicInfo = await lookupFn({
+    userId: sessionLog.userId,
+    placeId: isExperienceLoaded ? sessionLog.placeId : null,
+    universeId: isExperienceLoaded ? sessionLog.universeId : null
+  });
+  const resolvedExperienceName = isExperienceLoaded ? publicInfo.experienceName || (sessionLog.placeId ? `Experi\xEAncia #${sessionLog.placeId}` : "Experi\xEAncia ativa") : null;
+  const state2 = isExperienceLoaded ? "EM_JOGO" : "CONECTADO";
+  const stateReason = state2 === "EM_JOGO" ? `Monitoramento ativo \xB7 ${resolvedExperienceName}` : "Aguardando entrada no jogo";
+  const accountInfo = {
+    username: publicInfo.username || null,
+    userId: sessionLog.userId || publicInfo.userId || null,
+    avatarUrl: publicInfo.avatarUrl || null,
+    experienceName: resolvedExperienceName,
+    placeId: isExperienceLoaded ? publicInfo.placeId || sessionLog.placeId : null,
+    universeId: isExperienceLoaded ? publicInfo.universeId || sessionLog.universeId : null,
+    playingCount: isExperienceLoaded ? publicInfo.playingCount ?? null : null,
+    connectionState: state2,
+    sessionSeconds: primaryProc.sessionSeconds ?? null,
+    sourceNote: state2 === "EM_JOGO" ? "Experi\xEAncia identificada via sess\xE3o local e APIs p\xFAblicas oficiais." : sessionLog.userId ? "Conta identificada via dados p\xFAblicos autorizados \u2014 aguardando entrada no jogo." : "Aguardando entrada no jogo (conta exibida apenas com dados autorizados)."
+  };
   return {
     state: state2,
     stateReason,
+    monitoringActive: true,
+    technicalError: psProbe.error ? `Modo de fallback ativo (${psProbe.error})` : null,
     platformSupported: true,
     checkedAt,
-    activeVariant: primaryProc?.variant ?? null,
+    activeVariant: primaryProc.variant,
     processes,
-    studioInstalled: Boolean(studioPath),
-    studioPath,
+    installedVariants: {
+      webInstaller: installed.webInstaller,
+      microsoftStore: installed.microsoftStore,
+      studio: installed.studio
+    },
+    studioInstalled: installed.studio,
+    studioPath: installed.studioPath,
     studioRunning: Boolean(studioProc),
     performance: {
       cpuPercent,
       memoryMb,
       fps: null,
-      fpsNote: "N\xE3o dispon\xEDvel externamente sem telemetria interna do jogo/Studio.",
-      sessionSeconds: primaryProc?.sessionSeconds ?? null,
+      fpsNote: "Indispon\xEDvel externamente sem telemetria interna do jogo/Studio.",
+      sessionSeconds: primaryProc.sessionSeconds ?? null,
       stability,
       warnings
     },
     accountInfo
   };
 }
+async function getRobloxStatusSnapshot(force = false) {
+  const now = Date.now();
+  if (!force && cachedSnapshot && now - cachedSnapshot.atMs < SNAPSHOT_CACHE_TTL_MS) {
+    return cachedSnapshot.snapshot;
+  }
+  if (!force && inFlightSnapshotPromise) {
+    return inFlightSnapshotPromise;
+  }
+  const pending = computeRobloxStatusSnapshotUncached().then((snapshot) => {
+    cachedSnapshot = { atMs: Date.now(), snapshot };
+    return snapshot;
+  }).finally(() => {
+    if (inFlightSnapshotPromise === pending) {
+      inFlightSnapshotPromise = null;
+    }
+  });
+  inFlightSnapshotPromise = pending;
+  return pending;
+}
 async function closeSelectedRobloxProcesses(targetPids) {
-  const snapshotBefore = await getRobloxStatusSnapshot();
+  const snapshotBefore = await getRobloxStatusSnapshot(true);
   const verifiedSet = new Set(snapshotBefore.processes.map((p) => p.pid));
   const requested = Array.from(new Set(targetPids.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)));
   const closedPids = [];
   const failed = [];
+  const taskkillExe = resolveSystemExecutable("taskkill.exe");
   for (const pid of requested) {
     if (!verifiedSet.has(pid)) {
       failed.push({ pid, error: "PID n\xE3o pertence a um processo oficial do Roblox ativo (bloqueado por seguran\xE7a)." });
       continue;
     }
     try {
-      await execFileAsync("taskkill.exe", ["/PID", String(pid), "/F"], 5e3);
+      await execFileAsync(taskkillExe, ["/PID", String(pid), "/F"], 5e3);
       closedPids.push(pid);
       sessionStartByPid.delete(pid);
     } catch (err) {
@@ -91179,7 +91654,7 @@ async function closeSelectedRobloxProcesses(targetPids) {
     }
   }
   lastCpuSample = null;
-  const snapshot = await getRobloxStatusSnapshot();
+  const snapshot = await getRobloxStatusSnapshot(true);
   return { ok: failed.length === 0, closedPids, failed, snapshot };
 }
 async function openRobloxStudioProject(placePath) {
@@ -95620,9 +96095,10 @@ data: ${JSON.stringify(data)}
     const canceled = cancelSandboxRun(String(req.params.runId || ""));
     res.json({ ok: true, canceled });
   });
-  app.get("/api/mod/roblox/status", async (_req, res) => {
+  app.get("/api/mod/roblox/status", async (req, res) => {
     try {
-      const snapshot = await getRobloxStatusSnapshot();
+      const force = req.query.force === "1" || req.query.force === "true";
+      const snapshot = await getRobloxStatusSnapshot(force);
       res.json(snapshot);
     } catch (err) {
       res.status(500).json({ error: redactSecrets(err?.message || "Erro ao verificar status do Roblox.") });

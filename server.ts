@@ -3887,9 +3887,10 @@ async function createApp() {
     res.json({ ok: true, canceled });
   });
 
-  app.get('/api/mod/roblox/status', async (_req: Request, res: Response) => {
+  app.get('/api/mod/roblox/status', async (req: Request, res: Response) => {
     try {
-      const snapshot = await getRobloxStatusSnapshot();
+      const force = req.query.force === '1' || req.query.force === 'true';
+      const snapshot = await getRobloxStatusSnapshot(force);
       res.json(snapshot);
     } catch (err: any) {
       res.status(500).json({ error: redactSecrets(err?.message || 'Erro ao verificar status do Roblox.') });
