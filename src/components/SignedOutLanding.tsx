@@ -1,4 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { Loader2 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import {
   GOOGLE_LOGIN_ENABLED,
@@ -16,12 +18,14 @@ type AuthView = 'login' | 'signup' | 'forgot';
 
 interface SignedOutLandingProps {
   onGoogleSignIn: () => void;
+  onAuthSuccess?: (user: User) => void;
   isGoogleSigningIn: boolean;
   notice: string | null;
 }
 
 export function SignedOutLanding({
   onGoogleSignIn,
+  onAuthSuccess,
   isGoogleSigningIn,
   notice,
 }: SignedOutLandingProps) {
@@ -32,36 +36,48 @@ export function SignedOutLanding({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
   const isDesktop = isDesktopOAuthAvailable();
+  const isLocked = busy || isGoogleSigningIn;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || isGoogleSigningIn) return;
+
     setError(null);
     setSuccess(null);
-    if (!email.trim()) {
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
       setError('Informe seu e-mail.');
       return;
     }
+    if (view !== 'forgot' && !password) {
+      setError('Informe sua senha.');
+      return;
+    }
+    if (view === 'signup' && password.length < 6) {
+      setError('A senha precisa ter pelo menos 6 caracteres.');
+      return;
+    }
 
+    submitLockRef.current = true;
     setBusy(true);
     try {
       if (view === 'login') {
-        await emailSignIn(email, password);
+        const user = await emailSignIn(trimmedEmail, password);
+        onAuthSuccess?.(user);
       } else if (view === 'signup') {
-        if (password.length < 6) {
-          setError('A senha precisa ter pelo menos 6 caracteres.');
-          setBusy(false);
-          return;
-        }
-        await emailSignUp(name, email, password);
+        const user = await emailSignUp(name, trimmedEmail, password);
         setSuccess('Conta criada! Enviamos um link de verificação para seu e-mail.');
+        onAuthSuccess?.(user);
       } else {
-        await sendPasswordReset(email);
+        await sendPasswordReset(trimmedEmail);
         setSuccess('Enviamos um e-mail para redefinir sua senha.');
       }
     } catch (err: any) {
       setError(translateFirebaseAuthError(err));
     } finally {
+      submitLockRef.current = false;
       setBusy(false);
     }
   };
@@ -98,7 +114,7 @@ export function SignedOutLanding({
               <div className="flex flex-col gap-2">
                 <GoogleSignInButton
                   onClick={onGoogleSignIn}
-                  disabled={isGoogleSigningIn || busy}
+                  disabled={isLocked}
                   label={isGoogleSigningIn ? 'Aguardando navegador...' : 'Entrar com Google'}
                 />
                 {isDesktop && isGoogleSigningIn && (
@@ -125,31 +141,40 @@ export function SignedOutLanding({
               <input
                 type="text"
                 value={name}
+                disabled={isLocked}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Seu nome"
-                className="w-full bg-[#050505] border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-600 transition-colors"
+                className="w-full bg-[#050505] border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-600 disabled:opacity-60 transition-colors"
               />
             )}
 
             <input
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              disabled={isLocked}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (error) setError(null);
+              }}
               placeholder="E-mail"
               autoComplete="email"
               required
-              className="w-full bg-[#050505] border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-600 transition-colors"
+              className="w-full bg-[#050505] border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-600 disabled:opacity-60 transition-colors"
             />
 
             {view !== 'forgot' && (
               <input
                 type="password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                disabled={isLocked}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (error) setError(null);
+                }}
                 placeholder={view === 'signup' ? 'Senha (mínimo 6 caracteres)' : 'Senha'}
                 autoComplete={view === 'signup' ? 'new-password' : 'current-password'}
                 required
-                className="w-full bg-[#050505] border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-600 transition-colors"
+                className="w-full bg-[#050505] border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-600 disabled:opacity-60 transition-colors"
               />
             )}
 
@@ -167,16 +192,23 @@ export function SignedOutLanding({
 
             <button
               type="submit"
-              disabled={busy}
-              className="w-full px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+              disabled={isLocked}
+              className="w-full px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
             >
-              {busy
-                ? 'Aguarde...'
-                : view === 'login'
-                  ? 'Entrar'
-                  : view === 'signup'
-                    ? 'Criar conta'
-                    : 'Enviar link'}
+              {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>
+                {busy
+                  ? view === 'login'
+                    ? 'Entrando...'
+                    : view === 'signup'
+                      ? 'Criando conta...'
+                      : 'Enviando...'
+                  : view === 'login'
+                    ? 'Entrar'
+                    : view === 'signup'
+                      ? 'Criar conta'
+                      : 'Enviar link'}
+              </span>
             </button>
           </form>
 
@@ -185,23 +217,25 @@ export function SignedOutLanding({
               <>
                 <button
                   type="button"
+                  disabled={isLocked}
                   onClick={() => {
                     setView('signup');
                     setError(null);
                     setSuccess(null);
                   }}
-                  className="text-red-400 hover:text-red-300 font-medium"
+                  className="text-red-400 hover:text-red-300 disabled:opacity-50 font-medium"
                 >
                   Criar conta
                 </button>
                 <button
                   type="button"
+                  disabled={isLocked}
                   onClick={() => {
                     setView('forgot');
                     setError(null);
                     setSuccess(null);
                   }}
-                  className="text-zinc-400 hover:text-white"
+                  className="text-zinc-400 hover:text-white disabled:opacity-50"
                 >
                   Esqueci a senha
                 </button>
@@ -209,12 +243,13 @@ export function SignedOutLanding({
             ) : (
               <button
                 type="button"
+                disabled={isLocked}
                 onClick={() => {
                   setView('login');
                   setError(null);
                   setSuccess(null);
                 }}
-                className="text-red-400 hover:text-red-300 font-medium"
+                className="text-red-400 hover:text-red-300 disabled:opacity-50 font-medium"
               >
                 Voltar ao login
               </button>

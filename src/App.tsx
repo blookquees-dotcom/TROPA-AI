@@ -473,7 +473,18 @@ export default function App() {
     handleUpdateSettings,
   ]);
 
+  const googleAuthLockRef = useRef(false);
+
+  const handleAuthSuccess = useCallback((signedInUser: User) => {
+    setUser(signedInUser);
+    setAuthNotice(null);
+    setNeedsAuth(false);
+    setIsCheckingAuth(false);
+  }, []);
+
   const handleGoogleSignIn = async () => {
+    if (googleAuthLockRef.current) return;
+    googleAuthLockRef.current = true;
     setIsGoogleSigningIn(true);
     setAuthNotice(null);
     try {
@@ -482,10 +493,12 @@ export default function App() {
         setUser(result.user);
         setGmailToken(result.accessToken);
         setNeedsAuth(false);
+        setIsCheckingAuth(false);
       }
     } catch (err: any) {
       setAuthNotice(translateFirebaseAuthError(err));
     } finally {
+      googleAuthLockRef.current = false;
       setIsGoogleSigningIn(false);
     }
   };
@@ -1175,6 +1188,7 @@ export default function App() {
     return (
       <SignedOutLanding
         onGoogleSignIn={handleGoogleSignIn}
+        onAuthSuccess={handleAuthSuccess}
         isGoogleSigningIn={isGoogleSigningIn}
         notice={authNotice}
       />

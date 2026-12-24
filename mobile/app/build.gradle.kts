@@ -25,7 +25,7 @@ android {
 
         // Official existing website & backend relay URL (never invents a new domain).
         // Empty env vars from unset optional GitHub Secrets fall back cleanly.
-        val defaultOfficialUrl = "https://ais-pre-iztdgrl6nqzbgxv5w62b6r-198965435586.us-west2.run.app"
+        val defaultOfficialUrl = "https://tropa-ai.up.railway.app"
         val rawSiteUrl = System.getenv("TROPA_SITE_URL")?.trim().takeUnless { it.isNullOrEmpty() }
             ?: defaultOfficialUrl
         val rawApiBaseUrl = System.getenv("TROPA_API_BASE_URL")?.trim().takeUnless { it.isNullOrEmpty() }

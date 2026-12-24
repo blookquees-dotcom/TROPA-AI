@@ -22,8 +22,8 @@ Em **Settings → Secrets and variables → Actions** do repositório:
 | --- | --- | --- |
 | `ANDROID_GOOGLE_SERVICES_JSON_BASE64` | **Sim** | `google-services.json` real contendo **ambos** os packages (`com.tropaai.mobile` e `com.tropaai.mobile.debug`), `client_type: 3` (Web OAuth) e `client_type: 1` (SHA-1) |
 | `TROPA_GOOGLE_WEB_CLIENT_ID` | Opcional | Override do Web OAuth Client ID (por padrão o app lê `@string/default_web_client_id` gerado diretamente do `google-services.json`) |
-| `TROPA_SITE_URL` | Opcional | URL `https://` oficial do site TROPA AI |
-| `TROPA_API_BASE_URL` | Opcional | URL `https://` do backend relay `/api/devices/*` |
+| `TROPA_SITE_URL` | Opcional | URL `https://` oficial do site (padrão: `https://tropa-ai.up.railway.app`) |
+| `TROPA_API_BASE_URL` | Opcional | URL `https://` do backend relay `/api/devices/*` (padrão: `https://tropa-ai.up.railway.app`) |
 | `ANDROID_KEYSTORE_BASE64` | Para Release assinado | Keystore `.jks` de produção codificado em Base64 |
 | `ANDROID_KEYSTORE_PASSWORD` | Para Release assinado | Senha da keystore |
 | `ANDROID_KEY_ALIAS` | Para Release assinado | Alias da chave de assinatura |

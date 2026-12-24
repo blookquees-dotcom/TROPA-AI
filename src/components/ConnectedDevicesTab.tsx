@@ -21,6 +21,7 @@ import {
   Music,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import { sharedApiUrl } from '../lib/appConfig';
 
 interface PairedDeviceView {
   id: string;
@@ -95,7 +96,7 @@ export function ConnectedDevicesTab({ user, onAuditLog }: ConnectedDevicesTabPro
 
   const loadAll = useCallback(async () => {
     try {
-      const res = await fetch(`/api/devices/overview?accountId=${encodeURIComponent(accountId)}`);
+      const res = await fetch(sharedApiUrl(`/api/devices/overview?accountId=${encodeURIComponent(accountId)}`));
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setDevices(Array.isArray(data.devices) ? data.devices : []);
@@ -122,7 +123,7 @@ export function ConnectedDevicesTab({ user, onAuditLog }: ConnectedDevicesTabPro
       } catch {
         // Ignore
       }
-      const res = await fetch('/api/devices/pairing/create', {
+      const res = await fetch(sharedApiUrl('/api/devices/pairing/create'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -154,7 +155,7 @@ export function ConnectedDevicesTab({ user, onAuditLog }: ConnectedDevicesTabPro
   };
 
   const handlePairingDecision = async (pairingId: string, decision: 'confirm' | 'reject') => {
-    const res = await fetch(`/api/devices/pairing/${encodeURIComponent(pairingId)}/decision`, {
+    const res = await fetch(sharedApiUrl(`/api/devices/pairing/${encodeURIComponent(pairingId)}/decision`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ accountId, decision }),
@@ -179,7 +180,7 @@ export function ConnectedDevicesTab({ user, onAuditLog }: ConnectedDevicesTabPro
 
   const handleToggleRemoteScreen = async (dev: PairedDeviceView) => {
     const next = !dev.allowRemoteScreen;
-    const res = await fetch(`/api/devices/${encodeURIComponent(dev.id)}/remote-screen`, {
+    const res = await fetch(sharedApiUrl(`/api/devices/${encodeURIComponent(dev.id)}/remote-screen`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ accountId, allow: next }),
@@ -196,7 +197,7 @@ export function ConnectedDevicesTab({ user, onAuditLog }: ConnectedDevicesTabPro
   };
 
   const handleRevoke = async (dev: PairedDeviceView) => {
-    const res = await fetch(`/api/devices/${encodeURIComponent(dev.id)}?accountId=${encodeURIComponent(accountId)}`, {
+    const res = await fetch(sharedApiUrl(`/api/devices/${encodeURIComponent(dev.id)}?accountId=${encodeURIComponent(accountId)}`), {
       method: 'DELETE',
     });
     if (res.ok) {
@@ -208,7 +209,7 @@ export function ConnectedDevicesTab({ user, onAuditLog }: ConnectedDevicesTabPro
 
   const handleCreateAlarm = async () => {
     const hostPc = devices.find((d) => d.role === 'desktop_host');
-    const res = await fetch('/api/alarms', {
+    const res = await fetch(sharedApiUrl('/api/alarms'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -231,7 +232,7 @@ export function ConnectedDevicesTab({ user, onAuditLog }: ConnectedDevicesTabPro
   };
 
   const handleToggleAlarm = async (alarm: PcAlarmView) => {
-    await fetch(`/api/alarms/${encodeURIComponent(alarm.id)}`, {
+    await fetch(sharedApiUrl(`/api/alarms/${encodeURIComponent(alarm.id)}`), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ accountId, enabled: !alarm.enabled }),
@@ -240,7 +241,7 @@ export function ConnectedDevicesTab({ user, onAuditLog }: ConnectedDevicesTabPro
   };
 
   const handleDeleteAlarm = async (alarm: PcAlarmView) => {
-    await fetch(`/api/alarms/${encodeURIComponent(alarm.id)}?accountId=${encodeURIComponent(accountId)}`, {
+    await fetch(sharedApiUrl(`/api/alarms/${encodeURIComponent(alarm.id)}?accountId=${encodeURIComponent(accountId)}`), {
       method: 'DELETE',
     });
     await loadAll();

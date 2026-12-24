@@ -769,11 +769,43 @@ async function createApp() {
   const app = express();
   app.use(express.json({ limit: '24mb' }));
 
+  // Scoped CORS for shared cross-platform relay endpoints (Web Railway + Electron Desktop).
+  const allowedRelayOrigins = new Set([
+    'https://tropa-ai.up.railway.app',
+    'http://127.0.0.1:3000',
+    'http://localhost:3000',
+  ]);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const p = req.path;
+    const isSharedRoute =
+      p === '/api/health' ||
+      p.startsWith('/api/terms') ||
+      p.startsWith('/api/devices') ||
+      p.startsWith('/api/alarms');
+    if (isSharedRoute) {
+      const origin = String(req.headers.origin || '');
+      if (allowedRelayOrigins.has(origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+      }
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type,Authorization,x-tropa-account,x-tropa-nonce,x-tropa-ts'
+      );
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
       app: 'TROPA AI',
-      version: '5.0.0',
+      version: '5.2.0',
       model: DEFAULT_GEMINI_MODEL,
       hasGeminiKey: Boolean(getProviderKey('google') || process.env.GEMINI_API_KEY),
     });

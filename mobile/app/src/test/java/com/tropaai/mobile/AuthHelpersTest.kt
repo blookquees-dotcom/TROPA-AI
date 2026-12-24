@@ -10,8 +10,8 @@ class AuthHelpersTest {
     @Test
     fun normalizeOfficialSiteUrlAcceptsHttpsAndStripsTrailingSlash() {
         assertEquals(
-            "https://ais-pre-iztdgrl6nqzbgxv5w62b6r-198965435586.us-west2.run.app",
-            AuthHelpers.normalizeOfficialSiteUrl("https://ais-pre-iztdgrl6nqzbgxv5w62b6r-198965435586.us-west2.run.app///")
+            "https://tropa-ai.up.railway.app",
+            AuthHelpers.normalizeOfficialSiteUrl("https://tropa-ai.up.railway.app///")
         )
         assertNull(AuthHelpers.normalizeOfficialSiteUrl("http://insecure.example.com"))
         assertNull(AuthHelpers.normalizeOfficialSiteUrl(""))

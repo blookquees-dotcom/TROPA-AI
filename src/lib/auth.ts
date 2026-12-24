@@ -1,6 +1,8 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
+  setPersistence,
+  browserLocalPersistence,
   signInWithPopup,
   signInWithCredential,
   signInWithEmailAndPassword,
@@ -27,15 +29,38 @@ export const GOOGLE_LOGIN_ENABLED = false;
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 
+// Explicitly enforce durable local session persistence across Web & Electron Desktop restarts.
+const persistenceReady: Promise<void> = setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Fallback silently to Firebase default persistence if storage API is restricted.
+});
+
 const provider = new GoogleAuthProvider();
 for (const scope of GMAIL_SCOPES) {
   provider.addScope(scope);
 }
 provider.setCustomParameters({ prompt: 'select_account' });
 
-let isSigningIn = false;
+// Track ONLY interactive Google OAuth flows that need to attach Gmail accessToken
+// before handing control to listeners. Never drop email/password auth state changes!
+let isGoogleOAuthInFlight = false;
+let activeEmailAuthPromise: Promise<User> | null = null;
+let activeGoogleAuthPromise: Promise<{ user: User; accessToken: string } | null> | null = null;
+
 // Gmail OAuth access token is kept strictly in memory — never saved to Web Storage.
 let cachedAccessToken: string | null = null;
+
+type AuthSuccessHandler = (user: User, token: string | null) => void;
+const authSuccessListeners = new Set<AuthSuccessHandler>();
+
+function broadcastAuthenticatedUser(user: User) {
+  for (const listener of authSuccessListeners) {
+    try {
+      listener(user, cachedAccessToken);
+    } catch {
+      // Never let a listener failure block auth completion.
+    }
+  }
+}
 
 export function isDesktopOAuthAvailable(): boolean {
   return Boolean(
@@ -46,12 +71,15 @@ export function isDesktopOAuthAvailable(): boolean {
 }
 
 export const initAuth = (
-  onAuthSuccess?: (user: User, token: string | null) => void,
+  onAuthSuccess?: AuthSuccessHandler,
   onAuthFailure?: () => void
 ) => {
-  return onAuthStateChanged(auth, async (user: User | null) => {
+  if (onAuthSuccess) {
+    authSuccessListeners.add(onAuthSuccess);
+  }
+  const unsubscribe = onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
-      if (!isSigningIn) {
+      if (!isGoogleOAuthInFlight) {
         onAuthSuccess?.(user, cachedAccessToken);
       }
     } else {
@@ -59,6 +87,12 @@ export const initAuth = (
       onAuthFailure?.();
     }
   });
+  return () => {
+    if (onAuthSuccess) {
+      authSuccessListeners.delete(onAuthSuccess);
+    }
+    unsubscribe();
+  };
 };
 
 export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
@@ -69,46 +103,60 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
     err.code = 'GOOGLE_LOGIN_DISABLED';
     throw err;
   }
-  try {
-    isSigningIn = true;
+  if (activeGoogleAuthPromise) {
+    return activeGoogleAuthPromise;
+  }
 
-    // In Electron desktop (Windows installed app), use the external system browser
-    // with RFC 8252 loopback HTTP + PKCE (S256) + state + nonce, then sign into
-    // Firebase Auth with signInWithCredential. Never route signInWithPopup to an
-    // external browser (which breaks /__/auth/handler with "The requested action is invalid.").
-    if (isDesktopOAuthAvailable()) {
-      const desktopBridge = (window as any).tropaDesktop;
-      const oauthResult = await desktopBridge.googleOAuthSignIn([...GMAIL_SCOPES]);
-      if (!oauthResult?.ok) {
-        const err: any = new Error(
-          oauthResult?.error || 'Não foi possível concluir o login com Google no desktop.'
+  activeGoogleAuthPromise = (async () => {
+    try {
+      isGoogleOAuthInFlight = true;
+      await persistenceReady;
+
+      // In Electron desktop (Windows installed app), use the external system browser
+      // with RFC 8252 loopback HTTP + PKCE (S256) + state + nonce, then sign into
+      // Firebase Auth with signInWithCredential. Never route signInWithPopup to an
+      // external browser (which breaks /__/auth/handler with "The requested action is invalid.").
+      if (isDesktopOAuthAvailable()) {
+        const desktopBridge = (window as any).tropaDesktop;
+        const oauthResult = await desktopBridge.googleOAuthSignIn([...GMAIL_SCOPES]);
+        if (!oauthResult?.ok) {
+          const err: any = new Error(
+            oauthResult?.error || 'Não foi possível concluir o login com Google no desktop.'
+          );
+          err.code = oauthResult?.code || 'OAUTH_FAILED';
+          throw err;
+        }
+
+        const credential = GoogleAuthProvider.credential(
+          oauthResult.idToken,
+          oauthResult.accessToken || undefined
         );
-        err.code = oauthResult?.code || 'OAUTH_FAILED';
-        throw err;
+        const result = await signInWithCredential(auth, credential);
+        const accessToken =
+          typeof oauthResult.accessToken === 'string' ? oauthResult.accessToken : '';
+        cachedAccessToken = accessToken || null;
+        isGoogleOAuthInFlight = false;
+        broadcastAuthenticatedUser(result.user);
+        return { user: result.user, accessToken };
       }
 
-      const credential = GoogleAuthProvider.credential(
-        oauthResult.idToken,
-        oauthResult.accessToken || undefined
-      );
-      const result = await signInWithCredential(auth, credential);
-      const accessToken =
-        typeof oauthResult.accessToken === 'string' ? oauthResult.accessToken : '';
-      cachedAccessToken = accessToken || null;
-      return { user: result.user, accessToken };
+      // Standard Web browser flow (Cloud / Railway / browser)
+      const result = await signInWithPopup(auth, provider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (!credential?.accessToken) {
+        throw new Error('Não foi possível obter a autorização de acesso do Gmail.');
+      }
+      cachedAccessToken = credential.accessToken;
+      isGoogleOAuthInFlight = false;
+      broadcastAuthenticatedUser(result.user);
+      return { user: result.user, accessToken: cachedAccessToken };
+    } finally {
+      isGoogleOAuthInFlight = false;
+      activeGoogleAuthPromise = null;
     }
+  })();
 
-    // Standard Web browser flow (AI Studio preview / Cloud Run / browser)
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Não foi possível obter a autorização de acesso do Gmail.');
-    }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } finally {
-    isSigningIn = false;
-  }
+  return activeGoogleAuthPromise;
 };
 
 export const cancelGoogleSignIn = async (): Promise<void> => {
@@ -118,13 +166,20 @@ export const cancelGoogleSignIn = async (): Promise<void> => {
 };
 
 export const emailSignIn = async (email: string, password: string): Promise<User> => {
-  isSigningIn = true;
-  try {
-    const result = await signInWithEmailAndPassword(auth, email.trim(), password);
-    return result.user;
-  } finally {
-    isSigningIn = false;
+  if (activeEmailAuthPromise) {
+    return activeEmailAuthPromise;
   }
+  activeEmailAuthPromise = (async () => {
+    try {
+      await persistenceReady;
+      const result = await signInWithEmailAndPassword(auth, email.trim(), password);
+      broadcastAuthenticatedUser(result.user);
+      return result.user;
+    } finally {
+      activeEmailAuthPromise = null;
+    }
+  })();
+  return activeEmailAuthPromise;
 };
 
 export const emailSignUp = async (
@@ -132,17 +187,25 @@ export const emailSignUp = async (
   email: string,
   password: string
 ): Promise<User> => {
-  isSigningIn = true;
-  try {
-    const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    if (name.trim()) {
-      await updateProfile(result.user, { displayName: name.trim() });
-    }
-    await sendEmailVerification(result.user);
-    return result.user;
-  } finally {
-    isSigningIn = false;
+  if (activeEmailAuthPromise) {
+    return activeEmailAuthPromise;
   }
+  activeEmailAuthPromise = (async () => {
+    try {
+      await persistenceReady;
+      const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      if (name.trim()) {
+        await updateProfile(result.user, { displayName: name.trim() }).catch(() => {});
+      }
+      // Send email verification without blocking login or falsely failing account creation.
+      void sendEmailVerification(result.user).catch(() => {});
+      broadcastAuthenticatedUser(result.user);
+      return result.user;
+    } finally {
+      activeEmailAuthPromise = null;
+    }
+  })();
+  return activeEmailAuthPromise;
 };
 
 export const resendVerificationEmail = async (): Promise<void> => {
@@ -161,8 +224,8 @@ export const getAccessToken = async (): Promise<string | null> => {
 };
 
 export const logout = async () => {
-  await auth.signOut();
   cachedAccessToken = null;
+  await auth.signOut();
 };
 
 export function translateFirebaseAuthError(err: any): string {
@@ -185,11 +248,13 @@ export function translateFirebaseAuthError(err: any): string {
     case 'auth/user-not-found':
     case 'auth/wrong-password':
     case 'auth/invalid-credential':
-      return 'Credencial inválida ou não autorizada. Verifique e-mail/senha ou se o Client ID OAuth Desktop está autorizado no Firebase Console.';
+      return 'E-mail ou senha incorretos. Verifique seus dados e tente novamente.';
     case 'auth/email-already-in-use':
       return 'Este e-mail já está cadastrado. Tente entrar ou recuperar a senha.';
     case 'auth/weak-password':
       return 'A senha deve ter pelo menos 6 caracteres.';
+    case 'auth/network-request-failed':
+      return 'Sem conexão com a internet. Verifique sua rede e tente novamente.';
     case 'auth/popup-closed-by-user':
       return 'A janela de login do Google foi fechada antes da conclusão.';
     case 'auth/account-exists-with-different-credential':

@@ -178,6 +178,7 @@ fun AuthScreen(
     }
 
     fun handleEmailAuth() {
+        if (busy) return
         val cleanEmail = email.trim()
         val validationError = AuthHelpers.validateAuthForm(
             rawEmail = cleanEmail,
@@ -237,6 +238,7 @@ fun AuthScreen(
     }
 
     fun handleForgotPassword() {
+        if (busy) return
         val cleanEmail = email.trim()
         val emailError = AuthHelpers.validateEmail(cleanEmail)
         if (emailError != null) {
@@ -289,6 +291,7 @@ fun AuthScreen(
     }
 
     fun handleGoogleSignIn() {
+        if (busy) return
         if (auth == null) {
             errorMsg = "Login com Google indisponível neste aplicativo. Use uma versão oficial configurada com Firebase."
             infoMsg = null
@@ -434,6 +437,7 @@ fun AuthScreen(
                         onValueChange = { fullName = it; errorMsg = null },
                         label = { Text("Nome (opcional)") },
                         singleLine = true,
+                        enabled = !busy,
                         colors = fieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -445,6 +449,7 @@ fun AuthScreen(
                     onValueChange = { email = it; errorMsg = null },
                     label = { Text("E-mail") },
                     singleLine = true,
+                    enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
@@ -455,6 +460,7 @@ fun AuthScreen(
                     onValueChange = { password = it; errorMsg = null },
                     label = { Text(if (isSignup) "Senha (mín. 6 caracteres)" else "Senha") },
                     singleLine = true,
+                    enabled = !busy,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = {
@@ -687,6 +693,7 @@ fun TermsAcceptanceScreen(
 
         Button(
             onClick = {
+                if (busy) return@Button
                 busy = true
                 errorMsg = null
                 scope.launch {

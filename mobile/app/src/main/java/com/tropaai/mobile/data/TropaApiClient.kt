@@ -42,7 +42,12 @@ class TropaApiClient(private val store: SecureStore) {
                 .post(payload.toString().toRequestBody(jsonMedia))
                 .build()
             client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) error("Falha ao registrar aceite dos Termos (HTTP ${res.code}).")
+                val rawBody = res.body?.string().orEmpty()
+                val parsed = runCatching { JSONObject(rawBody.ifBlank { "{}" }) }.getOrNull()
+                if (!res.isSuccessful || parsed?.optBoolean("ok", true) == false) {
+                    val serverErr = parsed?.optString("error", "")?.takeIf { it.isNotBlank() }
+                    error(serverErr ?: "Falha ao registrar aceite dos Termos (HTTP ${res.code}).")
+                }
                 store.acceptedTermsVersion = BuildConfig.TROPA_TERMS_VERSION
             }
         }
